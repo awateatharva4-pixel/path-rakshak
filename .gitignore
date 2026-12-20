@@ -1,0 +1,42 @@
+# Python / caches
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+
+# Secrets & local tooling configs (NEVER commit)
+.env
+.env.*
+.hub_config.json
+.hub_cursor
+*.pem
+*.key
+
+# Node / Frontend build artifacts
+node_modules/
+app/frontend/node_modules/
+app/frontend/dist/
+dist/
+.vite/
+
+# Large local backups, scratch zips & video exports (keep repo lean)
+app/_backup_data_dec15/
+app_data_dec15_backup/
+incoming_v5/
+*.mp4
+*.zip
+*.log
+
+# Large unrelated hackathon track PDFs & drafts
+Incursion2027_Track1_Rogue_Protocol.pdf
+Incursion2027_Track2_Firewall_Zero.pdf
+Incursion2027_Track3_Final_Hour.pdf
+Incursion2027_Track4_Glass_Wall.pdf
+Incursion2027_Idea_Submission_Template_Final.pptx
+
+# OS files
+.DS_Store
+Thumbs.db

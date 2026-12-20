@@ -1,0 +1,286 @@
+"""Path Rakshak (SC-1) zero-PII, RAM-only ephemeral 5-confirm quorum guard."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import hashlib
+import re
+import secrets
+import threading
+import time
+from typing import Any, Optional
+import unicodedata
+
+from app.backend.config import DEFAULT_QUORUM_THRESHOLD, MAX_TRACKED_NONCES_PER_FAULT
+
+_PROCESS_SALT = secrets.token_bytes(16)
+
+_DOT_TOKEN = r"(?:\[dot\]|\(dot\)|\{dot\}|\.)"
+_AT_TOKEN = r"(?:\[at\]|\(at\)|\{at\})"
+_TLD_LIST = r"(?:com|org|net|in|edu|gov|io|co|ai|tech)"
+_KNOWN_MAIL_DOMAINS = r"(?:gmail|yahoo|outlook|hotmail|proton|protonmail|icloud|rediffmail|live|msn|ymail|gmx|aol|zoho)"
+
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
+_EMAIL_RE = re.compile(r"[\w.+-]+\s*@\s*[\w-]+(?:\s*\.\s*[\w-]+)+", re.IGNORECASE)
+_OBFUSCATED_EMAIL_RE = re.compile(
+    rf"\b[\w.+-]+(?:\s*{_DOT_TOKEN}\s*[\w-]+)*\s*{_AT_TOKEN}\s*[\w-]+(?:\s*{_DOT_TOKEN}\s*[\w-]+)+\b",
+    re.IGNORECASE,
+)
+_BARE_EMAIL_DOTTED_RE = re.compile(
+    rf"\b[\w.+-]+\s*{_DOT_TOKEN}\s*[\w.+-]+\s+at\s+[\w-]+(?:\s*{_DOT_TOKEN}\s*{_TLD_LIST})\b",
+    re.IGNORECASE,
+)
+_BARE_EMAIL_DOMAIN_RE = re.compile(
+    rf"\b[\w.+-]+\s+at\s+{_KNOWN_MAIL_DOMAINS}\s*{_DOT_TOKEN}\s*{_TLD_LIST}\b",
+    re.IGNORECASE,
+)
+_PHONE_CANDIDATE_RE = re.compile(r"(?:\+?[\d(][\d\s()./_,:+-]{7,}\d)")
+_DIGIT_WORD = r"(?:zero|one|two|three|four|five|six|seven|eight|nine|oh)"
+_SPELLED_PHONE_RE = re.compile(
+    rf"\b{_DIGIT_WORD}(?:[\s,./_-]+{_DIGIT_WORD}){{6,}}\b",
+    re.IGNORECASE,
+)
+
+
+def _hash_nonce(nonce: str) -> str:
+    """One-way per-process salted hash so raw client nonces are never retained."""
+    return hashlib.sha256(_PROCESS_SALT + nonce.encode("utf-8")).hexdigest()[:16]
+
+
+def scrub_or_reject_pii(note: Optional[str]) -> Optional[str]:
+    """Validate note for email/phone PII (raising ValueError) and return a <=80-char synthetic tag."""
+    if note is None:
+        return None
+    normalized = unicodedata.normalize("NFKC", note)
+    # Strip invisible/format/zero-width chars before matching so bypasses collapse.
+    compact = "".join(ch for ch in normalized if unicodedata.category(ch) != "Cf")
+    if not _CONTROL_CHARS_RE.sub(" ", compact).strip():
+        return None
+
+    if (
+        _EMAIL_RE.search(compact)
+        or _OBFUSCATED_EMAIL_RE.search(compact)
+        or _BARE_EMAIL_DOTTED_RE.search(compact)
+        or _BARE_EMAIL_DOMAIN_RE.search(compact)
+    ):
+        raise ValueError("PII rejected: email address detected in note")
+
+    for match in _PHONE_CANDIDATE_RE.finditer(compact):
+        digit_count = sum(1 for ch in match.group(0) if ch.isdigit())
+        if digit_count >= 10:
+            raise ValueError("PII rejected: phone number detected in note")
+
+    if _SPELLED_PHONE_RE.search(compact):
+        raise ValueError("PII rejected: spelled-out phone number detected in note")
+
+    cleaned = _CONTROL_CHARS_RE.sub(" ", compact).strip()
+    cleaned = cleaned[:80].rstrip()
+    return cleaned or None
+
+
+@dataclass
+class FaultRecord:
+    """In-memory ephemeral fault entry (zero disk writes, hashed nonces only)."""
+
+    city_id: str
+    corridor_id: str
+    corridor_idx: int
+    category: str
+    nonces: set[str] = field(default_factory=set)
+    raw_confirmations: int = 0
+    notes: list[str] = field(default_factory=list)
+    updated_at: float = 0.0
+    display_name: str = ""
+    quorum_threshold: int = DEFAULT_QUORUM_THRESHOLD
+    _burst_seq: int = 0
+
+
+class QuorumGuard:
+    """Thread-safe RAM-only 5-confirm quorum gate with zero-PII enforcement."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._faults: dict[tuple[str, str], FaultRecord] = {}
+        self._fault_version: dict[str, int] = {}
+        self._gate_overridden: dict[str, bool] = {}
+
+    @staticmethod
+    def status_for_count(unique_count: int, threshold: int = DEFAULT_QUORUM_THRESHOLD) -> str:
+        if unique_count <= 0:
+            return "CLEAR"
+        if unique_count == 1:
+            return "UNVERIFIED_LOGGED"
+        if unique_count < threshold:
+            return "CAUTION"
+        return "EDGE_BLOCK"
+
+    def get_fault_version(self, city_id: str) -> int:
+        with self._lock:
+            return self._fault_version.get(city_id, 0)
+
+    def is_gate_overridden(self, city_id: str) -> bool:
+        with self._lock:
+            return self._gate_overridden.get(city_id, False)
+
+    def is_pristine(self, city_id: str) -> bool:
+        with self._lock:
+            if self._gate_overridden.get(city_id, False):
+                return False
+            return not any(cid == city_id for (cid, _) in self._faults)
+
+    def _build_city_snapshot_unlocked(
+        self, city_id: str, threshold: Optional[int] = None
+    ) -> tuple[frozenset[int], frozenset[int], list[dict[str, Any]], dict[str, Any], bool]:
+        blocked_idxs: set[int] = set()
+        caution_idxs: set[int] = set()
+        cards: list[dict[str, Any]] = []
+        unverified_count = 0
+        caution_count = 0
+        blocked_count = 0
+
+        city_records = [rec for (cid, _), rec in self._faults.items() if cid == city_id]
+        city_records.sort(key=lambda r: (-len(r.nonces), -r.updated_at, r.corridor_id))
+
+        for rec in city_records:
+            unique_count = len(rec.nonces)
+            eff_threshold = rec.quorum_threshold if threshold is None else threshold
+            status = self.status_for_count(unique_count, threshold=eff_threshold)
+            if status == "UNVERIFIED_LOGGED":
+                unverified_count += 1
+            elif status == "CAUTION":
+                caution_count += 1
+                caution_idxs.add(rec.corridor_idx)
+            elif status == "EDGE_BLOCK":
+                blocked_count += 1
+                blocked_idxs.add(rec.corridor_idx)
+
+            cards.append(
+                {
+                    "corridor_id": rec.corridor_id,
+                    "display_name": rec.display_name or rec.corridor_id,
+                    "category": rec.category,
+                    "raw_confirmations": rec.raw_confirmations,
+                    "unique_ephemeral_sessions": unique_count,
+                    "quorum_threshold": eff_threshold,
+                    "status": status,
+                    "notes": list(rec.notes),
+                    "updated_at": rec.updated_at,
+                }
+            )
+
+        gate_overridden = self._gate_overridden.get(city_id, False)
+        summary = {
+            "total_tracked": len(cards),
+            "unverified_count": unverified_count,
+            "caution_count": caution_count,
+            "blocked_count": blocked_count,
+            "fault_version": self._fault_version.get(city_id, 0),
+            "gate_overridden": gate_overridden,
+            "pii_stored_bytes": 0,
+        }
+        return frozenset(blocked_idxs), frozenset(caution_idxs), cards, summary, gate_overridden
+
+    def submit_fault(
+        self,
+        city_id: str,
+        corridor_id: str,
+        corridor_idx: int,
+        display_name: str,
+        category: str,
+        ephemeral_nonce: str,
+        note: Optional[str] = None,
+        session_burst: int = 1,
+        threshold: int = DEFAULT_QUORUM_THRESHOLD,
+        is_dynamic_gate: bool = False,
+    ) -> dict[str, Any]:
+        """Record an ephemeral fault report after strict PII validation."""
+        cleaned_note = scrub_or_reject_pii(note)
+        if session_burst < 1:
+            raise ValueError("session_burst must be >= 1")
+
+        nonce_hash = _hash_nonce(ephemeral_nonce)
+        nonce_cap = max(threshold, MAX_TRACKED_NONCES_PER_FAULT)
+        key = (city_id, corridor_id)
+        now = time.time()
+
+        with self._lock:
+            rec = self._faults.get(key)
+            if rec is None:
+                rec = FaultRecord(
+                    city_id=city_id,
+                    corridor_id=corridor_id,
+                    corridor_idx=corridor_idx,
+                    category=category,
+                    display_name=display_name,
+                    quorum_threshold=threshold,
+                    updated_at=now,
+                )
+                self._faults[key] = rec
+            else:
+                rec.corridor_idx = corridor_idx
+                rec.category = category
+                rec.display_name = display_name
+                rec.quorum_threshold = threshold
+
+            if session_burst == 1:
+                if len(rec.nonces) < nonce_cap or nonce_hash in rec.nonces:
+                    rec.nonces.add(nonce_hash)
+            else:
+                remaining = max(0, nonce_cap - len(rec.nonces))
+                add_count = min(session_burst, remaining)
+                for _ in range(add_count):
+                    rec.nonces.add(f"{nonce_hash}:b:{rec._burst_seq}")
+                    rec._burst_seq += 1
+
+            rec.raw_confirmations += session_burst
+            if cleaned_note is not None and cleaned_note not in rec.notes:
+                rec.notes.append(cleaned_note)
+                if len(rec.notes) > 3:
+                    rec.notes = rec.notes[-3:]
+            rec.updated_at = now
+
+            new_version = self._fault_version.get(city_id, 0) + 1
+            self._fault_version[city_id] = new_version
+            if is_dynamic_gate:
+                self._gate_overridden[city_id] = True
+
+            _, _, cards, summary, _ = self._build_city_snapshot_unlocked(city_id, threshold=None)
+            unique_count = len(rec.nonces)
+            status = self.status_for_count(unique_count, threshold=threshold)
+
+            return {
+                "corridor_id": rec.corridor_id,
+                "display_name": rec.display_name or rec.corridor_id,
+                "category": rec.category,
+                "raw_confirmations": rec.raw_confirmations,
+                "unique_ephemeral_sessions": unique_count,
+                "quorum_threshold": threshold,
+                "status": status,
+                "all_faults": cards,
+                "summary": summary,
+                "fault_version": new_version,
+                "pii_stored_bytes": 0,
+            }
+
+    def get_city_fault_states(
+        self, city_id: str, threshold: Optional[int] = None
+    ) -> tuple[frozenset[int], frozenset[int], list[dict[str, Any]], dict[str, Any], bool]:
+        with self._lock:
+            return self._build_city_snapshot_unlocked(city_id, threshold=threshold)
+
+    def reset_city(self, city_id: str, restore_auto_gate: bool = False) -> dict[str, Any]:
+        with self._lock:
+            stale_keys = [key for key in self._faults if key[0] == city_id]
+            for key in stale_keys:
+                del self._faults[key]
+            self._gate_overridden[city_id] = not restore_auto_gate
+            new_version = self._fault_version.get(city_id, 0) + 1
+            self._fault_version[city_id] = new_version
+            _, _, cards, summary, _ = self._build_city_snapshot_unlocked(city_id)
+            return {
+                "status": "ok",
+                "city_id": city_id,
+                "all_faults": cards,
+                "summary": summary,
+                "fault_version": new_version,
+                "pii_stored_bytes": 0,
+            }

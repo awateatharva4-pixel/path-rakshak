@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.env
+.env.*
+*.log
+tests/
+baker/
+frontend/
+_backup_data_dec15/
+backend/scripts/
+.git/
+.gitignore
+render.yaml
+Dockerfile

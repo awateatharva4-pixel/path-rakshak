@@ -1,0 +1,18 @@
+# Note: Repo-root Blueprint lives at ../render.yaml (auto-discovered by Render).
+# Use this file ONLY if deploying app/ itself with Blueprint Path = render.yaml
+# and parent repo context; otherwise use ../render.yaml.
+services:
+  - type: web
+    name: path-rakshak-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: uvicorn app.backend.main:app --host 0.0.0.0 --port $PORT --workers 1 --loop uvloop --http httptools
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHONPATH
+        value: ..
+      - key: PR_DATA_DIR
+        value: ./data
+      - key: PR_CORS_ORIGINS
+        sync: false

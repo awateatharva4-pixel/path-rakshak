@@ -1,0 +1,19 @@
+# Repo-root Render Blueprint for Path Rakshak backend (auto-discovered by Render).
+services:
+  - type: web
+    name: path-rakshak-api
+    runtime: python
+    plan: free
+    rootDir: app
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: uvicorn app.backend.main:app --host 0.0.0.0 --port $PORT --workers 1 --loop uvloop --http httptools
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHONPATH
+        value: ..
+      - key: PR_DATA_DIR
+        value: ./data
+      # Set comma-separated frontend origins WITHOUT trailing slash, e.g.:
+      # https://path-rakshak.vercel.app,https://path-rakshak.onrender.com
+      - key: PR_CORS_ORIGINS
+        sync: false

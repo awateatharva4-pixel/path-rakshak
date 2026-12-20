@@ -1,0 +1,40 @@
+{
+  "cities": {
+    "synthetic_pilot": {
+      "display_name": "Synthetic 6-Ward Pilot",
+      "bbox": [74.215, 16.684, 74.265, 16.718],
+      "center": [74.2400, 16.7010],
+      "zoom": 13.4,
+      "has_full_gtfs": true,
+      "has_pmtiles": false
+    },
+    "bengaluru": {
+      "display_name": "Bengaluru Baked Graph",
+      "bbox": [77.515, 12.905, 77.645, 13.015],
+      "center": [77.5800, 12.9600],
+      "zoom": 12.6,
+      "has_full_gtfs": true,
+      "has_pmtiles": false,
+      "max_nodes": 15000,
+      "ward_clusters": 20
+    },
+    "pune": {
+      "display_name": "Pune Baked Graph",
+      "bbox": [73.750, 18.450, 73.960, 18.640],
+      "center": [73.8567, 18.5204],
+      "zoom": 12.2,
+      "has_full_gtfs": true,
+      "has_pmtiles": true,
+      "max_nodes": 15000
+    },
+    "kolhapur": {
+      "display_name": "Kolhapur Baked Graph",
+      "bbox": [74.180, 16.645, 74.290, 16.750],
+      "center": [74.2433, 16.7050],
+      "zoom": 12.6,
+      "has_full_gtfs": false,
+      "has_pmtiles": true,
+      "max_nodes": 12000
+    }
+  }
+}

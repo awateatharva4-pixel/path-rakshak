@@ -1,0 +1,75 @@
+"""Path Rakshak (SC-1) runtime configuration and frozen solver constants."""
+from __future__ import annotations
+
+import os
+import warnings
+from pathlib import Path
+
+APP_ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = Path(os.getenv("PR_DATA_DIR", str(APP_ROOT / "data"))).resolve()
+MANIFEST_PATH = DATA_DIR / "cities_manifest.json"
+FRONTEND_DIST_DIR = Path(os.getenv("PR_FRONTEND_DIST", str(APP_ROOT / "frontend" / "dist"))).resolve()
+
+# Solver invariants synced 1-to-1 with v5 baker/precompute_sweeps.py
+DISCONNECTED_PENALTY_MIN: float = 60.0
+DARK_PENALTY_TIME_MULT: float = 4.0  # Split-invariant (free-flow total = 5.0 * bt)
+ROAD_BPR_ALPHA: float = 0.90
+TRANSIT_BPR_ALPHA: float = 0.45
+CAUTION_SPEED_MULTIPLIER: float = 1.5
+SEVERITY_EPS: float = 1e-9
+
+DEFAULT_MSA_ITERS: int = 4
+LIVE_DELTA_MSA_ITERS: int = 2
+MAX_LIVE_ROI_SHORTLIST: int = 4
+LARGE_GRAPH_EDGE_THRESHOLD: int = 1000
+LARGE_GRAPH_CORRIDOR_THRESHOLD: int = 1000
+DEFAULT_QUORUM_THRESHOLD: int = 5
+MAX_TRACKED_NONCES_PER_FAULT: int = 64
+MEMORY_LIMIT_MB: int = 512
+
+# Size-aware LRU cache caps (prevents Render Free Tier 512 MB OOM on Bengaluru)
+SIMULATE_CACHE_MAX_ENTRIES: int = 16
+LARGE_GRAPH_SIM_CACHE_MAX: int = 4
+BASE_EVAL_CACHE_MAX: int = 4
+LARGE_GRAPH_BASE_EVAL_CACHE_MAX: int = 2
+
+# Demand trip shares across essential destination types
+TRIP_SHARES: dict[str, float] = {
+    "hospital": 0.40,
+    "school": 0.30,
+    "market": 0.30,
+}
+
+# Preset severity tiers & caution thresholds
+PRESET_SEVERITIES: tuple[float, ...] = (0.0, 10.3, 27.6, 44.8)
+CAUTION_TIER_THRESHOLDS: dict[int, float] = {
+    1: 10.3,
+    2: 27.6,
+    3: 44.8,
+}
+DYNAMIC_GATE_CAUTION_MIN_PCT: float = 10.3
+DYNAMIC_GATE_BLOCK_MIN_PCT: float = 27.6
+
+# CORS configuration (override via comma-separated PR_CORS_ORIGINS)
+_DEFAULT_CORS = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:4173",
+    "http://127.0.0.1:4173",
+]
+
+
+def get_allowed_cors_origins() -> list[str]:
+    raw = os.getenv("PR_CORS_ORIGINS", "").strip()
+    if not raw:
+        if os.getenv("RENDER", "").lower() in ("true", "1"):
+            warnings.warn(
+                "PR_CORS_ORIGINS is unset on Render; defaulting to localhost origins only. "
+                "Set comma-separated frontend origins (no trailing slash) to enable browser calls.",
+                stacklevel=1,
+            )
+        return list(_DEFAULT_CORS)
+    return [item.strip().rstrip("/") for item in raw.split(",") if item.strip()]
+
+
+ALLOWED_CORS_ORIGINS: list[str] = get_allowed_cors_origins()

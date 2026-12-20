@@ -1,0 +1,2564 @@
+{
+  "components": {
+    "schemas": {
+      "BaseMapResponse": {
+        "properties": {
+          "active_faults": {
+            "items": {
+              "$ref": "#/components/schemas/FaultCardItem"
+            },
+            "title": "Active Faults",
+            "type": "array"
+          },
+          "baked_at_iso": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baked At Iso"
+          },
+          "base_map_geojson": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Included only when include_geojson=true; otherwise stream geojson_url for 0-RAM overhead",
+            "title": "Base Map Geojson"
+          },
+          "center": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "Center",
+            "type": "array"
+          },
+          "city_id": {
+            "title": "City Id",
+            "type": "string"
+          },
+          "corridors": {
+            "items": {
+              "$ref": "#/components/schemas/CorridorMeta"
+            },
+            "title": "Corridors",
+            "type": "array"
+          },
+          "corridors_total": {
+            "title": "Corridors Total",
+            "type": "integer"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "dynamic_gate_corridor_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dynamic Gate Corridor Id"
+          },
+          "dynamic_gate_repair_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dynamic Gate Repair Id"
+          },
+          "dynamic_gate_tag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dynamic Gate Tag"
+          },
+          "edges_count": {
+            "title": "Edges Count",
+            "type": "integer"
+          },
+          "fault_summary": {
+            "$ref": "#/components/schemas/FaultSummary"
+          },
+          "geojson_url": {
+            "description": "Pre-compressed .gz GeoJSON stream endpoint",
+            "title": "Geojson Url",
+            "type": "string"
+          },
+          "has_full_gtfs": {
+            "title": "Has Full Gtfs",
+            "type": "boolean"
+          },
+          "has_pmtiles": {
+            "default": false,
+            "title": "Has Pmtiles",
+            "type": "boolean"
+          },
+          "intersections": {
+            "items": {
+              "$ref": "#/components/schemas/IntersectionMeta"
+            },
+            "title": "Intersections",
+            "type": "array"
+          },
+          "lit_osm_pct": {
+            "title": "Lit Osm Pct",
+            "type": "number"
+          },
+          "nodes_count": {
+            "title": "Nodes Count",
+            "type": "integer"
+          },
+          "pmtiles_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pmtiles Url"
+          },
+          "pois": {
+            "items": {
+              "$ref": "#/components/schemas/PoiMeta"
+            },
+            "title": "Pois",
+            "type": "array"
+          },
+          "raw_edge_count": {
+            "title": "Raw Edge Count",
+            "type": "integer"
+          },
+          "repairs": {
+            "items": {
+              "$ref": "#/components/schemas/RepairCandidateMeta"
+            },
+            "title": "Repairs",
+            "type": "array"
+          },
+          "step_osm_pct": {
+            "title": "Step Osm Pct",
+            "type": "number"
+          },
+          "wards": {
+            "items": {
+              "$ref": "#/components/schemas/WardMeta"
+            },
+            "title": "Wards",
+            "type": "array"
+          },
+          "zoom": {
+            "title": "Zoom",
+            "type": "number"
+          }
+        },
+        "required": [
+          "city_id",
+          "display_name",
+          "center",
+          "zoom",
+          "has_full_gtfs",
+          "geojson_url",
+          "corridors_total",
+          "nodes_count",
+          "edges_count",
+          "raw_edge_count",
+          "lit_osm_pct",
+          "step_osm_pct",
+          "wards",
+          "pois",
+          "intersections",
+          "corridors",
+          "repairs",
+          "active_faults",
+          "fault_summary"
+        ],
+        "title": "BaseMapResponse",
+        "type": "object"
+      },
+      "BenchmarkRow": {
+        "properties": {
+          "effective_er_min": {
+            "title": "Effective Er Min",
+            "type": "number"
+          },
+          "effective_travel_min": {
+            "title": "Effective Travel Min",
+            "type": "number"
+          },
+          "essential_access_pct": {
+            "title": "Essential Access Pct",
+            "type": "number"
+          },
+          "gtfs_mode": {
+            "title": "Gtfs Mode",
+            "type": "string"
+          },
+          "isolated_wards": {
+            "title": "Isolated Wards",
+            "type": "integer"
+          },
+          "max_edge_load_ratio": {
+            "title": "Max Edge Load Ratio",
+            "type": "number"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "repair_id": {
+            "title": "Repair Id",
+            "type": "string"
+          },
+          "safe_lit_share_pct": {
+            "title": "Safe Lit Share Pct",
+            "type": "number"
+          },
+          "severity_pct": {
+            "title": "Severity Pct",
+            "type": "number"
+          },
+          "step_free_share_pct": {
+            "title": "Step Free Share Pct",
+            "type": "number"
+          },
+          "sweep_key": {
+            "title": "Sweep Key",
+            "type": "string"
+          },
+          "use_caution": {
+            "title": "Use Caution",
+            "type": "boolean"
+          },
+          "use_crowding": {
+            "title": "Use Crowding",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sweep_key",
+          "mode",
+          "gtfs_mode",
+          "severity_pct",
+          "use_crowding",
+          "use_caution",
+          "repair_id",
+          "essential_access_pct",
+          "isolated_wards",
+          "effective_travel_min",
+          "effective_er_min",
+          "safe_lit_share_pct",
+          "step_free_share_pct",
+          "max_edge_load_ratio"
+        ],
+        "title": "BenchmarkRow",
+        "type": "object"
+      },
+      "CitiesResponse": {
+        "properties": {
+          "cities": {
+            "items": {
+              "$ref": "#/components/schemas/CitySummary"
+            },
+            "title": "Cities",
+            "type": "array"
+          },
+          "default_city": {
+            "title": "Default City",
+            "type": "string"
+          }
+        },
+        "required": [
+          "default_city",
+          "cities"
+        ],
+        "title": "CitiesResponse",
+        "type": "object"
+      },
+      "CitySummary": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "baked_at_iso": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baked At Iso"
+          },
+          "center": {
+            "description": "[lon, lat]",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "Center",
+            "type": "array"
+          },
+          "city_id": {
+            "title": "City Id",
+            "type": "string"
+          },
+          "corridor_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Corridor Count"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "has_full_gtfs": {
+            "title": "Has Full Gtfs",
+            "type": "boolean"
+          },
+          "has_pmtiles": {
+            "default": false,
+            "title": "Has Pmtiles",
+            "type": "boolean"
+          },
+          "zoom": {
+            "title": "Zoom",
+            "type": "number"
+          }
+        },
+        "required": [
+          "city_id",
+          "display_name",
+          "center",
+          "zoom",
+          "has_full_gtfs",
+          "available"
+        ],
+        "title": "CitySummary",
+        "type": "object"
+      },
+      "CorridorMeta": {
+        "properties": {
+          "corridor_id": {
+            "title": "Corridor Id",
+            "type": "string"
+          },
+          "corridor_idx": {
+            "title": "Corridor Idx",
+            "type": "integer"
+          },
+          "cut_rank_pct": {
+            "title": "Cut Rank Pct",
+            "type": "number"
+          },
+          "default_fault_type": {
+            "default": "lane_cut",
+            "enum": [
+              "broken_bridge",
+              "waterlogging",
+              "dark_street",
+              "blocked_stairs",
+              "lane_cut"
+            ],
+            "title": "Default Fault Type",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "disruption_tier": {
+            "maximum": 3.0,
+            "minimum": 0.0,
+            "title": "Disruption Tier",
+            "type": "integer"
+          },
+          "dynamic_gate_tag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dynamic Gate Tag"
+          },
+          "lit": {
+            "title": "Lit",
+            "type": "boolean"
+          },
+          "lit_source": {
+            "enum": [
+              "official_gis",
+              "osm_tag",
+              "highway_proxy",
+              "assumed_transit"
+            ],
+            "title": "Lit Source",
+            "type": "string"
+          },
+          "repair_candidate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repair Candidate"
+          },
+          "static_caution_tier": {
+            "default": 0,
+            "maximum": 3.0,
+            "minimum": 0.0,
+            "title": "Static Caution Tier",
+            "type": "integer"
+          },
+          "step_free": {
+            "title": "Step Free",
+            "type": "boolean"
+          },
+          "step_source": {
+            "enum": [
+              "official_gis",
+              "osm_tag",
+              "highway_proxy",
+              "assumed_transit"
+            ],
+            "title": "Step Source",
+            "type": "string"
+          },
+          "ui_mode": {
+            "enum": [
+              "road",
+              "bridge",
+              "bus"
+            ],
+            "title": "Ui Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "corridor_idx",
+          "corridor_id",
+          "display_name",
+          "ui_mode",
+          "lit",
+          "lit_source",
+          "step_free",
+          "step_source",
+          "disruption_tier",
+          "cut_rank_pct"
+        ],
+        "title": "CorridorMeta",
+        "type": "object"
+      },
+      "CorridorRuntimeState": {
+        "properties": {
+          "load_ratio": {
+            "title": "Load Ratio",
+            "type": "number"
+          },
+          "on_active_route": {
+            "default": false,
+            "title": "On Active Route",
+            "type": "boolean"
+          },
+          "on_naive_route": {
+            "default": false,
+            "title": "On Naive Route",
+            "type": "boolean"
+          },
+          "quorum_count": {
+            "default": 0,
+            "title": "Quorum Count",
+            "type": "integer"
+          },
+          "quorum_status": {
+            "default": "CLEAR",
+            "enum": [
+              "CLEAR",
+              "UNVERIFIED_LOGGED",
+              "CAUTION",
+              "EDGE_BLOCK"
+            ],
+            "title": "Quorum Status",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "disrupted",
+              "quorum_blocked",
+              "repaired"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "load_ratio"
+        ],
+        "title": "CorridorRuntimeState",
+        "type": "object"
+      },
+      "DarkCorridorSummary": {
+        "properties": {
+          "corridor_id": {
+            "title": "Corridor Id",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "lit_source": {
+            "enum": [
+              "official_gis",
+              "osm_tag",
+              "highway_proxy",
+              "assumed_transit"
+            ],
+            "title": "Lit Source",
+            "type": "string"
+          },
+          "on_active_route": {
+            "default": false,
+            "title": "On Active Route",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "corridor_id",
+          "display_name",
+          "lit_source"
+        ],
+        "title": "DarkCorridorSummary",
+        "type": "object"
+      },
+      "ErTriageRow": {
+        "properties": {
+          "delta_min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delta Min"
+          },
+          "eta_min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eta Min"
+          },
+          "hospital_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hospital Name"
+          },
+          "naive_eta_min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Naive Eta Min"
+          },
+          "nearest_hospital_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nearest Hospital Id"
+          },
+          "reachable": {
+            "title": "Reachable",
+            "type": "boolean"
+          },
+          "ward_id": {
+            "title": "Ward Id",
+            "type": "string"
+          },
+          "ward_name": {
+            "title": "Ward Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ward_id",
+          "ward_name",
+          "reachable"
+        ],
+        "title": "ErTriageRow",
+        "type": "object"
+      },
+      "FaultCardItem": {
+        "properties": {
+          "category": {
+            "enum": [
+              "broken_bridge",
+              "waterlogging",
+              "dark_street",
+              "blocked_stairs",
+              "lane_cut"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "corridor_id": {
+            "title": "Corridor Id",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "quorum_threshold": {
+            "maximum": 10.0,
+            "minimum": 2.0,
+            "title": "Quorum Threshold",
+            "type": "integer"
+          },
+          "raw_confirmations": {
+            "minimum": 0.0,
+            "title": "Raw Confirmations",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "CLEAR",
+              "UNVERIFIED_LOGGED",
+              "CAUTION",
+              "EDGE_BLOCK"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "unique_ephemeral_sessions": {
+            "minimum": 0.0,
+            "title": "Unique Ephemeral Sessions",
+            "type": "integer"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "number"
+          }
+        },
+        "required": [
+          "corridor_id",
+          "display_name",
+          "category",
+          "raw_confirmations",
+          "unique_ephemeral_sessions",
+          "quorum_threshold",
+          "status",
+          "updated_at"
+        ],
+        "title": "FaultCardItem",
+        "type": "object"
+      },
+      "FaultSummary": {
+        "properties": {
+          "blocked_count": {
+            "default": 0,
+            "title": "Blocked Count",
+            "type": "integer"
+          },
+          "caution_count": {
+            "default": 0,
+            "title": "Caution Count",
+            "type": "integer"
+          },
+          "fault_version": {
+            "default": 0,
+            "title": "Fault Version",
+            "type": "integer"
+          },
+          "gate_overridden": {
+            "default": false,
+            "title": "Gate Overridden",
+            "type": "boolean"
+          },
+          "pii_stored_bytes": {
+            "const": 0,
+            "default": 0,
+            "title": "Pii Stored Bytes",
+            "type": "integer"
+          },
+          "total_tracked": {
+            "default": 0,
+            "title": "Total Tracked",
+            "type": "integer"
+          },
+          "unverified_count": {
+            "default": 0,
+            "title": "Unverified Count",
+            "type": "integer"
+          }
+        },
+        "title": "FaultSummary",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HealthResponse": {
+        "properties": {
+          "available_cities": {
+            "items": {
+              "$ref": "#/components/schemas/CitySummary"
+            },
+            "title": "Available Cities",
+            "type": "array"
+          },
+          "benchmark_50k_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark 50K Ms"
+          },
+          "corridors_count": {
+            "title": "Corridors Count",
+            "type": "integer"
+          },
+          "dead_corridors": {
+            "title": "Dead Corridors",
+            "type": "integer"
+          },
+          "edges_count": {
+            "title": "Edges Count",
+            "type": "integer"
+          },
+          "fault_version": {
+            "default": 0,
+            "title": "Fault Version",
+            "type": "integer"
+          },
+          "lit_osm_pct": {
+            "title": "Lit Osm Pct",
+            "type": "number"
+          },
+          "loaded_city": {
+            "title": "Loaded City",
+            "type": "string"
+          },
+          "memory_limit_mb": {
+            "default": 512,
+            "title": "Memory Limit Mb",
+            "type": "integer"
+          },
+          "nodes_count": {
+            "title": "Nodes Count",
+            "type": "integer"
+          },
+          "pii_stored_bytes": {
+            "const": 0,
+            "default": 0,
+            "title": "Pii Stored Bytes",
+            "type": "integer"
+          },
+          "raw_edge_count": {
+            "title": "Raw Edge Count",
+            "type": "integer"
+          },
+          "rss_mb": {
+            "title": "Rss Mb",
+            "type": "number"
+          },
+          "rss_method": {
+            "title": "Rss Method",
+            "type": "string"
+          },
+          "status": {
+            "const": "ok",
+            "default": "ok",
+            "title": "Status",
+            "type": "string"
+          },
+          "step_osm_pct": {
+            "title": "Step Osm Pct",
+            "type": "number"
+          }
+        },
+        "required": [
+          "rss_mb",
+          "rss_method",
+          "loaded_city",
+          "available_cities",
+          "nodes_count",
+          "edges_count",
+          "raw_edge_count",
+          "corridors_count",
+          "dead_corridors",
+          "lit_osm_pct",
+          "step_osm_pct"
+        ],
+        "title": "HealthResponse",
+        "type": "object"
+      },
+      "IntersectionMeta": {
+        "properties": {
+          "lat": {
+            "title": "Lat",
+            "type": "number"
+          },
+          "lon": {
+            "title": "Lon",
+            "type": "number"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "node_idx": {
+            "title": "Node Idx",
+            "type": "integer"
+          },
+          "node_type": {
+            "title": "Node Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_idx",
+          "node_id",
+          "node_type",
+          "lon",
+          "lat"
+        ],
+        "title": "IntersectionMeta",
+        "type": "object"
+      },
+      "ItineraryStep": {
+        "properties": {
+          "corridor_id": {
+            "title": "Corridor Id",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "lit": {
+            "title": "Lit",
+            "type": "boolean"
+          },
+          "lit_source": {
+            "enum": [
+              "official_gis",
+              "osm_tag",
+              "highway_proxy",
+              "assumed_transit"
+            ],
+            "title": "Lit Source",
+            "type": "string"
+          },
+          "load_ratio": {
+            "title": "Load Ratio",
+            "type": "number"
+          },
+          "minutes": {
+            "title": "Minutes",
+            "type": "number"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "step_free": {
+            "title": "Step Free",
+            "type": "boolean"
+          },
+          "step_idx": {
+            "title": "Step Idx",
+            "type": "integer"
+          },
+          "step_source": {
+            "enum": [
+              "official_gis",
+              "osm_tag",
+              "highway_proxy",
+              "assumed_transit"
+            ],
+            "title": "Step Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step_idx",
+          "corridor_id",
+          "display_name",
+          "mode",
+          "minutes",
+          "lit",
+          "lit_source",
+          "step_free",
+          "step_source",
+          "load_ratio"
+        ],
+        "title": "ItineraryStep",
+        "type": "object"
+      },
+      "OperationalOverlays": {
+        "properties": {
+          "simulated_er_pre_alert": {
+            "$ref": "#/components/schemas/SimulatedErOverlay"
+          },
+          "simulated_planning_roi": {
+            "$ref": "#/components/schemas/SimulatedPlanningOverlay"
+          },
+          "simulated_police_a9f2": {
+            "$ref": "#/components/schemas/SimulatedPoliceOverlay"
+          }
+        },
+        "required": [
+          "simulated_police_a9f2",
+          "simulated_er_pre_alert",
+          "simulated_planning_roi"
+        ],
+        "title": "OperationalOverlays",
+        "type": "object"
+      },
+      "PoiMeta": {
+        "properties": {
+          "er_capacity": {
+            "default": 0,
+            "title": "Er Capacity",
+            "type": "integer"
+          },
+          "lat": {
+            "title": "Lat",
+            "type": "number"
+          },
+          "lon": {
+            "title": "Lon",
+            "type": "number"
+          },
+          "node_idx": {
+            "title": "Node Idx",
+            "type": "integer"
+          },
+          "poi_id": {
+            "title": "Poi Id",
+            "type": "string"
+          },
+          "poi_name": {
+            "title": "Poi Name",
+            "type": "string"
+          },
+          "poi_type": {
+            "enum": [
+              "hospital",
+              "school",
+              "market"
+            ],
+            "title": "Poi Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "poi_id",
+          "poi_name",
+          "poi_type",
+          "node_idx",
+          "lon",
+          "lat"
+        ],
+        "title": "PoiMeta",
+        "type": "object"
+      },
+      "PrunedCandidateItem": {
+        "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "non_step_free",
+              "zero_static_gain",
+              "capped_low_relief",
+              "not_disrupted"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "repair_id": {
+            "title": "Repair Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repair_id",
+          "display_name",
+          "reason"
+        ],
+        "title": "PrunedCandidateItem",
+        "type": "object"
+      },
+      "RepairCandidateMeta": {
+        "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "est_cost_tier": {
+            "title": "Est Cost Tier",
+            "type": "string"
+          },
+          "lat": {
+            "title": "Lat",
+            "type": "number"
+          },
+          "lon": {
+            "title": "Lon",
+            "type": "number"
+          },
+          "primary_corridor": {
+            "title": "Primary Corridor",
+            "type": "string"
+          },
+          "repair_id": {
+            "title": "Repair Id",
+            "type": "string"
+          },
+          "repair_idx": {
+            "title": "Repair Idx",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "repair_idx",
+          "repair_id",
+          "display_name",
+          "primary_corridor",
+          "est_cost_tier",
+          "lon",
+          "lat"
+        ],
+        "title": "RepairCandidateMeta",
+        "type": "object"
+      },
+      "ReportFaultRequest": {
+        "properties": {
+          "category": {
+            "enum": [
+              "broken_bridge",
+              "waterlogging",
+              "dark_street",
+              "blocked_stairs",
+              "lane_cut"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "city_id": {
+            "default": "synthetic_pilot",
+            "title": "City Id",
+            "type": "string"
+          },
+          "corridor_id": {
+            "title": "Corridor Id",
+            "type": "string"
+          },
+          "ephemeral_nonce": {
+            "maxLength": 128,
+            "minLength": 4,
+            "title": "Ephemeral Nonce",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "quorum_threshold": {
+            "default": 5,
+            "maximum": 10.0,
+            "minimum": 2.0,
+            "title": "Quorum Threshold",
+            "type": "integer"
+          },
+          "session_burst": {
+            "default": 1,
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Session Burst",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "corridor_id",
+          "category",
+          "ephemeral_nonce"
+        ],
+        "title": "ReportFaultRequest",
+        "type": "object"
+      },
+      "ReportFaultResponse": {
+        "properties": {
+          "all_faults": {
+            "items": {
+              "$ref": "#/components/schemas/FaultCardItem"
+            },
+            "title": "All Faults",
+            "type": "array"
+          },
+          "category": {
+            "enum": [
+              "broken_bridge",
+              "waterlogging",
+              "dark_street",
+              "blocked_stairs",
+              "lane_cut"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "corridor_id": {
+            "title": "Corridor Id",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "fault_version": {
+            "title": "Fault Version",
+            "type": "integer"
+          },
+          "pii_stored_bytes": {
+            "const": 0,
+            "default": 0,
+            "title": "Pii Stored Bytes",
+            "type": "integer"
+          },
+          "quorum_threshold": {
+            "title": "Quorum Threshold",
+            "type": "integer"
+          },
+          "raw_confirmations": {
+            "title": "Raw Confirmations",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "CLEAR",
+              "UNVERIFIED_LOGGED",
+              "CAUTION",
+              "EDGE_BLOCK"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/FaultSummary"
+          },
+          "unique_ephemeral_sessions": {
+            "title": "Unique Ephemeral Sessions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "corridor_id",
+          "display_name",
+          "category",
+          "raw_confirmations",
+          "unique_ephemeral_sessions",
+          "quorum_threshold",
+          "status",
+          "all_faults",
+          "summary",
+          "fault_version"
+        ],
+        "title": "ReportFaultResponse",
+        "type": "object"
+      },
+      "ResetFaultsRequest": {
+        "properties": {
+          "city_id": {
+            "default": "synthetic_pilot",
+            "title": "City Id",
+            "type": "string"
+          },
+          "restore_auto_gate": {
+            "default": false,
+            "title": "Restore Auto Gate",
+            "type": "boolean"
+          }
+        },
+        "title": "ResetFaultsRequest",
+        "type": "object"
+      },
+      "ResetFaultsResponse": {
+        "properties": {
+          "all_faults": {
+            "items": {
+              "$ref": "#/components/schemas/FaultCardItem"
+            },
+            "title": "All Faults",
+            "type": "array"
+          },
+          "city_id": {
+            "title": "City Id",
+            "type": "string"
+          },
+          "fault_version": {
+            "title": "Fault Version",
+            "type": "integer"
+          },
+          "pii_stored_bytes": {
+            "const": 0,
+            "default": 0,
+            "title": "Pii Stored Bytes",
+            "type": "integer"
+          },
+          "status": {
+            "const": "ok",
+            "default": "ok",
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/FaultSummary"
+          }
+        },
+        "required": [
+          "city_id",
+          "summary",
+          "fault_version"
+        ],
+        "title": "ResetFaultsResponse",
+        "type": "object"
+      },
+      "RoiCandidateItem": {
+        "properties": {
+          "delta_access_pp": {
+            "title": "Delta Access Pp",
+            "type": "number"
+          },
+          "delta_effective_time_min": {
+            "title": "Delta Effective Time Min",
+            "type": "number"
+          },
+          "delta_isolated_wards": {
+            "title": "Delta Isolated Wards",
+            "type": "integer"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "est_cost_tier": {
+            "title": "Est Cost Tier",
+            "type": "string"
+          },
+          "post_access_pct": {
+            "title": "Post Access Pct",
+            "type": "number"
+          },
+          "post_er_min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Post Er Min"
+          },
+          "primary_corridor": {
+            "title": "Primary Corridor",
+            "type": "string"
+          },
+          "rank": {
+            "title": "Rank",
+            "type": "integer"
+          },
+          "repair_id": {
+            "title": "Repair Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rank",
+          "repair_id",
+          "display_name",
+          "primary_corridor",
+          "est_cost_tier",
+          "post_access_pct",
+          "delta_access_pp",
+          "delta_isolated_wards",
+          "delta_effective_time_min"
+        ],
+        "title": "RoiCandidateItem",
+        "type": "object"
+      },
+      "ScenarioEcho": {
+        "properties": {
+          "corridors_blocked_quorum": {
+            "title": "Corridors Blocked Quorum",
+            "type": "integer"
+          },
+          "corridors_cut": {
+            "title": "Corridors Cut",
+            "type": "integer"
+          },
+          "corridors_total": {
+            "title": "Corridors Total",
+            "type": "integer"
+          },
+          "dynamic_gate_status": {
+            "enum": [
+              "CLEAR",
+              "UNVERIFIED_LOGGED",
+              "CAUTION",
+              "EDGE_BLOCK"
+            ],
+            "title": "Dynamic Gate Status",
+            "type": "string"
+          },
+          "fault_version": {
+            "title": "Fault Version",
+            "type": "integer"
+          },
+          "gtfs_mode": {
+            "enum": [
+              "full_gtfs",
+              "osm_bus_fallback",
+              "road_only"
+            ],
+            "title": "Gtfs Mode",
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "combined",
+              "safe_lit",
+              "step_free",
+              "fastest_msa"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "preview_repair_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview Repair Id"
+          },
+          "severity_pct": {
+            "title": "Severity Pct",
+            "type": "number"
+          }
+        },
+        "required": [
+          "mode",
+          "gtfs_mode",
+          "severity_pct",
+          "corridors_cut",
+          "corridors_total",
+          "corridors_blocked_quorum",
+          "dynamic_gate_status",
+          "fault_version"
+        ],
+        "title": "ScenarioEcho",
+        "type": "object"
+      },
+      "SimulateRequest": {
+        "properties": {
+          "city_id": {
+            "default": "synthetic_pilot",
+            "title": "City Id",
+            "type": "string"
+          },
+          "compare_naive_gps": {
+            "default": true,
+            "title": "Compare Naive Gps",
+            "type": "boolean"
+          },
+          "destination_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination Id"
+          },
+          "disconnected_penalty_min": {
+            "default": 60.0,
+            "maximum": 300.0,
+            "minimum": 10.0,
+            "title": "Disconnected Penalty Min",
+            "type": "number"
+          },
+          "ephemeral_nonce": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ephemeral Nonce"
+          },
+          "gtfs_mode": {
+            "default": "full_gtfs",
+            "enum": [
+              "full_gtfs",
+              "osm_bus_fallback",
+              "road_only"
+            ],
+            "title": "Gtfs Mode",
+            "type": "string"
+          },
+          "mode": {
+            "default": "combined",
+            "enum": [
+              "combined",
+              "safe_lit",
+              "step_free",
+              "fastest_msa"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "msa_iters": {
+            "default": 4,
+            "maximum": 8.0,
+            "minimum": 1.0,
+            "title": "Msa Iters",
+            "type": "integer"
+          },
+          "origin_ward": {
+            "default": "W1",
+            "title": "Origin Ward",
+            "type": "string"
+          },
+          "police_opt_in": {
+            "default": true,
+            "title": "Police Opt In",
+            "type": "boolean"
+          },
+          "preview_repair_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview Repair Id"
+          },
+          "query_kind": {
+            "default": "city_sweep",
+            "enum": [
+              "city_sweep",
+              "custom_od",
+              "nearest_er"
+            ],
+            "title": "Query Kind",
+            "type": "string"
+          },
+          "quorum_threshold": {
+            "default": 5,
+            "maximum": 10.0,
+            "minimum": 2.0,
+            "title": "Quorum Threshold",
+            "type": "integer"
+          },
+          "severity_pct": {
+            "default": 44.8,
+            "maximum": 50.0,
+            "minimum": 0.0,
+            "title": "Severity Pct",
+            "type": "number"
+          },
+          "use_caution": {
+            "default": true,
+            "title": "Use Caution",
+            "type": "boolean"
+          },
+          "use_crowding": {
+            "default": true,
+            "title": "Use Crowding",
+            "type": "boolean"
+          }
+        },
+        "title": "SimulateRequest",
+        "type": "object"
+      },
+      "SimulateResponse": {
+        "properties": {
+          "benchmark_rows": {
+            "items": {
+              "$ref": "#/components/schemas/BenchmarkRow"
+            },
+            "title": "Benchmark Rows",
+            "type": "array"
+          },
+          "city_id": {
+            "title": "City Id",
+            "type": "string"
+          },
+          "corridor_states": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CorridorRuntimeState"
+            },
+            "title": "Corridor States",
+            "type": "object"
+          },
+          "disrupted_geojson": {
+            "additionalProperties": true,
+            "title": "Disrupted Geojson",
+            "type": "object"
+          },
+          "fault_version": {
+            "title": "Fault Version",
+            "type": "integer"
+          },
+          "itinerary_steps": {
+            "items": {
+              "$ref": "#/components/schemas/ItineraryStep"
+            },
+            "title": "Itinerary Steps",
+            "type": "array"
+          },
+          "kpis": {
+            "$ref": "#/components/schemas/SimulationKpis"
+          },
+          "naive_routes_geojson": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Naive Routes Geojson"
+          },
+          "overlays": {
+            "$ref": "#/components/schemas/OperationalOverlays"
+          },
+          "pii_stored_bytes": {
+            "const": 0,
+            "default": 0,
+            "title": "Pii Stored Bytes",
+            "type": "integer"
+          },
+          "route_breadcrumb": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Route Breadcrumb",
+            "type": "array"
+          },
+          "routes_geojson": {
+            "additionalProperties": true,
+            "title": "Routes Geojson",
+            "type": "object"
+          },
+          "scenario": {
+            "$ref": "#/components/schemas/ScenarioEcho"
+          },
+          "solve_latency_ms": {
+            "title": "Solve Latency Ms",
+            "type": "number"
+          },
+          "solver_config": {
+            "$ref": "#/components/schemas/SolverConfigEcho"
+          },
+          "source": {
+            "enum": [
+              "preset_cache",
+              "lru_cache",
+              "live_csr_solver",
+              "live_custom_od"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "ward_states": {
+            "items": {
+              "$ref": "#/components/schemas/WardRuntimeState"
+            },
+            "title": "Ward States",
+            "type": "array"
+          }
+        },
+        "required": [
+          "city_id",
+          "solve_latency_ms",
+          "source",
+          "fault_version",
+          "solver_config",
+          "scenario",
+          "kpis",
+          "corridor_states",
+          "ward_states",
+          "routes_geojson",
+          "disrupted_geojson",
+          "overlays"
+        ],
+        "title": "SimulateResponse",
+        "type": "object"
+      },
+      "SimulatedErOverlay": {
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "er_triage_rows": {
+            "items": {
+              "$ref": "#/components/schemas/ErTriageRow"
+            },
+            "title": "Er Triage Rows",
+            "type": "array"
+          },
+          "eta_min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eta Min"
+          },
+          "hospital_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hospital Name"
+          },
+          "label": {
+            "const": "SIMULATED",
+            "default": "SIMULATED",
+            "title": "Label",
+            "type": "string"
+          },
+          "naive_eta_min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Naive Eta Min"
+          },
+          "nearest_hospital_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nearest Hospital Id"
+          },
+          "persistent_ids": {
+            "const": 0,
+            "default": 0,
+            "title": "Persistent Ids",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "active"
+        ],
+        "title": "SimulatedErOverlay",
+        "type": "object"
+      },
+      "SimulatedPlanningOverlay": {
+        "properties": {
+          "label": {
+            "const": "SIMULATED",
+            "default": "SIMULATED",
+            "title": "Label",
+            "type": "string"
+          },
+          "pruned_candidates": {
+            "items": {
+              "$ref": "#/components/schemas/PrunedCandidateItem"
+            },
+            "title": "Pruned Candidates",
+            "type": "array"
+          },
+          "pruning_method": {
+            "default": "static_reachability_prescreen_then_delta_msa",
+            "title": "Pruning Method",
+            "type": "string"
+          },
+          "shortlist_evaluated_with_msa": {
+            "default": 0,
+            "title": "Shortlist Evaluated With Msa",
+            "type": "integer"
+          },
+          "top3": {
+            "items": {
+              "$ref": "#/components/schemas/RoiCandidateItem"
+            },
+            "title": "Top3",
+            "type": "array"
+          },
+          "total_disrupted_candidates": {
+            "default": 0,
+            "title": "Total Disrupted Candidates",
+            "type": "integer"
+          }
+        },
+        "title": "SimulatedPlanningOverlay",
+        "type": "object"
+      },
+      "SimulatedPoliceOverlay": {
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "commuter_identity": {
+            "title": "Commuter Identity",
+            "type": "null"
+          },
+          "corridor_segment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Corridor Segment"
+          },
+          "dark_corridors_in_city": {
+            "items": {
+              "$ref": "#/components/schemas/DarkCorridorSummary"
+            },
+            "title": "Dark Corridors In City",
+            "type": "array"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "label": {
+            "const": "SIMULATED",
+            "default": "SIMULATED",
+            "title": "Label",
+            "type": "string"
+          },
+          "patrol_unit": {
+            "const": "SIMULATED_PATROL_A9F2",
+            "default": "SIMULATED_PATROL_A9F2",
+            "title": "Patrol Unit",
+            "type": "string"
+          },
+          "persistent_id": {
+            "title": "Persistent Id",
+            "type": "null"
+          }
+        },
+        "required": [
+          "active"
+        ],
+        "title": "SimulatedPoliceOverlay",
+        "type": "object"
+      },
+      "SimulationKpis": {
+        "properties": {
+          "avg_er_reachable_min": {
+            "title": "Avg Er Reachable Min",
+            "type": "number"
+          },
+          "avg_reachable_min": {
+            "title": "Avg Reachable Min",
+            "type": "number"
+          },
+          "effective_er_min": {
+            "title": "Effective Er Min",
+            "type": "number"
+          },
+          "effective_travel_min": {
+            "title": "Effective Travel Min",
+            "type": "number"
+          },
+          "essential_access_pct": {
+            "title": "Essential Access Pct",
+            "type": "number"
+          },
+          "full_access_wards": {
+            "title": "Full Access Wards",
+            "type": "integer"
+          },
+          "hospital_access_pct": {
+            "title": "Hospital Access Pct",
+            "type": "number"
+          },
+          "isolated_wards": {
+            "title": "Isolated Wards",
+            "type": "integer"
+          },
+          "market_access_pct": {
+            "title": "Market Access Pct",
+            "type": "number"
+          },
+          "max_edge_load_ratio": {
+            "title": "Max Edge Load Ratio",
+            "type": "number"
+          },
+          "naive_access_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Naive Access Pct"
+          },
+          "naive_er_min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Naive Er Min"
+          },
+          "naive_isolated_wards": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Naive Isolated Wards"
+          },
+          "naive_lit_share_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Naive Lit Share Pct"
+          },
+          "naive_load_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Naive Load Ratio"
+          },
+          "naive_overloaded_edges_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Naive Overloaded Edges Count"
+          },
+          "naive_step_free_share_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Naive Step Free Share Pct"
+          },
+          "naive_travel_min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Naive Travel Min"
+          },
+          "overloaded_edges_count": {
+            "default": 0,
+            "title": "Overloaded Edges Count",
+            "type": "integer"
+          },
+          "reachable_pairs": {
+            "title": "Reachable Pairs",
+            "type": "string"
+          },
+          "safe_lit_share_pct": {
+            "title": "Safe Lit Share Pct",
+            "type": "number"
+          },
+          "school_access_pct": {
+            "title": "School Access Pct",
+            "type": "number"
+          },
+          "step_free_share_pct": {
+            "title": "Step Free Share Pct",
+            "type": "number"
+          }
+        },
+        "required": [
+          "essential_access_pct",
+          "hospital_access_pct",
+          "school_access_pct",
+          "market_access_pct",
+          "full_access_wards",
+          "isolated_wards",
+          "reachable_pairs",
+          "avg_reachable_min",
+          "effective_travel_min",
+          "avg_er_reachable_min",
+          "effective_er_min",
+          "safe_lit_share_pct",
+          "step_free_share_pct",
+          "max_edge_load_ratio"
+        ],
+        "title": "SimulationKpis",
+        "type": "object"
+      },
+      "SolverConfigEcho": {
+        "properties": {
+          "dark_penalty_time_mult": {
+            "title": "Dark Penalty Time Mult",
+            "type": "number"
+          },
+          "disconnected_penalty_min": {
+            "title": "Disconnected Penalty Min",
+            "type": "number"
+          },
+          "msa_iters_used": {
+            "title": "Msa Iters Used",
+            "type": "integer"
+          },
+          "quorum_threshold": {
+            "title": "Quorum Threshold",
+            "type": "integer"
+          },
+          "roi_msa_iters_used": {
+            "title": "Roi Msa Iters Used",
+            "type": "integer"
+          },
+          "use_caution": {
+            "title": "Use Caution",
+            "type": "boolean"
+          },
+          "use_crowding": {
+            "title": "Use Crowding",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "msa_iters_used",
+          "roi_msa_iters_used",
+          "dark_penalty_time_mult",
+          "disconnected_penalty_min",
+          "quorum_threshold",
+          "use_crowding",
+          "use_caution"
+        ],
+        "title": "SolverConfigEcho",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      },
+      "WardMeta": {
+        "properties": {
+          "centroid_idx": {
+            "title": "Centroid Idx",
+            "type": "integer"
+          },
+          "lat": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lat"
+          },
+          "lon": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lon"
+          },
+          "peak_demand": {
+            "title": "Peak Demand",
+            "type": "number"
+          },
+          "population": {
+            "title": "Population",
+            "type": "integer"
+          },
+          "ward_id": {
+            "title": "Ward Id",
+            "type": "string"
+          },
+          "ward_name": {
+            "title": "Ward Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ward_id",
+          "ward_name",
+          "centroid_idx",
+          "population",
+          "peak_demand"
+        ],
+        "title": "WardMeta",
+        "type": "object"
+      },
+      "WardRuntimeState": {
+        "properties": {
+          "best_er_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Best Er Id"
+          },
+          "best_er_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Best Er Name"
+          },
+          "er_eta_min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Er Eta Min"
+          },
+          "isolate_reason": {
+            "enum": [
+              "none",
+              "physical_cut",
+              "accessibility_barrier",
+              "dark_only"
+            ],
+            "title": "Isolate Reason",
+            "type": "string"
+          },
+          "naive_er_eta_min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Naive Er Eta Min"
+          },
+          "reachable": {
+            "title": "Reachable",
+            "type": "boolean"
+          },
+          "ward_id": {
+            "title": "Ward Id",
+            "type": "string"
+          },
+          "ward_name": {
+            "title": "Ward Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ward_id",
+          "ward_name",
+          "reachable",
+          "isolate_reason"
+        ],
+        "title": "WardRuntimeState",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "title": "Path Rakshak API",
+    "version": "1.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/base-map": {
+      "get": {
+        "operationId": "base_map_api_base_map_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "city_id",
+            "required": false,
+            "schema": {
+              "default": "synthetic_pilot",
+              "title": "City Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_geojson",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Geojson",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BaseMapResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Base Map",
+        "tags": [
+          "map"
+        ]
+      }
+    },
+    "/api/base-map/geojson": {
+      "get": {
+        "operationId": "base_map_geojson_api_base_map_geojson_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "city_id",
+            "required": false,
+            "schema": {
+              "default": "synthetic_pilot",
+              "title": "City Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Base Map Geojson Api Base Map Geojson Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Base Map Geojson",
+        "tags": [
+          "map"
+        ]
+      }
+    },
+    "/api/cities": {
+      "get": {
+        "operationId": "list_cities_api_cities_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CitiesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Cities",
+        "tags": [
+          "cities"
+        ]
+      }
+    },
+    "/api/health": {
+      "get": {
+        "operationId": "health_api_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Health",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/api/report-fault": {
+      "post": {
+        "operationId": "report_fault_api_report_fault_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportFaultRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportFaultResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report Fault",
+        "tags": [
+          "faults"
+        ]
+      }
+    },
+    "/api/reset-faults": {
+      "post": {
+        "operationId": "reset_faults_api_reset_faults_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetFaultsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResetFaultsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reset Faults",
+        "tags": [
+          "faults"
+        ]
+      }
+    },
+    "/api/simulate": {
+      "post": {
+        "operationId": "simulate_api_simulate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SimulateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimulateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Simulate",
+        "tags": [
+          "simulation"
+        ]
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Health",
+        "tags": [
+          "system"
+        ]
+      }
+    }
+  }
+}

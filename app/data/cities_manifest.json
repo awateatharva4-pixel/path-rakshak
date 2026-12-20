@@ -1,0 +1,35 @@
+{
+  "default_city": "synthetic_pilot",
+  "cities": [
+    {
+      "city_id": "synthetic_pilot",
+      "display_name": "Synthetic 6-Ward Pilot",
+      "center": [
+        74.24,
+        16.701
+      ],
+      "zoom": 13.4,
+      "has_full_gtfs": true,
+      "has_pmtiles": false,
+      "corridor_count": 49,
+      "sqlite_path": "synthetic_pilot/city_graph.sqlite",
+      "csr_path": "synthetic_pilot/city_csr.bin",
+      "geojson_path": "synthetic_pilot/base_map.geojson"
+    },
+    {
+      "city_id": "bengaluru",
+      "display_name": "Bengaluru Baked Graph",
+      "center": [
+        77.58,
+        12.96
+      ],
+      "zoom": 12.6,
+      "has_full_gtfs": true,
+      "has_pmtiles": false,
+      "corridor_count": 14376,
+      "sqlite_path": "bengaluru/city_graph.sqlite",
+      "csr_path": "bengaluru/city_csr.bin",
+      "geojson_path": "bengaluru/base_map.geojson"
+    }
+  ]
+}
