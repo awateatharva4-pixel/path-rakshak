@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { CheckCircle2, X, XCircle } from "lucide-react";
 import { isVerifiedSource } from "../../api/client";
 import { useApp } from "../../state/AppContext";
@@ -10,6 +10,16 @@ interface Props {
 
 export const RouteStepsDrawer: React.FC<Props> = ({ open, onClose }) => {
   const { simulation } = useApp();
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const steps = simulation?.itinerary_steps ?? [];
@@ -21,7 +31,7 @@ export const RouteStepsDrawer: React.FC<Props> = ({ open, onClose }) => {
       className="frosted-panel"
       style={{
         position: "fixed",
-        top: 56,
+        top: "var(--header-h, 56px)",
         right: 0,
         bottom: 0,
         width: 350,

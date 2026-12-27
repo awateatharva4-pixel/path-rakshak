@@ -4,7 +4,7 @@ import { ArrowRight, Shield, Zap } from "lucide-react";
 
 export const LandingPage: React.FC = () => {
   const navigate = useNavigate();
-  const [origin, setOrigin] = useState("Home (Maple Lane)");
+  const [origin, setOrigin] = useState("Ward 1 North");
   const [destination, setDestination] = useState("Central Trauma ER");
 
   const handleOpenConsole = (e: React.FormEvent) => {
@@ -179,7 +179,7 @@ export const LandingPage: React.FC = () => {
           </div>
           <div className="card">
             <div style={{ fontSize: 11, color: "var(--text-muted)" }}>ER Delay Drop</div>
-            <div style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>45.4m → 24.5m</div>
+            <div style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>35.6m → 24.5m</div>
           </div>
           <div className="card">
             <div style={{ fontSize: 11, color: "var(--text-muted)" }}>Peak Load (MSA)</div>

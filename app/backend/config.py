@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import warnings
 from pathlib import Path
 
@@ -25,11 +26,17 @@ LARGE_GRAPH_EDGE_THRESHOLD: int = 1000
 LARGE_GRAPH_CORRIDOR_THRESHOLD: int = 1000
 DEFAULT_QUORUM_THRESHOLD: int = 5
 MAX_TRACKED_NONCES_PER_FAULT: int = 64
+MAX_TRACKED_FAULTS_PER_CITY: int = 256
+ALLOW_DEMO_BURST: bool = os.getenv("PR_ALLOW_DEMO_BURST", "1").strip().lower() not in (
+    "0",
+    "false",
+    "no",
+)
 MEMORY_LIMIT_MB: int = 512
 
 # Size-aware LRU cache caps (prevents Render Free Tier 512 MB OOM on Bengaluru)
 SIMULATE_CACHE_MAX_ENTRIES: int = 16
-LARGE_GRAPH_SIM_CACHE_MAX: int = 4
+LARGE_GRAPH_SIM_CACHE_MAX: int = 2
 BASE_EVAL_CACHE_MAX: int = 4
 LARGE_GRAPH_BASE_EVAL_CACHE_MAX: int = 2
 
@@ -63,11 +70,12 @@ def get_allowed_cors_origins() -> list[str]:
     raw = os.getenv("PR_CORS_ORIGINS", "").strip()
     if not raw:
         if os.getenv("RENDER", "").lower() in ("true", "1"):
-            warnings.warn(
+            msg = (
                 "PR_CORS_ORIGINS is unset on Render; defaulting to localhost origins only. "
-                "Set comma-separated frontend origins (no trailing slash) to enable browser calls.",
-                stacklevel=1,
+                "Set comma-separated frontend origins (no trailing slash) to enable browser calls."
             )
+            print(f"ERROR: {msg}", file=sys.stderr, flush=True)
+            warnings.warn(msg, stacklevel=1)
         return list(_DEFAULT_CORS)
     return [item.strip().rstrip("/") for item in raw.split(",") if item.strip()]
 

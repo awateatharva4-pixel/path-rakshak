@@ -81,7 +81,7 @@ export const EdgeClickPopover: React.FC = () => {
         type="button"
         className="btn btn-danger"
         style={{ width: "100%", marginTop: 12 }}
-        onClick={() => openFaultModal(selectedEdge.id, "waterlogging")}
+        onClick={() => openFaultModal(selectedEdge.id, selectedEdge.default_fault_type ?? "waterlogging")}
       >
         <AlertTriangle size={14} /> Flag Hazard Here
       </button>

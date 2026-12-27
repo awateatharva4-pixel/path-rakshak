@@ -11,7 +11,6 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -59,7 +58,10 @@ from app.backend.overlays import (
     build_route_breadcrumb,
     build_route_features,
 )
-from app.backend.quorum_guard import QuorumGuard
+from app.backend.quorum_guard import FaultCapacityError, QuorumGuard
+
+_INIT_LOCK = threading.Lock()
+_ROI_LOCK = threading.Lock()
 
 
 class _BoundedLRU:
@@ -95,25 +97,38 @@ class _BoundedLRU:
 
 
 def _ensure_state(fastapi_app: FastAPI) -> None:
-    if getattr(fastapi_app.state, "sim_cache", None) is None:
-        fastapi_app.state.sim_cache = _BoundedLRU(
-            SIMULATE_CACHE_MAX_ENTRIES, LARGE_GRAPH_SIM_CACHE_MAX
-        )
-    if getattr(fastapi_app.state, "base_eval_cache", None) is None:
-        fastapi_app.state.base_eval_cache = _BoundedLRU(
-            BASE_EVAL_CACHE_MAX, LARGE_GRAPH_BASE_EVAL_CACHE_MAX
-        )
-    if getattr(fastapi_app.state, "store", None) is None:
-        def _on_city_evict(evicted_city_id: str) -> None:
-            fastapi_app.state.sim_cache.invalidate_city(evicted_city_id)
-            fastapi_app.state.base_eval_cache.invalidate_city(evicted_city_id)
-            GLOBAL_FLOW_CACHE.evict_city(evicted_city_id)
+    with _INIT_LOCK:
+        if getattr(fastapi_app.state, "sim_cache", None) is None:
+            fastapi_app.state.sim_cache = _BoundedLRU(
+                SIMULATE_CACHE_MAX_ENTRIES, LARGE_GRAPH_SIM_CACHE_MAX
+            )
+        if getattr(fastapi_app.state, "base_eval_cache", None) is None:
+            fastapi_app.state.base_eval_cache = _BoundedLRU(
+                BASE_EVAL_CACHE_MAX, LARGE_GRAPH_BASE_EVAL_CACHE_MAX
+            )
+        if getattr(fastapi_app.state, "store", None) is None:
+            def _on_city_evict(evicted_city_id: str) -> None:
+                fastapi_app.state.sim_cache.invalidate_city(evicted_city_id)
+                fastapi_app.state.base_eval_cache.invalidate_city(evicted_city_id)
+                GLOBAL_FLOW_CACHE.evict_city(evicted_city_id)
 
-        fastapi_app.state.store = CityStoreManager(on_city_evict=_on_city_evict)
-    if getattr(fastapi_app.state, "quorum", None) is None:
-        fastapi_app.state.quorum = QuorumGuard()
-    if not hasattr(fastapi_app.state, "benchmark_50k_ms"):
-        fastapi_app.state.benchmark_50k_ms = None
+            fastapi_app.state.store = CityStoreManager(on_city_evict=_on_city_evict)
+        if getattr(fastapi_app.state, "quorum", None) is None:
+            fastapi_app.state.quorum = QuorumGuard()
+        if not hasattr(fastapi_app.state, "benchmark_50k_ms"):
+            fastapi_app.state.benchmark_50k_ms = None
+
+
+def _run_startup_benchmark(fastapi_app: FastAPI, stop_event: threading.Event) -> None:
+    if stop_event.wait(0.25):
+        return
+    try:
+        bench = benchmark_50k_csr_ms(trials=5)
+        if not stop_event.is_set():
+            fastapi_app.state.benchmark_50k_ms = float(bench["mean_od_ms"])
+    except Exception:
+        if not stop_event.is_set():
+            fastapi_app.state.benchmark_50k_ms = None
 
 
 @asynccontextmanager
@@ -121,9 +136,19 @@ async def lifespan(fastapi_app: FastAPI):
     _ensure_state(fastapi_app)
     store: CityStoreManager = fastapi_app.state.store
     store.get_city(store.default_city)
-    bench = benchmark_50k_csr_ms(trials=5)
-    fastapi_app.state.benchmark_50k_ms = float(bench["mean_od_ms"])
-    yield
+    fastapi_app.state.benchmark_50k_ms = None
+    stop_event = threading.Event()
+    bench_thread = threading.Thread(
+        target=_run_startup_benchmark,
+        args=(fastapi_app, stop_event),
+        name="pr-startup-benchmark",
+        daemon=True,
+    )
+    bench_thread.start()
+    try:
+        yield
+    finally:
+        stop_event.set()
 
 
 app = FastAPI(title="Path Rakshak API", version="1.0.0", lifespan=lifespan)
@@ -581,7 +606,9 @@ def simulate(body: SimulateRequest, response: Response) -> Any:
     naive_res = eval_bundle["naive_res"]
 
     if body.query_kind == "city_sweep":
-        if eval_bundle["roi"] is None:
+        with _ROI_LOCK:
+            cached_roi = eval_bundle["roi"]
+        if cached_roi is None:
             top3, pruned, roi_meta = rank_repair_roi(
                 ctx,
                 active_res,
@@ -597,12 +624,18 @@ def simulate(body: SimulateRequest, response: Response) -> Any:
                 quorum_threshold=body.quorum_threshold,
             )
             if quorum.get_fault_version(ctx.city_id) == fault_version:
-                eval_bundle["roi"] = (top3, pruned, roi_meta)
+                with _ROI_LOCK:
+                    if eval_bundle["roi"] is None:
+                        eval_bundle["roi"] = (top3, pruned, roi_meta)
+                    else:
+                        top3, pruned, roi_meta = eval_bundle["roi"]
         else:
-            top3, pruned, roi_meta = eval_bundle["roi"]
+            top3, pruned, roi_meta = cached_roi
     else:
-        if eval_bundle["roi"] is not None:
-            top3, pruned, roi_meta = eval_bundle["roi"]
+        with _ROI_LOCK:
+            cached_roi = eval_bundle["roi"]
+        if cached_roi is not None:
+            top3, pruned, roi_meta = cached_roi
         else:
             top3, pruned, roi_meta = [], [], {
                 "total_disrupted_candidates": 0,
@@ -727,6 +760,8 @@ def simulate(body: SimulateRequest, response: Response) -> Any:
         f_card = fault_by_cid.get(cid)
         q_count = int(f_card["unique_ephemeral_sessions"]) if f_card else 0
         q_status = str(f_card["status"]) if f_card else (gate_status if is_dg else "CLEAR")
+        if is_dg and gate_status == "EDGE_BLOCK":
+            q_status = "EDGE_BLOCK"
 
         would_be_blocked = (ci in q_blocked) or (is_dg and gate_status == "EDGE_BLOCK")
         would_be_disrupted = c["disruption_tier"] > 0 and (
@@ -890,6 +925,8 @@ def report_fault(body: ReportFaultRequest) -> Any:
             threshold=body.quorum_threshold,
             is_dynamic_gate=c_idx in ctx.dynamic_gate_corridor_idxs,
         )
+    except FaultCapacityError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -908,6 +945,21 @@ def reset_faults(body: ResetFaultsRequest) -> Any:
     return ResetFaultsResponse(**result)
 
 
-# Optional unified offline SPA static mount (placed last so /api/* & /health never shadow)
-if FRONTEND_DIST_DIR.is_dir() and (FRONTEND_DIST_DIR / "index.html").is_file():
-    app.mount("/", StaticFiles(directory=str(FRONTEND_DIST_DIR), html=True), name="frontend")
+# Optional unified offline SPA catch-all (excluded from OpenAPI schema so frozen contract stays exact)
+@app.get("/{full_path:path}", include_in_schema=False)
+def serve_spa(full_path: str) -> Response:
+    if full_path == "health" or full_path == "api" or full_path.startswith("api/"):
+        raise HTTPException(status_code=404, detail="Not found")
+    dist_root = FRONTEND_DIST_DIR.resolve()
+    if not dist_root.is_dir():
+        raise HTTPException(status_code=404, detail="Not found")
+    if full_path:
+        candidate = (dist_root / full_path).resolve()
+        if not candidate.is_relative_to(dist_root):
+            raise HTTPException(status_code=404, detail="Not found")
+        if candidate.is_file():
+            return FileResponse(candidate)
+    index_file = dist_root / "index.html"
+    if index_file.is_file():
+        return FileResponse(index_file)
+    raise HTTPException(status_code=404, detail="Not found")

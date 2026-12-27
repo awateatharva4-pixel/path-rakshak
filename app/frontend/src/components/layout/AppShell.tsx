@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   BarChart3,
   Building2,
+  Home,
   Map as MapIcon,
   RefreshCw,
   Settings,
@@ -12,11 +13,15 @@ import {
   Siren,
 } from "lucide-react";
 import { useApp } from "../../state/AppContext";
+import type { CityId } from "../../types/api";
 import { InjectFaultModal } from "../modals/InjectFaultModal";
 
 export const AppShell: React.FC = () => {
   const {
     cityId,
+    setCityId,
+    cities,
+    forceMock,
     isOfflineMock,
     health,
     ephemeralNonce,
@@ -29,28 +34,53 @@ export const AppShell: React.FC = () => {
   const navigate = useNavigate();
 
   const activeFaultCount = baseMap?.active_faults.length ?? 0;
+  const availableCities = cities.filter((c) => c.available);
+
+  const statusText = !health
+    ? "Connecting..."
+    : forceMock
+      ? "Offline Mock (Forced)"
+      : isOfflineMock
+        ? "Offline Snapshot"
+        : `API Online · ${health.rss_mb} MB`;
 
   return (
     <div className="shell-root">
+      <a href="#main-content" className="skip-link">
+        Skip to content
+      </a>
+
       <header className="topbar">
         <div className="topbar-left">
           <NavLink to="/" className="brand-link" aria-label="Path Rakshak Home">
             <Shield size={18} color="#2d6a4f" />
             <span className="serif-title">Path Rakshak</span>
           </NavLink>
-          <span className="pill">
-            {baseMap?.display_name ?? cityId}
-          </span>
-          <span className="pill">
-            {isOfflineMock
-              ? "Offline Mock"
-              : `API Online · ${health?.rss_mb ?? 64} MB`}
-          </span>
+
+          <select
+            aria-label="Active city dataset"
+            value={cityId}
+            onChange={(e) => setCityId(e.target.value as CityId)}
+            className="pill"
+            style={{ cursor: "pointer", padding: "4px 10px" }}
+          >
+            {availableCities.length === 0 ? (
+              <option value={cityId}>{baseMap?.display_name ?? cityId}</option>
+            ) : (
+              availableCities.map((c) => (
+                <option key={c.city_id} value={c.city_id}>
+                  {c.display_name}
+                </option>
+              ))
+            )}
+          </select>
+
+          <span className="pill">{statusText}</span>
         </div>
 
         <div className="topbar-right">
           <span className="pill mono" title="Zero-PII Ephemeral Session Token">
-            {ephemeralNonce} · 0B PII
+            {ephemeralNonce.slice(0, 12)}… · 0B PII
             <button
               type="button"
               onClick={rotateNonce}
@@ -89,19 +119,23 @@ export const AppShell: React.FC = () => {
         </div>
       </header>
 
-      {isOfflineMock && (
+      {(forceMock || isOfflineMock) && (
         <div className="offline-banner" role="status">
           <span>
-            Backend unreachable or Offline Mock active — running on local snapshot.
+            {forceMock
+              ? "Offline Mock Mode forced in Settings — using local stateful snapshot."
+              : "Backend unreachable — running on local snapshot."}
           </span>
-          <button
-            type="button"
-            className="btn"
-            style={{ padding: "3px 10px", fontSize: 11 }}
-            onClick={() => void refreshAll()}
-          >
-            Retry
-          </button>
+          {!forceMock && (
+            <button
+              type="button"
+              className="btn"
+              style={{ padding: "3px 10px", fontSize: 11 }}
+              onClick={() => void refreshAll()}
+            >
+              Retry
+            </button>
+          )}
         </div>
       )}
 
@@ -179,10 +213,42 @@ export const AppShell: React.FC = () => {
           </NavLink>
         </nav>
 
-        <main className="main-content">
+        <main id="main-content" tabIndex={-1} className="main-content">
           <Outlet />
         </main>
       </div>
+
+      {/* Mobile Bottom Navigation Bar (<= 900px) with all 7 pages */}
+      <nav className="mobile-bottom-nav" aria-label="Mobile Navigation">
+        <NavLink to="/" end className={({ isActive }) => `mobile-nav-item ${isActive ? "active" : ""}`}>
+          <Home size={16} />
+          <span>Home</span>
+        </NavLink>
+        <NavLink to="/console" className={({ isActive }) => `mobile-nav-item ${isActive ? "active" : ""}`}>
+          <MapIcon size={16} />
+          <span>Map</span>
+        </NavLink>
+        <NavLink to="/reports" className={({ isActive }) => `mobile-nav-item ${isActive ? "active" : ""}`}>
+          <AlertTriangle size={16} />
+          <span>Guard</span>
+        </NavLink>
+        <NavLink to="/safety" className={({ isActive }) => `mobile-nav-item ${isActive ? "active" : ""}`}>
+          <Shield size={16} />
+          <span>Safety</span>
+        </NavLink>
+        <NavLink to="/planner" className={({ isActive }) => `mobile-nav-item ${isActive ? "active" : ""}`}>
+          <Building2 size={16} />
+          <span>Planner</span>
+        </NavLink>
+        <NavLink to="/benchmarks" className={({ isActive }) => `mobile-nav-item ${isActive ? "active" : ""}`}>
+          <BarChart3 size={16} />
+          <span>Bench</span>
+        </NavLink>
+        <NavLink to="/settings" className={({ isActive }) => `mobile-nav-item ${isActive ? "active" : ""}`}>
+          <Settings size={16} />
+          <span>Setup</span>
+        </NavLink>
+      </nav>
 
       <InjectFaultModal />
     </div>

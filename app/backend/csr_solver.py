@@ -1190,7 +1190,7 @@ def rank_repair_roi(
             )
             continue
 
-        if lock_step_free and any(step_free_flags[ei] == 0 for ei in es):
+        if lock_step_free and all(step_free_flags[ei] == 0 for ei in es):
             pruned.append(
                 {
                     "repair_id": r_meta["repair_id"],
@@ -1627,7 +1627,7 @@ def benchmark_50k_csr_ms(num_nodes: int = 12500, out_degree: int = 4, trials: in
             for idx in range(start, end):
                 if not edge_active_arr[idx] or not edge_step_free_arr[idx]:
                     continue
-                ratio = flows[idx] / capacities[idx]
+                ratio = min(flows[idx] / capacities[idx], MAX_BPR_RATIO)
                 alpha = road_alpha if edge_is_road_arr[idx] else transit_alpha
                 bt = base_times[idx]
                 w = bt * edge_caution_arr[idx] * (1.0 + alpha * ratio * ratio)

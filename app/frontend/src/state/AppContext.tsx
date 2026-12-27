@@ -1,5 +1,5 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { apiClient } from "../api/client";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { ApiHttpError, apiClient, DEFAULT_BASE_URL, normalizeBaseUrl } from "../api/client";
 import type {
   BaseMapResponse,
   CityId,
@@ -10,11 +10,12 @@ import type {
   GtfsMode,
   HealthResponse,
   PolicyMode,
+  QueryKind,
   SimulateResponse,
 } from "../types/api";
 
 function makeEphemeralNonce(): string {
-  const bytes = new Uint8Array(2);
+  const bytes = new Uint8Array(8);
   crypto.getRandomValues(bytes);
   return (
     "eph_" +
@@ -31,6 +32,12 @@ interface AppContextValue {
   setPolicyMode: (m: PolicyMode) => void;
   gtfsMode: GtfsMode;
   setGtfsMode: (m: GtfsMode) => void;
+  queryKind: QueryKind;
+  setQueryKind: (q: QueryKind) => void;
+  originWard: string;
+  setOriginWard: (w: string) => void;
+  destinationId: string | null;
+  setDestinationId: (id: string | null) => void;
   severityPct: number;
   setSeverityPct: (pct: number) => void;
   showNaiveOverlay: boolean;
@@ -53,6 +60,7 @@ interface AppContextValue {
   simulation: SimulateResponse | null;
   loadingMap: boolean;
   loadingSim: boolean;
+  simError: string | null;
   selectedEdge: GeoJsonCorridorProps | null;
   setSelectedEdge: (edge: GeoJsonCorridorProps | null) => void;
   faultModalOpen: boolean;
@@ -61,21 +69,26 @@ interface AppContextValue {
   openFaultModal: (corridorId?: string, defaultType?: FaultCategory) => void;
   closeFaultModal: () => void;
   refreshAll: () => Promise<void>;
+  refreshMetadata: () => Promise<void>;
   runSimulation: () => Promise<void>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [cityId, setCityId] = useState<CityId>("synthetic_pilot");
+  const [cityId, setCityIdState] = useState<CityId>("synthetic_pilot");
   const [policyMode, setPolicyMode] = useState<PolicyMode>("combined");
   const [gtfsMode, setGtfsMode] = useState<GtfsMode>("full_gtfs");
+  const [queryKind, setQueryKind] = useState<QueryKind>("city_sweep");
+  const [originWard, setOriginWard] = useState<string>("W1");
+  const [destinationId, setDestinationId] = useState<string | null>(null);
   const [severityPct, setSeverityPct] = useState<number>(44.8);
+  const [debouncedSeverityPct, setDebouncedSeverityPct] = useState<number>(44.8);
   const [showNaiveOverlay, setShowNaiveOverlay] = useState<boolean>(true);
   const [policePing, setPolicePing] = useState<boolean>(false);
   const [previewRepairId, setPreviewRepairId] = useState<string | null>(null);
   const [ephemeralNonce, setEphemeralNonce] = useState<string>(makeEphemeralNonce);
-  const [apiBaseUrl, setApiBaseUrl] = useState<string>("");
+  const [apiBaseUrl, setApiBaseUrlState] = useState<string>(DEFAULT_BASE_URL);
   const [forceMock, setForceMock] = useState<boolean>(false);
   const [isOfflineMock, setIsOfflineMock] = useState<boolean>(false);
 
@@ -86,12 +99,54 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [simulation, setSimulation] = useState<SimulateResponse | null>(null);
   const [loadingMap, setLoadingMap] = useState<boolean>(false);
   const [loadingSim, setLoadingSim] = useState<boolean>(false);
+  const [simError, setSimError] = useState<string | null>(null);
 
   const [selectedEdge, setSelectedEdge] = useState<GeoJsonCorridorProps | null>(null);
   const [faultModalOpen, setFaultModalOpen] = useState<boolean>(false);
   const [faultModalCorridorId, setFaultModalCorridorId] = useState<string>("");
   const [faultModalDefaultType, setFaultModalDefaultType] =
     useState<FaultCategory>("waterlogging");
+
+  const simReqIdRef = useRef<number>(0);
+  const mapReqIdRef = useRef<number>(0);
+  const metaReqIdRef = useRef<number>(0);
+  const cityIdRef = useRef<CityId>(cityId);
+  cityIdRef.current = cityId;
+  const simAbortRef = useRef<AbortController | null>(null);
+  const mapAbortRef = useRef<AbortController | null>(null);
+  const nonceRef = useRef<string>(ephemeralNonce);
+  const mapIsMockRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    nonceRef.current = ephemeralNonce;
+  }, [ephemeralNonce]);
+
+  // Debounce severity slider changes so dragging doesn't flood backend
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSeverityPct(severityPct);
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [severityPct]);
+
+  const setApiBaseUrl = useCallback((url: string) => {
+    setApiBaseUrlState(normalizeBaseUrl(url));
+  }, []);
+
+  const setCityId = useCallback((id: CityId) => {
+    if (cityIdRef.current === id) return;
+    cityIdRef.current = id;
+    setCityIdState(id);
+    setSelectedEdge(null);
+    setPreviewRepairId(null);
+    setFaultModalCorridorId("");
+    setSimulation(null);
+    setBaseGeoJson(null);
+    setQueryKind("city_sweep");
+    setOriginWard("W1");
+    setDestinationId(null);
+    setSimError(null);
+  }, []);
 
   const rotateNonce = useCallback(() => {
     setEphemeralNonce(makeEphemeralNonce());
@@ -111,40 +166,110 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const refreshAll = useCallback(async () => {
+    mapAbortRef.current?.abort();
+    const controller = new AbortController();
+    mapAbortRef.current = controller;
+    const reqId = ++mapReqIdRef.current;
+
     setLoadingMap(true);
-    const [healthRes, citiesRes, mapRes] = await Promise.all([
-      apiClient.getHealth(apiBaseUrl, forceMock),
-      apiClient.getCities(apiBaseUrl, forceMock),
-      apiClient.getBaseMap(cityId, apiBaseUrl, forceMock),
-    ]);
-    setHealth(healthRes.data);
-    setCities(citiesRes.data.cities);
-    setBaseMap(mapRes.data);
-    setBaseGeoJson(mapRes.geojson);
-    setIsOfflineMock(healthRes.isMock || mapRes.isMock);
-    setLoadingMap(false);
+    try {
+      const [healthRes, citiesRes, mapRes] = await Promise.all([
+        apiClient.getHealth(apiBaseUrl, forceMock),
+        apiClient.getCities(apiBaseUrl, forceMock),
+        apiClient.getBaseMap(cityId, apiBaseUrl, forceMock, controller.signal),
+      ]);
+      if (reqId !== mapReqIdRef.current) return;
+      setHealth(healthRes.data);
+      setCities(citiesRes.data.cities);
+      setBaseMap(mapRes.data);
+      setBaseGeoJson(mapRes.geojson);
+      const offline = healthRes.isMock || citiesRes.isMock || mapRes.isMock;
+      mapIsMockRef.current = offline;
+      setIsOfflineMock(offline);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+    } finally {
+      if (reqId === mapReqIdRef.current) {
+        setLoadingMap(false);
+      }
+    }
   }, [apiBaseUrl, cityId, forceMock]);
 
+  const refreshMetadata = useCallback(async () => {
+    const reqId = ++metaReqIdRef.current;
+    const requestedCity = cityIdRef.current;
+    try {
+      const metaRes = await apiClient.getBaseMapMetadata(requestedCity, apiBaseUrl, forceMock);
+      if (reqId !== metaReqIdRef.current || requestedCity !== cityIdRef.current) return;
+      setBaseMap(metaRes.data);
+      mapIsMockRef.current = metaRes.isMock;
+      if (metaRes.isMock) setIsOfflineMock(true);
+      else if (!forceMock) setIsOfflineMock(false);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+    }
+  }, [apiBaseUrl, forceMock]);
+
   const runSimulation = useCallback(async () => {
+    simAbortRef.current?.abort();
+    const controller = new AbortController();
+    simAbortRef.current = controller;
+    const reqId = ++simReqIdRef.current;
+
     setLoadingSim(true);
-    const res = await apiClient.simulate(
-      {
-        city_id: cityId,
-        mode: policyMode,
-        gtfs_mode: gtfsMode,
-        severity_pct: severityPct,
-        compare_naive_gps: showNaiveOverlay,
-        police_opt_in: policePing,
-        ephemeral_nonce: ephemeralNonce,
-        preview_repair_id: previewRepairId,
-      },
-      apiBaseUrl,
-      forceMock
-    );
-    setSimulation(res.data);
-    if (res.isMock) setIsOfflineMock(true);
-    setLoadingSim(false);
-  }, [apiBaseUrl, cityId, ephemeralNonce, forceMock, gtfsMode, policePing, policyMode, previewRepairId, severityPct, showNaiveOverlay]);
+    setSimError(null);
+    try {
+      const res = await apiClient.simulate(
+        {
+          city_id: cityId,
+          mode: policyMode,
+          gtfs_mode: gtfsMode,
+          query_kind: queryKind,
+          origin_ward: originWard,
+          destination_id: queryKind === "custom_od" ? destinationId : null,
+          severity_pct: debouncedSeverityPct,
+          compare_naive_gps: true,
+          police_opt_in: policePing,
+          ephemeral_nonce: nonceRef.current,
+          preview_repair_id: previewRepairId,
+        },
+        apiBaseUrl,
+        forceMock,
+        controller.signal
+      );
+      if (reqId !== simReqIdRef.current) return;
+      setSimulation(res.data);
+      if (res.isMock) {
+        setIsOfflineMock(true);
+      } else if (!forceMock && !mapIsMockRef.current) {
+        setIsOfflineMock(false);
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (reqId !== simReqIdRef.current) return;
+      if (err instanceof ApiHttpError) {
+        setSimError(`HTTP ${err.status}: ${err.detail}`);
+      } else if (err instanceof Error) {
+        setSimError(err.message);
+      }
+    } finally {
+      if (reqId === simReqIdRef.current) {
+        setLoadingSim(false);
+      }
+    }
+  }, [
+    apiBaseUrl,
+    cityId,
+    debouncedSeverityPct,
+    destinationId,
+    forceMock,
+    gtfsMode,
+    originWard,
+    policePing,
+    policyMode,
+    previewRepairId,
+    queryKind,
+  ]);
 
   useEffect(() => {
     void refreshAll();
@@ -153,6 +278,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     void runSimulation();
   }, [runSimulation]);
+
+  useEffect(() => {
+    return () => {
+      simAbortRef.current?.abort();
+      mapAbortRef.current?.abort();
+    };
+  }, []);
 
   return (
     <AppContext.Provider
@@ -163,6 +295,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setPolicyMode,
         gtfsMode,
         setGtfsMode,
+        queryKind,
+        setQueryKind,
+        originWard,
+        setOriginWard,
+        destinationId,
+        setDestinationId,
         severityPct,
         setSeverityPct,
         showNaiveOverlay,
@@ -185,6 +323,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         simulation,
         loadingMap,
         loadingSim,
+        simError,
         selectedEdge,
         setSelectedEdge,
         faultModalOpen,
@@ -193,6 +332,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         openFaultModal,
         closeFaultModal,
         refreshAll,
+        refreshMetadata,
         runSimulation,
       }}
     >

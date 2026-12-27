@@ -1,19 +1,26 @@
-# Repo-root Render Blueprint for Path Rakshak backend (auto-discovered by Render).
+# Repo-root Unified Docker Blueprint for Path Rakshak (auto-discovered by Render).
+# Serves BOTH the FastAPI CSR backend and the compiled React + MapLibre SPA from
+# ONE single-origin URL (zero CORS configuration needed).
+#
+# Optional split deploy (Vercel frontend -> Render backend):
+#   1. Deploy frontend on Vercel with VITE_API_BASE_URL=https://<your-render-service>.onrender.com (no trailing slash).
+#   2. Set PR_CORS_ORIGINS on Render to comma-separated allowed frontend origins (no trailing slash), e.g.:
+#      https://path-rakshak.vercel.app
 services:
   - type: web
-    name: path-rakshak-api
-    runtime: python
+    name: path-rakshak
+    runtime: docker
     plan: free
-    rootDir: app
-    buildCommand: pip install -r backend/requirements.txt
-    startCommand: uvicorn app.backend.main:app --host 0.0.0.0 --port $PORT --workers 1 --loop uvloop --http httptools
+    dockerfilePath: ./app/Dockerfile
+    dockerContext: ./app
     healthCheckPath: /health
     envVars:
-      - key: PYTHONPATH
-        value: ..
       - key: PR_DATA_DIR
-        value: ./data
-      # Set comma-separated frontend origins WITHOUT trailing slash, e.g.:
-      # https://path-rakshak.vercel.app,https://path-rakshak.onrender.com
-      - key: PR_CORS_ORIGINS
-        sync: false
+        value: /app/app/data
+      - key: PR_FRONTEND_DIST
+        value: /app/app/frontend/dist
+      - key: PR_ALLOW_DEMO_BURST
+        value: "1"
+      # Optional: only needed if also serving a separate frontend origin (e.g., Vercel).
+      # - key: PR_CORS_ORIGINS
+      #   sync: false

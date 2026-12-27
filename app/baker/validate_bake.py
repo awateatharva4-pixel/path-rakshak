@@ -18,6 +18,7 @@ from db_schema import PRCSR_MAGIC, PRCSR_VERSION, feed_group_for_mode
 
 FORBIDDEN_PII_TABLES = {"users", "phones", "accounts", "emails", "ips", "trip_history"}
 UNREACHABLE_PENALTY_MIN = 999.0
+DARK_PENALTY_TIME_MULT = 4.0
 TRANSIT_SOURCE_PREFIXES = ("GTFS_RIDE_", "GTFS_XFER_", "OSM_BUS_LINK_")
 FAKE_TRANSIT_SOURCES = {"official_gis", "osm_tag"}
 
@@ -187,7 +188,7 @@ def _csr_can_reach(csr: dict, src: int, dst: int, severity_pct: float, restored_
             if (is_cut or is_s8_block) and (restored_repair_idx == 0 or r_idx != restored_repair_idx):
                 continue
             bt = csr["base_times"][idx]
-            w = bt + (3.0 * bt + 15.0 if not csr["lit_flags"][idx] else 0.0)
+            w = bt + (DARK_PENALTY_TIME_MULT * bt if not csr["lit_flags"][idx] else 0.0)
             v = targets[idx]
             nd = d + w
             if nd < dist[v]:
@@ -233,7 +234,7 @@ def _csr_avg_travel_for_gate(
                 mult = 1.5 if (is_gate and gate_state == "CAUTION") else 1.0
                 u = rev_sources[rp]
                 bt = csr["base_times"][eidx]
-                w = bt * mult + (3.0 * bt + 15.0 if not csr["lit_flags"][eidx] else 0.0)
+                w = bt * mult + (DARK_PENALTY_TIME_MULT * bt if not csr["lit_flags"][eidx] else 0.0)
                 nd = d + w
                 if nd < dist[u]:
                     dist[u] = nd
@@ -260,7 +261,7 @@ def validate_city(city_dir: Path) -> dict:
     total_mb = (sqlite_path.stat().st_size + csr_path.stat().st_size) / (1024.0 * 1024.0)
     assert total_mb < 50.0, f"sqlite + csr.bin exceeds 50 MB gate: {total_mb:.2f} MB"
 
-    conn = sqlite3.connect(f"file:{sqlite_path}?mode=ro", uri=True)
+    conn = sqlite3.connect(f"{sqlite_path.resolve().as_uri()}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     try:
         jmode = conn.execute("PRAGMA journal_mode;").fetchone()[0].lower()

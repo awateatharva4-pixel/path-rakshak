@@ -24,7 +24,7 @@
       "center": [73.8567, 18.5204],
       "zoom": 12.2,
       "has_full_gtfs": true,
-      "has_pmtiles": true,
+      "has_pmtiles": false,
       "max_nodes": 15000
     },
     "kolhapur": {
@@ -33,7 +33,7 @@
       "center": [74.2433, 16.7050],
       "zoom": 12.6,
       "has_full_gtfs": false,
-      "has_pmtiles": true,
+      "has_pmtiles": false,
       "max_nodes": 12000
     }
   }

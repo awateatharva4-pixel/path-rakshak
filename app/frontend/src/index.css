@@ -1,4 +1,6 @@
 :root {
+  --header-h: 56px;
+  --mobile-nav-h: 58px;
   --bg-canvas: #fcfbf8;
   --bg-ambient: #fffcec;
   --bg-surface: #ffffff;
@@ -52,45 +54,74 @@ body,
   font-family: var(--font-mono);
 }
 
-/* Liquid-Glass Floating Surfaces (Temp 1 Desktop & Mobile) */
+.skip-link {
+  position: fixed;
+  top: -100px;
+  left: 12px;
+  z-index: 100;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: var(--text-primary);
+  color: var(--bg-canvas);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.skip-link:focus {
+  top: 10px;
+}
+
+/* Liquid-Glass Floating Surfaces (high WCAG contrast over dark corridors) */
 .frosted-panel {
-  background: rgba(255, 255, 255, 0.14);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-  border: 1px solid rgba(212, 204, 188, 0.85);
-  box-shadow: 0 10px 34px rgba(37, 39, 38, 0.08), 0 1px 3px rgba(37, 39, 38, 0.05);
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(212, 204, 188, 0.9);
+  box-shadow: 0 10px 34px rgba(37, 39, 38, 0.1), 0 1px 3px rgba(37, 39, 38, 0.06);
 }
 
 .frosted-pill {
-  background: rgba(255, 255, 255, 0.34);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-  border: 1px solid rgba(212, 204, 188, 0.82);
-  box-shadow: 0 6px 20px rgba(37, 39, 38, 0.06);
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(212, 204, 188, 0.88);
+  box-shadow: 0 6px 20px rgba(37, 39, 38, 0.08);
 }
 
 .glass-well {
-  background: rgba(241, 237, 228, 0.36);
-  border: 1px solid rgba(221, 214, 199, 0.82);
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(221, 214, 199, 0.9);
   border-radius: 14px;
   padding: 10px;
 }
 
 .glass-tile {
-  background: rgba(241, 237, 228, 0.22);
-  border: 1px solid rgba(212, 204, 188, 0.78);
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(212, 204, 188, 0.85);
   border-radius: 12px;
   transition: background 0.15s ease, border-color 0.15s ease;
 }
 
 .glass-tile:hover {
-  background: rgba(234, 228, 215, 0.42);
+  background: rgba(241, 237, 228, 0.9);
 }
 
 .glass-tile-active {
-  background: rgba(234, 228, 215, 0.4);
+  background: rgba(227, 236, 232, 0.92);
   border: 1px solid var(--accent-sage);
-  box-shadow: 0 4px 14px rgba(37, 39, 38, 0.05), 0 0 0 1px rgba(44, 94, 79, 0.16);
+  border-radius: 12px;
+  box-shadow: 0 4px 14px rgba(37, 39, 38, 0.06), 0 0 0 1px rgba(44, 94, 79, 0.18);
+}
+
+.error-alert {
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  background: #fee2e2;
+  color: #991b1b;
+  border: 1px solid #f8717188;
 }
 
 /* Smooth SVG Fallback Route Dash Animation */
@@ -178,6 +209,9 @@ body,
     opacity: 1;
     transform: none;
   }
+  .route-dash {
+    animation: none;
+  }
 }
 
 .badge-simulated {
@@ -235,8 +269,14 @@ body,
   transition: background 0.15s ease, border-color 0.15s ease;
 }
 
-.btn:hover {
+.btn:hover:not(:disabled) {
   background: var(--bg-muted);
+}
+
+.btn:disabled,
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .btn-primary {
@@ -284,15 +324,16 @@ body,
 }
 
 .topbar {
-  height: 56px;
-  background: rgba(252, 251, 248, 0.92);
+  min-height: var(--header-h, 56px);
+  height: auto;
+  background: rgba(252, 251, 248, 0.94);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 16px;
+  padding: 6px 16px;
   gap: 12px;
   flex-shrink: 0;
 }
@@ -432,16 +473,30 @@ body,
   background: #f4f0e6;
 }
 
-.console-breadcrumb {
+.console-top-bar {
   position: absolute;
   top: 14px;
   left: 406px;
+  right: 14px;
   z-index: 15;
-  padding: 8px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  pointer-events: none;
+}
+
+.console-top-bar > * {
+  pointer-events: auto;
+}
+
+.console-breadcrumb {
+  padding: 7px 14px;
   border-radius: 999px;
   font-size: 12px;
   font-weight: 600;
-  max-width: calc(100% - 440px);
+  max-width: 100%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -458,15 +513,18 @@ body,
   z-index: 15;
 }
 
-/* Keep MapLibre attribution clear of the bottom-right SIMULATED cards */
+/* Keep MapLibre attribution & zoom controls clear of the bottom-right SIMULATED cards */
 .map-stage .maplibregl-ctrl-bottom-right {
   right: 302px;
   bottom: 10px;
 }
 
+.mobile-bottom-nav {
+  display: none;
+}
+
 @media (max-width: 900px) {
   .topbar {
-    height: auto;
     min-height: 52px;
     padding: 8px 12px;
     flex-wrap: wrap;
@@ -487,7 +545,48 @@ body,
   .sidenav {
     display: none;
   }
-  /* Mobile keeps the EXACT transparent floating liquid-glass aesthetic over full-bleed map */
+  .main-content {
+    padding-bottom: var(--mobile-nav-h);
+  }
+  .mobile-bottom-nav {
+    display: flex;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: var(--mobile-nav-h);
+    background: rgba(252, 251, 248, 0.96);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-top: 1px solid var(--border-subtle);
+    align-items: center;
+    justify-content: space-around;
+    padding: 4px 4px env(safe-area-inset-bottom, 0px);
+    z-index: 45;
+  }
+  .mobile-nav-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
+    padding: 5px 2px;
+    border-radius: 8px;
+    text-decoration: none;
+    color: var(--text-secondary);
+    font-size: 10px;
+    font-weight: 600;
+  }
+  .mobile-nav-item.active {
+    color: var(--accent-sage);
+    background: var(--accent-sage-soft);
+  }
+  /* Mobile keeps the floating frosted-glass panel clear of bottom nav */
+  .console-layout {
+    min-height: calc(100vh - 140px);
+  }
   .console-floating-panel {
     top: auto;
     left: 10px;
@@ -495,15 +594,18 @@ body,
     bottom: 10px;
     width: auto;
     max-width: none;
-    max-height: 52vh;
-    border-radius: 24px;
+    max-height: 48vh;
+    border-radius: 22px;
     padding: 12px;
   }
-  .console-breadcrumb {
+  .console-top-bar {
     left: 10px;
     right: 10px;
-    max-width: none;
+    top: 10px;
+  }
+  .console-breadcrumb {
     font-size: 11px;
+    padding: 6px 11px;
   }
   .console-right-stack {
     display: none;
@@ -511,6 +613,6 @@ body,
   .map-stage .maplibregl-ctrl-bottom-right {
     right: 10px;
     bottom: auto;
-    top: 52px;
+    top: 56px;
   }
 }

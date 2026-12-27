@@ -3,6 +3,13 @@ import { Shield } from "lucide-react";
 import { isVerifiedSource } from "../api/client";
 import { useApp } from "../state/AppContext";
 
+function sourceChipLabel(source: string): { cls: string; text: string } {
+  if (isVerifiedSource(source)) return { cls: "badge-verified", text: `Verified (${source})` };
+  if (source === "highway_proxy") return { cls: "badge-proxy", text: "Proxy (highway_proxy)" };
+  if (source === "assumed_transit") return { cls: "badge-proxy", text: "Transit (assumed_transit)" };
+  return { cls: "badge-proxy", text: source };
+}
+
 export const WomenSafetyPage: React.FC = () => {
   const {
     policePing,
@@ -13,16 +20,16 @@ export const WomenSafetyPage: React.FC = () => {
     baseMap,
   } = useApp();
 
-  const unlitCorridors = (baseMap?.corridors ?? []).filter((c) => !c.lit).slice(0, 8);
+  const allUnlitCorridors = (baseMap?.corridors ?? []).filter((c) => !c.lit);
+  const unlitCorridors = allUnlitCorridors.slice(0, 8);
   const policeOverlay = simulation?.overlays.simulated_police_a9f2;
   const payload = {
     label: "SIMULATED",
     patrol_unit: policeOverlay?.patrol_unit ?? "SIMULATED_PATROL_A9F2",
-    corridor_segment: policeOverlay?.corridor_segment ?? "C_North_Main",
+    corridor_segment: policeOverlay?.corridor_segment ?? null,
     commuter_identity: null,
     persistent_id: null,
     pii_stored_bytes: 0,
-    session_nonce: ephemeralNonce,
   };
 
   return (
@@ -43,6 +50,7 @@ export const WomenSafetyPage: React.FC = () => {
               type="button"
               className={`btn ${policePing ? "btn-primary" : ""}`}
               style={{ borderRadius: 999 }}
+              aria-pressed={policePing}
               onClick={() => setPolicePing(!policePing)}
             >
               {policePing ? "ON" : "OFF"}
@@ -50,9 +58,9 @@ export const WomenSafetyPage: React.FC = () => {
           </div>
 
           <div className="card" style={{ background: "var(--bg-muted)", padding: 12 }}>
-            <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Ephemeral Session Token</div>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 4 }}>
-              <span className="mono" style={{ fontWeight: 700 }}>{ephemeralNonce}</span>
+            <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Local Ephemeral Session Token (never sent in Police payload)</div>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginTop: 4, flexWrap: "wrap" }}>
+              <span className="mono" style={{ fontWeight: 700, fontSize: 12 }}>{ephemeralNonce}</span>
               <button type="button" className="btn" style={{ padding: "4px 10px", fontSize: 12, borderRadius: 999 }} onClick={rotateNonce}>
                 Rotate Token
               </button>
@@ -60,13 +68,20 @@ export const WomenSafetyPage: React.FC = () => {
           </div>
 
           <div>
-            <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>Unlit Segments Flagged / Avoided</div>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+              <span style={{ fontSize: 12, fontWeight: 700 }}>Unlit Segments Flagged / Avoided</span>
+              {allUnlitCorridors.length > 8 && (
+                <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                  Showing 8 of {allUnlitCorridors.length}
+                </span>
+              )}
+            </div>
             {unlitCorridors.length === 0 ? (
               <div style={{ fontSize: 12, color: "var(--text-muted)" }}>All active sample corridors are lit.</div>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 {unlitCorridors.map((c) => {
-                  const verified = isVerifiedSource(c.lit_source);
+                  const chip = sourceChipLabel(c.lit_source);
                   return (
                     <div
                       key={c.corridor_id}
@@ -82,8 +97,8 @@ export const WomenSafetyPage: React.FC = () => {
                       }}
                     >
                       <span style={{ fontWeight: 600 }}>{c.display_name}</span>
-                      <span className={verified ? "badge-verified" : "badge-proxy"} style={{ fontSize: 10 }}>
-                        {verified ? `Verified (${c.lit_source})` : c.lit_source}
+                      <span className={chip.cls} style={{ fontSize: 10 }}>
+                        {chip.text}
                       </span>
                     </div>
                   );

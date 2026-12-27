@@ -10,7 +10,16 @@ import time
 from typing import Any, Optional
 import unicodedata
 
-from app.backend.config import DEFAULT_QUORUM_THRESHOLD, MAX_TRACKED_NONCES_PER_FAULT
+from app.backend.config import (
+    ALLOW_DEMO_BURST,
+    DEFAULT_QUORUM_THRESHOLD,
+    MAX_TRACKED_FAULTS_PER_CITY,
+    MAX_TRACKED_NONCES_PER_FAULT,
+)
+
+
+class FaultCapacityError(RuntimeError):
+    """Raised when a city exceeds MAX_TRACKED_FAULTS_PER_CITY tracked fault records."""
 
 _PROCESS_SALT = secrets.token_bytes(16)
 
@@ -196,15 +205,22 @@ class QuorumGuard:
         cleaned_note = scrub_or_reject_pii(note)
         if session_burst < 1:
             raise ValueError("session_burst must be >= 1")
+        if session_burst > 1 and not ALLOW_DEMO_BURST:
+            raise ValueError("session_burst > 1 is disabled when PR_ALLOW_DEMO_BURST=0")
 
         nonce_hash = _hash_nonce(ephemeral_nonce)
-        nonce_cap = max(threshold, MAX_TRACKED_NONCES_PER_FAULT)
         key = (city_id, corridor_id)
         now = time.time()
 
         with self._lock:
             rec = self._faults.get(key)
             if rec is None:
+                city_fault_count = sum(1 for (cid, _) in self._faults if cid == city_id)
+                if city_fault_count >= MAX_TRACKED_FAULTS_PER_CITY:
+                    raise FaultCapacityError(
+                        f"Fault capacity exceeded for city '{city_id}' "
+                        f"(max {MAX_TRACKED_FAULTS_PER_CITY} tracked corridors)"
+                    )
                 rec = FaultRecord(
                     city_id=city_id,
                     corridor_id=corridor_id,
@@ -219,7 +235,10 @@ class QuorumGuard:
                 rec.corridor_idx = corridor_idx
                 rec.category = category
                 rec.display_name = display_name
-                rec.quorum_threshold = threshold
+                # Lock rec.quorum_threshold at creation to prevent downgrade attacks (e.g. 5 -> 2).
+
+            eff_threshold = rec.quorum_threshold
+            nonce_cap = max(eff_threshold, MAX_TRACKED_NONCES_PER_FAULT)
 
             if session_burst == 1:
                 if len(rec.nonces) < nonce_cap or nonce_hash in rec.nonces:
@@ -240,12 +259,13 @@ class QuorumGuard:
 
             new_version = self._fault_version.get(city_id, 0) + 1
             self._fault_version[city_id] = new_version
-            if is_dynamic_gate:
-                self._gate_overridden[city_id] = True
+            # Do NOT set _gate_overridden here: unverified reports must not unblock
+            # the severity-driven dynamic gate. Use reset_city(restore_auto_gate=False)
+            # to explicitly override the auto gate.
 
             _, _, cards, summary, _ = self._build_city_snapshot_unlocked(city_id, threshold=None)
             unique_count = len(rec.nonces)
-            status = self.status_for_count(unique_count, threshold=threshold)
+            status = self.status_for_count(unique_count, threshold=eff_threshold)
 
             return {
                 "corridor_id": rec.corridor_id,
@@ -253,7 +273,7 @@ class QuorumGuard:
                 "category": rec.category,
                 "raw_confirmations": rec.raw_confirmations,
                 "unique_ephemeral_sessions": unique_count,
-                "quorum_threshold": threshold,
+                "quorum_threshold": eff_threshold,
                 "status": status,
                 "all_faults": cards,
                 "summary": summary,

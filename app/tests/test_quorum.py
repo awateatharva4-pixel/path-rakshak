@@ -8,8 +8,9 @@ from pathlib import Path
 import struct
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from app.backend.config import DATA_DIR, MANIFEST_PATH
+from app.backend.config import DATA_DIR, MANIFEST_PATH, MAX_TRACKED_FAULTS_PER_CITY
 from app.backend.data_store import (
     CityStoreManager,
     fetch_preset_sweep,
@@ -27,7 +28,7 @@ from app.backend.models import (
     ResetFaultsResponse,
     WardMeta,
 )
-from app.backend.quorum_guard import QuorumGuard, scrub_or_reject_pii
+from app.backend.quorum_guard import FaultCapacityError, QuorumGuard, scrub_or_reject_pii
 
 _FORBIDDEN_IMPORTS = {"numpy", "pandas", "scipy", "osmnx", "geopandas", "shapely"}
 
@@ -216,7 +217,8 @@ class TestQuorumGuard(unittest.TestCase):
             ephemeral_nonce="gate-nonce-1",
             is_dynamic_gate=True,
         )
-        self.assertTrue(self.guard.is_gate_overridden("synthetic_pilot"))
+        # P0 fix: 1 unverified report must NOT override/unblock the dynamic gate.
+        self.assertFalse(self.guard.is_gate_overridden("synthetic_pilot"))
         self.assertFalse(self.guard.is_pristine("synthetic_pilot"))
         self.assertEqual(self.guard.get_fault_version("synthetic_pilot"), 1)
 
@@ -325,6 +327,104 @@ class TestQuorumGuard(unittest.TestCase):
             if p.is_file()
         }
         self.assertEqual(data_snapshot, after_snapshot)
+
+    def test_threshold_locked_at_creation(self) -> None:
+        r1 = self.guard.submit_fault(
+            city_id="synthetic_pilot",
+            corridor_id="C_LOCK",
+            corridor_idx=9,
+            display_name="Lock Test",
+            category="lane_cut",
+            ephemeral_nonce="lock-1",
+            threshold=5,
+        )
+        self.assertEqual(r1["quorum_threshold"], 5)
+        self.assertEqual(r1["status"], "UNVERIFIED_LOGGED")
+
+        # Attempt to downgrade threshold 5 -> 2 on existing record must be ignored
+        r2 = self.guard.submit_fault(
+            city_id="synthetic_pilot",
+            corridor_id="C_LOCK",
+            corridor_idx=9,
+            display_name="Lock Test",
+            category="lane_cut",
+            ephemeral_nonce="lock-2",
+            threshold=2,
+        )
+        self.assertEqual(r2["quorum_threshold"], 5)
+        self.assertEqual(r2["unique_ephemeral_sessions"], 2)
+        self.assertEqual(r2["status"], "CAUTION")
+
+        blocked, caution, cards, _, _ = self.guard.get_city_fault_states("synthetic_pilot")
+        self.assertNotIn(9, blocked)
+        self.assertIn(9, caution)
+        self.assertEqual(cards[0]["quorum_threshold"], 5)
+
+    def test_fault_capacity_limit_per_city(self) -> None:
+        for i in range(MAX_TRACKED_FAULTS_PER_CITY):
+            self.guard.submit_fault(
+                city_id="synthetic_pilot",
+                corridor_id=f"C_CAP_{i}",
+                corridor_idx=i,
+                display_name=f"Cap {i}",
+                category="lane_cut",
+                ephemeral_nonce=f"cap-nonce-{i}",
+            )
+
+        with self.assertRaises(FaultCapacityError):
+            self.guard.submit_fault(
+                city_id="synthetic_pilot",
+                corridor_id="C_OVERFLOW",
+                corridor_idx=MAX_TRACKED_FAULTS_PER_CITY,
+                display_name="Overflow",
+                category="lane_cut",
+                ephemeral_nonce="overflow-nonce",
+            )
+
+        # Updating an existing corridor at capacity still succeeds
+        existing = self.guard.submit_fault(
+            city_id="synthetic_pilot",
+            corridor_id="C_CAP_0",
+            corridor_idx=0,
+            display_name="Cap 0",
+            category="lane_cut",
+            ephemeral_nonce="cap-nonce-extra",
+        )
+        self.assertEqual(existing["unique_ephemeral_sessions"], 2)
+
+        # Another city has its own independent capacity bucket
+        other = self.guard.submit_fault(
+            city_id="bengaluru",
+            corridor_id="BLR_CAP_0",
+            corridor_idx=1,
+            display_name="BLR 0",
+            category="waterlogging",
+            ephemeral_nonce="blr-cap-nonce",
+        )
+        self.assertEqual(other["unique_ephemeral_sessions"], 1)
+
+    def test_session_burst_disabled_flag(self) -> None:
+        with patch("app.backend.quorum_guard.ALLOW_DEMO_BURST", False):
+            with self.assertRaises(ValueError):
+                self.guard.submit_fault(
+                    city_id="synthetic_pilot",
+                    corridor_id="C_BURST_OFF",
+                    corridor_idx=10,
+                    display_name="Burst Off",
+                    category="lane_cut",
+                    ephemeral_nonce="burst-off-1",
+                    session_burst=2,
+                )
+            ok = self.guard.submit_fault(
+                city_id="synthetic_pilot",
+                corridor_id="C_BURST_OFF",
+                corridor_idx=10,
+                display_name="Burst Off",
+                category="lane_cut",
+                ephemeral_nonce="burst-off-1",
+                session_burst=1,
+            )
+            self.assertEqual(ok["unique_ephemeral_sessions"], 1)
 
 
 class TestDataStore(unittest.TestCase):

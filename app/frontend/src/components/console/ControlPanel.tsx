@@ -1,7 +1,7 @@
 import React from "react";
-import { ListOrdered, Shield } from "lucide-react";
+import { ArrowLeftRight, ListOrdered, Shield } from "lucide-react";
 import { useApp } from "../../state/AppContext";
-import type { GtfsMode, PolicyMode } from "../../types/api";
+import type { GtfsMode, PolicyMode, QueryKind } from "../../types/api";
 
 const POLICY_MODES: { slug: PolicyMode; label: string; hint: string }[] = [
   { slug: "combined", label: "Combined", hint: "Lit + Step-Free + MSA" },
@@ -16,6 +16,12 @@ const GTFS_MODES: { slug: GtfsMode; label: string }[] = [
   { slug: "road_only", label: "Road Only" },
 ];
 
+const QUERY_KINDS: { slug: QueryKind; label: string }[] = [
+  { slug: "city_sweep", label: "City Sweep" },
+  { slug: "custom_od", label: "Custom A→B" },
+  { slug: "nearest_er", label: "Nearest ER" },
+];
+
 const PRESET_CUTS = [0, 10.3, 27.6, 44.8];
 
 export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenSteps }) => {
@@ -24,6 +30,12 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
     setPolicyMode,
     gtfsMode,
     setGtfsMode,
+    queryKind,
+    setQueryKind,
+    originWard,
+    setOriginWard,
+    destinationId,
+    setDestinationId,
     severityPct,
     setSeverityPct,
     showNaiveOverlay,
@@ -33,10 +45,26 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
     simulation,
     baseMap,
     loadingSim,
+    simError,
   } = useApp();
 
   const kpis = simulation?.kpis;
   const totalWards = baseMap?.wards.length ?? 6;
+  const corridorsTotal = simulation?.scenario.corridors_total ?? baseMap?.corridors_total ?? "—";
+  const wards = baseMap?.wards ?? [];
+  const pois = baseMap?.pois ?? [];
+
+  const canSwap =
+    queryKind === "custom_od" &&
+    destinationId !== null &&
+    wards.some((w) => w.ward_id === destinationId);
+
+  const handleSwap = () => {
+    if (!canSwap || !destinationId) return;
+    const prevOrigin = originWard;
+    setOriginWard(destinationId);
+    setDestinationId(prevOrigin);
+  };
 
   return (
     <aside className="console-floating-panel frosted-panel" aria-label="Simulation Controls">
@@ -47,6 +75,116 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
         <p style={{ margin: "3px 0 0", fontSize: 11.5, color: "var(--text-secondary)" }}>
           Well-lit, step-free &amp; crowding-aware recovery.
         </p>
+      </div>
+
+      {/* Query Mode Switcher: City Sweep | Custom A→B | Nearest ER */}
+      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 5 }}>
+          {QUERY_KINDS.map((q) => {
+            const active = queryKind === q.slug;
+            return (
+              <button
+                key={q.slug}
+                type="button"
+                className={active ? "glass-tile-active" : "glass-tile"}
+                style={{ padding: "5px 4px", fontSize: 10.5, fontWeight: 700, cursor: "pointer" }}
+                onClick={() => {
+                  setQueryKind(q.slug);
+                  if (q.slug === "custom_od" && !destinationId && pois.length > 0) {
+                    setDestinationId(pois[0].poi_id);
+                  }
+                }}
+                aria-pressed={active}
+              >
+                {q.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {(queryKind === "custom_od" || queryKind === "nearest_er") && (
+          <div className="glass-well" style={{ display: "flex", flexDirection: "column", gap: 6, padding: 8 }}>
+            <label style={{ fontSize: 10.5, fontWeight: 700, color: "var(--text-secondary)" }}>
+              Origin Ward
+              <select
+                value={originWard}
+                onChange={(e) => setOriginWard(e.target.value)}
+                aria-label="Origin ward"
+                style={{
+                  width: "100%",
+                  marginTop: 2,
+                  padding: "5px 8px",
+                  borderRadius: 8,
+                  border: "1px solid var(--border-strong)",
+                  background: "#fff",
+                  fontSize: 11.5,
+                }}
+              >
+                {wards.length === 0 ? (
+                  <option value={originWard}>{originWard}</option>
+                ) : (
+                  wards.map((w) => (
+                    <option key={w.ward_id} value={w.ward_id}>
+                      {w.ward_name} ({w.ward_id})
+                    </option>
+                  ))
+                )}
+              </select>
+            </label>
+
+            {queryKind === "custom_od" && (
+              <div style={{ display: "flex", alignItems: "flex-end", gap: 6 }}>
+                <label style={{ flex: 1, fontSize: 10.5, fontWeight: 700, color: "var(--text-secondary)" }}>
+                  Destination
+                  <select
+                    value={destinationId ?? ""}
+                    onChange={(e) => setDestinationId(e.target.value || null)}
+                    aria-label="Destination"
+                    style={{
+                      width: "100%",
+                      marginTop: 2,
+                      padding: "5px 8px",
+                      borderRadius: 8,
+                      border: "1px solid var(--border-strong)",
+                      background: "#fff",
+                      fontSize: 11.5,
+                    }}
+                  >
+                    {pois.length > 0 && (
+                      <optgroup label="Essential Destinations (POIs)">
+                        {pois.map((p) => (
+                          <option key={p.poi_id} value={p.poi_id}>
+                            {p.poi_name} ({p.poi_type})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {wards.length > 0 && (
+                      <optgroup label="Wards">
+                        {wards.map((w) => (
+                          <option key={w.ward_id} value={w.ward_id}>
+                            {w.ward_name} ({w.ward_id})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: "5px 8px", fontSize: 11 }}
+                  onClick={handleSwap}
+                  disabled={!canSwap}
+                  title={canSwap ? "Swap origin and destination wards" : "Swap available when destination is a ward"}
+                  aria-label="Swap origin and destination"
+                >
+                  <ArrowLeftRight size={13} />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       <div>
@@ -92,20 +230,24 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
             style={{ width: "100%", accentColor: "#2c5e4f" }}
           />
           <div style={{ display: "flex", gap: 5, marginTop: 5 }}>
-            {PRESET_CUTS.map((cut) => (
-              <button
-                key={cut}
-                type="button"
-                onClick={() => setSeverityPct(cut)}
-                className={Math.abs(severityPct - cut) < 0.2 ? "glass-tile-active" : "glass-tile"}
-                style={{ flex: 1, padding: "4px 4px", fontSize: 10.5, fontWeight: 600, cursor: "pointer" }}
-              >
-                {cut}%
-              </button>
-            ))}
+            {PRESET_CUTS.map((cut) => {
+              const active = Math.abs(severityPct - cut) < 0.2;
+              return (
+                <button
+                  key={cut}
+                  type="button"
+                  onClick={() => setSeverityPct(cut)}
+                  aria-pressed={active}
+                  className={active ? "glass-tile-active" : "glass-tile"}
+                  style={{ flex: 1, padding: "4px 4px", fontSize: 10.5, fontWeight: 600, cursor: "pointer" }}
+                >
+                  {cut}%
+                </button>
+              );
+            })}
           </div>
           <div style={{ fontSize: 10.5, color: "var(--text-secondary)", marginTop: 4 }}>
-            Corridors Cut: {simulation?.scenario.corridors_cut ?? 0} / {simulation?.scenario.corridors_total ?? 29}
+            Corridors Cut: {simulation?.scenario.corridors_cut ?? "—"} / {corridorsTotal}
           </div>
         </div>
 
@@ -129,6 +271,12 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
           </div>
         </div>
       </div>
+
+      {simError && (
+        <div className="error-alert" role="alert">
+          {simError}
+        </div>
+      )}
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
         <div className="glass-tile" style={{ padding: 9 }}>
@@ -189,12 +337,19 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
             className={`btn ${policePing ? "btn-primary" : ""}`}
             style={{ padding: "3px 10px", fontSize: 11, borderRadius: 999 }}
             onClick={() => setPolicePing(!policePing)}
+            aria-pressed={policePing}
           >
             {policePing ? "ON" : "OFF"}
           </button>
         </div>
-        <div style={{ fontSize: 10.5, color: "var(--text-secondary)", marginTop: 3 }}>
-          {policePing ? "SIMULATED Active (#A9F2 · 0B PII)" : "Inactive — local routing only"}
+        <div style={{ marginTop: 4 }}>
+          {policePing ? (
+            <span className="badge-simulated">SIMULATED Active (#A9F2 · 0B PII)</span>
+          ) : (
+            <span style={{ fontSize: 10.5, color: "var(--text-secondary)" }}>
+              Inactive — local routing only
+            </span>
+          )}
         </div>
       </div>
 

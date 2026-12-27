@@ -293,33 +293,50 @@ def load_city_context(
         meta_row = conn.execute("SELECT * FROM city_meta LIMIT 1").fetchone()
         raw_meta = dict(meta_row) if meta_row is not None else {}
 
-        directed_edge_count = int(raw_meta.get("directed_edge_count") or csr.num_edges)
+        raw_dir_edges = raw_meta.get("directed_edge_count")
+        directed_edge_count = int(raw_dir_edges) if raw_dir_edges is not None else csr.num_edges
+        raw_city_id = raw_meta.get("city_id")
+        raw_display_name = raw_meta.get("display_name")
+        raw_center_lon = raw_meta.get("center_lon")
+        raw_center_lat = raw_meta.get("center_lat")
+        raw_default_zoom = raw_meta.get("default_zoom")
+        raw_node_count = raw_meta.get("node_count")
+        raw_corridor_count = raw_meta.get("corridor_count")
+        raw_scc = raw_meta.get("largest_scc_ratio") if "largest_scc_ratio" in meta_cols else None
+        raw_dead = raw_meta.get("dead_corridors") if "dead_corridors" in meta_cols else None
+        raw_has_gtfs = raw_meta.get("has_full_gtfs")
+        raw_edge_count = raw_meta.get("raw_edge_count") if "raw_edge_count" in meta_cols else None
+        raw_lit_pct = raw_meta.get("lit_osm_pct") if "lit_osm_pct" in meta_cols else None
+        raw_step_pct = raw_meta.get("step_osm_pct") if "step_osm_pct" in meta_cols else None
+
         meta: dict[str, Any] = {
-            "city_id": str(raw_meta.get("city_id") or city_id),
-            "display_name": str(raw_meta.get("display_name") or manifest_entry.get("display_name", city_id)),
-            "center_lon": float(raw_meta.get("center_lon") or manifest_entry["center"][0]),
-            "center_lat": float(raw_meta.get("center_lat") or manifest_entry["center"][1]),
-            "default_zoom": float(raw_meta.get("default_zoom") or manifest_entry.get("zoom", 12.5)),
+            "city_id": str(raw_city_id) if raw_city_id is not None else city_id,
+            "display_name": str(raw_display_name)
+            if raw_display_name is not None
+            else manifest_entry.get("display_name", city_id),
+            "center_lon": float(raw_center_lon)
+            if raw_center_lon is not None
+            else float(manifest_entry["center"][0]),
+            "center_lat": float(raw_center_lat)
+            if raw_center_lat is not None
+            else float(manifest_entry["center"][1]),
+            "default_zoom": float(raw_default_zoom)
+            if raw_default_zoom is not None
+            else float(manifest_entry.get("zoom", 12.5)),
             "baked_at_iso": raw_meta.get("baked_at_iso") if "baked_at_iso" in meta_cols else None,
-            "node_count": int(raw_meta.get("node_count") or csr.num_nodes),
+            "node_count": int(raw_node_count) if raw_node_count is not None else csr.num_nodes,
             "directed_edge_count": directed_edge_count,
-            "corridor_count": int(raw_meta.get("corridor_count") or csr.num_corridors),
-            "largest_scc_ratio": float(raw_meta.get("largest_scc_ratio", 1.0))
-            if "largest_scc_ratio" in meta_cols
-            else 1.0,
-            "dead_corridors": int(raw_meta.get("dead_corridors", 0))
-            if "dead_corridors" in meta_cols
-            else 0,
-            "has_full_gtfs": bool(raw_meta.get("has_full_gtfs", manifest_entry.get("has_full_gtfs", False))),
-            "raw_edge_count": int(raw_meta.get("raw_edge_count") or directed_edge_count)
-            if "raw_edge_count" in meta_cols
-            else directed_edge_count,
-            "lit_osm_pct": float(raw_meta.get("lit_osm_pct", 0.0))
-            if "lit_osm_pct" in meta_cols
-            else 0.0,
-            "step_osm_pct": float(raw_meta.get("step_osm_pct", 0.0))
-            if "step_osm_pct" in meta_cols
-            else 0.0,
+            "corridor_count": int(raw_corridor_count)
+            if raw_corridor_count is not None
+            else csr.num_corridors,
+            "largest_scc_ratio": float(raw_scc) if raw_scc is not None else 1.0,
+            "dead_corridors": int(raw_dead) if raw_dead is not None else 0,
+            "has_full_gtfs": bool(
+                raw_has_gtfs if raw_has_gtfs is not None else manifest_entry.get("has_full_gtfs", False)
+            ),
+            "raw_edge_count": int(raw_edge_count) if raw_edge_count is not None else directed_edge_count,
+            "lit_osm_pct": float(raw_lit_pct) if raw_lit_pct is not None else 0.0,
+            "step_osm_pct": float(raw_step_pct) if raw_step_pct is not None else 0.0,
         }
 
         # Nodes
