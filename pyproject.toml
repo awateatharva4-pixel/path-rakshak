@@ -41,3 +41,8 @@ ignore_decorators = ["@app.*", "@router.*", "@fastapi_app.*"]
 ignore_notebooks = true
 package_module_name_map = { uvicorn = ["uvicorn"] }
 known_first_party = ["app"]
+
+[tool.deptry.per_rule_ignores]
+# uvicorn is invoked via CLI; starlette is a transitive runtime dep of fastapi
+DEP002 = ["uvicorn"]
+DEP003 = ["starlette"]

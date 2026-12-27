@@ -407,7 +407,6 @@ def _default_pilot_path() -> Path:
     candidates = [
         Path(__file__).resolve().parents[2] / "pilot_sim.py",
         Path(__file__).resolve().parent / "pilot_sim.py",
-        Path(r"D:\mesh_workspace\incoming\PathRakshak\pilot_sim.py"),
     ]
     for p in candidates:
         if p.exists():

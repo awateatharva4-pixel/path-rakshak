@@ -5,9 +5,9 @@
 > **Memory & Latency Budget:** `< 120 MB` RSS (`<< 512 MB` Render Free Tier) · `< 15 ms` Cached Preset · `< 150 ms` Custom `A -> B` · `< 700 ms` Live City Fault + Top-3 ROI  
 > **Zero-PII Guarantee:** Strict `0B PII` (`commuter_identity: null`, `persistent_id: null`, RAM-only rotating ephemeral nonces, zero user/IP logs).  
 > **Syncs 1-to-1 With:**  
-> - **Reference Truth:** [pilot_sim.py](file:///e:/atharva/INCURSION_2027/pilot_sim.py)  
-> - **Database / Map Baker:** [DATABASE_BAKER_HANDOFF.md](file:///e:/atharva/INCURSION_2027/DATABASE_BAKER_HANDOFF.md)  
-> - **Frontend UI:** [FRONTEND_UI_SKELETON_HANDOFF.md](file:///e:/atharva/INCURSION_2027/FRONTEND_UI_SKELETON_HANDOFF.md)  
+> - **Reference Truth:** [pilot_sim.py](pilot_sim.py)  
+> - **Database / Map Baker:** [DATABASE_BAKER_HANDOFF.md](DATABASE_BAKER_HANDOFF.md)  
+> - **Frontend UI:** [FRONTEND_UI_SKELETON_HANDOFF.md](FRONTEND_UI_SKELETON_HANDOFF.md)  
 
 ---
 
@@ -92,7 +92,7 @@ quorum_guard.submit(city_id, corridor_id, category, nonce)
 
 ### Module 2: `app/backend/models.py` (Frozen 1-to-1 Pydantic Contracts)
 
-All enum literals match [FRONTEND_UI_SKELETON_HANDOFF.md](file:///e:/atharva/INCURSION_2027/FRONTEND_UI_SKELETON_HANDOFF.md) and [DATABASE_BAKER_HANDOFF.md](file:///e:/atharva/INCURSION_2027/DATABASE_BAKER_HANDOFF.md) identically:
+All enum literals match [FRONTEND_UI_SKELETON_HANDOFF.md](FRONTEND_UI_SKELETON_HANDOFF.md) and [DATABASE_BAKER_HANDOFF.md](DATABASE_BAKER_HANDOFF.md) identically:
 
 1. **Enums / Literals:**
    - `PolicyMode = Literal["combined", "safe_lit", "step_free", "fastest_msa"]`
@@ -191,7 +191,7 @@ All enum literals match [FRONTEND_UI_SKELETON_HANDOFF.md](file:///e:/atharva/INC
 
 ### Module 4: `app/backend/csr_solver.py` (The Core Engine — Exact Parity + `<700ms` Scale)
 
-1. **Active Edge & Cost Functions (1-to-1 with [pilot_sim.py](file:///e:/atharva/INCURSION_2027/pilot_sim.py)):**
+1. **Active Edge & Cost Functions (1-to-1 with [pilot_sim.py](pilot_sim.py)):**
    - `_edge_is_active(e_idx, severity_pct, gtfs_mode, restored_repair_idxs, quorum_blocked_corridors, quorum_preseeded_gate_blocked)`:
      - Checks `feed_group`:
        - `road_only` -> allow `feed_group == 0` only
@@ -262,7 +262,7 @@ All enum literals match [FRONTEND_UI_SKELETON_HANDOFF.md](file:///e:/atharva/INC
 
 1. **`test_csr_parity.py`:**
    - Assert `0` dead corridors across all policies/scenarios on `synthetic_pilot` `city_csr.bin`.
-   - Assert exact numeric match with [pilot_sim.py](file:///e:/atharva/INCURSION_2027/pilot_sim.py):
+   - Assert exact numeric match with [pilot_sim.py](pilot_sim.py):
      - `44.8%` Naive GPS: `50.0% access · 3 iso · 41.46m eff · 45.42m ER · 77.5% Lit · 56.5% Step · 1.63x`
      - `44.8%` Combined MSA: `83.3% access · 1 iso (W6) · 26.27m eff · 24.54m ER · 100.0% Lit & Step · 0.99x`
      - `44.8%` w/ `#1 Repair B4_SouthEast_Culvert`: `100.0% access (+16.7pp) · 0 iso`

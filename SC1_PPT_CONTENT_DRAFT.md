@@ -4,7 +4,7 @@
 > **Team Name:** **Team Shadow** (`Atharva Awate` · `Venkatesh Pai` · `Maahi Kabra` · `Tanishka Jadhav`)  
 > **College / City:** `KIT's College of Engineering, Kolhapur, MH`  
 > **Track & PS Code:** `TRACK 05: Survival City` · `SC-1` (*Resilient Urban Mobility: Maintaining Transportation Connectivity During Infrastructure Failures*)  
-> **Official Template:** [Incursion2027_Idea_Submission_Template_Final.pptx](file:///e:/atharva/INCURSION_2027/Incursion2027_Idea_Submission_Template_Final.pptx) (`720 × 405 pt`, 16:9)  
+> **Official Template:** [Incursion2027_Idea_Submission_Template_Final.pptx](Incursion2027_Idea_Submission_Template_Final.pptx) (`720 × 405 pt`, 16:9)  
 > **Round 1 Deadline:** `12 December 2026, 10:00 PM IST` (`.pptx` or `.pdf`, max `50 MB`)
 
 ---
@@ -12,7 +12,7 @@
 ## Core Architecture & Audit Compliance Anchors
 1. **100% `SC-1` Network Resilience Focus:** Explicitly implements all 4 `HUNT FOR` pillars (**Multimodal travel**, **Crowding spillover**, **Women's safety**, **Step-free accessibility**) on organizer **OSM + GTFS** (plus Tier-2 OSM `route=bus` fallback) + **Essential POIs** (`hospitals, schools, markets`) + organizer/synthetic failure sets.
 2. **Core Invariant:** Prioritizes multimodal essential access & MSA load balance; optional secondary `SC-1` synthetic fault-injection guard (`1` = `UNVERIFIED_LOGGED`, `2–4` = `CAUTION`, `≥5` = `EDGE_BLOCK`) uses ephemeral session nonces only (`0` persistent IDs).
-3. **Render-Safe `<150 MB` Pure-Python Stack:** Pre-baked `array('I')/array('d')` CSR/SQLite graph (`OSMnx` bake-only; zero runtime `OSMnx` or `GeoPandas`), clean Unicode equations (no raw LaTeX), and verified benchmarks from [pilot_sim.py](file:///e:/atharva/INCURSION_2027/pilot_sim.py) (`<25 MB` process RSS `<< 512 MB` Render Free Tier; `<1 ms` Pilot 29-corridor OD; `<250 ms` 50k-Edge Weighted CSR Single-OD Target, with precomputed city-wide sweeps).
+3. **Render-Safe `<150 MB` Pure-Python Stack:** Pre-baked `array('I')/array('d')` CSR/SQLite graph (`OSMnx` bake-only; zero runtime `OSMnx` or `GeoPandas`), clean Unicode equations (no raw LaTeX), and verified benchmarks from [pilot_sim.py](pilot_sim.py) (`<25 MB` process RSS `<< 512 MB` Render Free Tier; `<1 ms` Pilot 29-corridor OD; `<250 ms` 50k-Edge Weighted CSR Single-OD Target, with precomputed city-wide sweeps).
 4. **Template Geometry Safe-Zones:**
    - **Slide 1 Right-Column Slots (`slide1.xml`):** Expand `Text 6, 8, 10, 12` from `h = 21.6 pt` to `h = 40.0 pt` (`anchor="t"`, `tIns=0, bIns=0`) inside the `252 × 43.2 pt` slot intervals (`x = 432..684 pt`) and replace placeholder labels.
    - **Slides 2–8 Content Safe-Zone:** `x = 36..684 pt` (`w = 648 pt`), `y = 95..362 pt` (`h = 267 pt`).

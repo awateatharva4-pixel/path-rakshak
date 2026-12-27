@@ -1,7 +1,7 @@
 # Path Rakshak (`SC-1`) — Master Data, Baker & Contract Audit + `/mona-lisa` Execution Chain
 
 > **Audited Artifacts (`2026-12-19`):**  
-> `D:\mesh_workspace\incoming\bengaluru\` (Option B v3: `10,925` nodes · `14,920` corridors · `29,840` edges · `9.84 MB` SQLite+CSR · `7.02 MB` GeoJSON), `synthetic_pilot/`, `baker/` (`12` scripts), `beta_option_b_docs/01..04`, `cities_manifest.json`, and repo specs (`DATABASE_BAKER_HANDOFF.md`, `BACKEND_ARCHITECTURE_SKELETON.md`, `FRONTEND_UI_SKELETON_HANDOFF.md`, `pilot_sim.py`).  
+> `<local-incoming>/bengaluru/` (Option B v3: `10,925` nodes · `14,920` corridors · `29,840` edges · `9.84 MB` SQLite+CSR · `7.02 MB` GeoJSON), `synthetic_pilot/`, `baker/` (`12` scripts), `beta_option_b_docs/01..04`, `cities_manifest.json`, and repo specs (`DATABASE_BAKER_HANDOFF.md`, `BACKEND_ARCHITECTURE_SKELETON.md`, `FRONTEND_UI_SKELETON_HANDOFF.md`, `pilot_sim.py`).  
 > **Verification Method:** Direct Python SQLite/CSR/GeoJSON forensic probe + 4 parallel specialist audit subagents (`Baker Core`, `Pipeline/Parity`, `Cross-Doc Reconciler`, `Deep Research`).
 
 ---
@@ -45,7 +45,7 @@
 6. **`requirements_baker.txt` Mismatch:** Lists 5 unused heavy libs (`osmnx`, `geopandas`, `shapely`, `networkx`, `requests`) while omitting `numpy` and `scipy` (actually imported!).
 7. **`step_free` Flat `100%` on Bengaluru:** Real OSM marks only `137` corridors `step_free=0` → UI/docs must NOT claim Bengaluru jumps `56.5% → 100%` (that belongs to `synthetic_pilot`).
 8. **`preset_sweeps` `kpi_only: true` & `client.ts` `3500 ms` Timeout & `has_pmtiles: false`:** All `107` rows are `kpi_only: true` (`0` full `SimulateResponse` rows), `client.ts` aborts at `3500 ms`, `pmtiles` npm package is NOT installed, and `cities_manifest.json` omits `corridor_count` for `pune`/`kolhapur`.
-9. **`bake_synthetic.py` Overwrites Manifest & Hardcodes Missing Path:** Overwrites full `cities_manifest.json` + defaults `--pilot-path` to non-existent `D:\mesh_workspace\incoming\PathRakshak\pilot_sim.py`.
+9. **`bake_synthetic.py` Overwrites Manifest & Hardcodes Missing Path:** Overwrites full `cities_manifest.json` + defaults `--pilot-path` to a non-existent absolute Windows path (`<legacy-incoming>/pilot_sim.py`).
 10. **Docs Bloat:** `04_Backend_Frontend_Contract_And_Handoff.md` (`908` lines) pastes an outdated **v1** `DATABASE_BAKER_HANDOFF.md` verbatim.
 
 ### Measured `base_map.geojson` Bloat Breakdown (`7.36 MB` → `0.26–0.35 MB` Wire!)
@@ -93,7 +93,7 @@
 * [ ] Fix `bake_synthetic.py` manifest merge (`update_manifest_entry`) + repo-relative `--pilot-path`.
 
 ### 📁 04 · Build & Verify Backend Core + API (`Alpha` · `app/backend/` & `app/tests/`)
-* [ ] Sync cleaned `synthetic_pilot/` + `bengaluru/` + `cities_manifest.json` into `e:\atharva\INCURSION_2027\app\data\`.
+* [ ] Sync cleaned `synthetic_pilot/` + `bengaluru/` + `cities_manifest.json` into `app/data/`.
 * [ ] Build `config.py`, `models.py` (exact single-source-of-truth contract!), `data_store.py` (1-city RAM eviction + `base_map.geojson.gz` serving + `PRAGMA table_info` safety), and `quorum_guard.py` (`0B PII`, `fault_version`, `gate_overridden`, PII regex rejector).
 * [ ] Build `csr_solver.py` (`3×` Reverse-POI Dijkstra storing exact `edge_idx`, `10.3%` `CAUTION`, `27.6%+` `EDGE_BLOCK`, `4-iter` offline / `2-iter` live delta-MSA, `isolate_reason`, Top-3 ROI + pruning, `50k` bench) and `overlays.py` (`O(1)` polyline reversal + 3 `SIMULATED` overlays).
 * [ ] Build `main.py` with `GZipMiddleware(minimum_size=1024)`, `CORSMiddleware`, `ETag` + `Cache-Control`, `Server-Timing`, all `5` routes, `14`-tuple LRU keyed by `fault_version`, and `--workers 1` `Dockerfile` + `render.yaml`.
