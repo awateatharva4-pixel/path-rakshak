@@ -4,10 +4,10 @@ from __future__ import annotations
 import ast
 import gzip
 import json
-from pathlib import Path
 import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from fastapi import HTTPException
@@ -15,10 +15,10 @@ from fastapi.testclient import TestClient
 
 import app.backend.main as main_mod
 from app.backend.main import app
+from app.tests._constants import FORBIDDEN_IMPORTS
 
 APP_ROOT = Path(__file__).resolve().parent.parent
 OPENAPI_PATH = APP_ROOT / "backend" / "contracts" / "openapi.json"
-FORBIDDEN_IMPORTS = frozenset({"numpy", "pandas", "scipy", "osmnx", "geopandas", "shapely"})
 
 
 class TestPathRakshakAPI(unittest.TestCase):

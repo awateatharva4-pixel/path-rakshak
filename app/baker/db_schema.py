@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
-from array import array
-from dataclasses import dataclass
 import gzip
 import json
 import os
-from pathlib import Path
 import sqlite3
 import struct
 import sys
 import time
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from array import array
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
 PRCSR_MAGIC = b"PRCSR001"
 PRCSR_VERSION = 1
@@ -181,11 +182,11 @@ class CorridorRecord:
     disruption_tier: int
     cut_rank_pct: float
     static_caution_tier: int
-    repair_candidate: Optional[str]
-    dynamic_gate_tag: Optional[str]
-    default_fault_type: Optional[str]
+    repair_candidate: str | None
+    dynamic_gate_tag: str | None
+    default_fault_type: str | None
     geometry_geojson: str
-    start_node_idx: Optional[int] = None
+    start_node_idx: int | None = None
 
 
 @dataclass(frozen=True)
@@ -213,8 +214,8 @@ class EdgeInput:
     disruption_tier: int
     cut_threshold_pct: float
     static_caution: int
-    repair_id: Optional[str]
-    dynamic_gate: Optional[str]
+    repair_id: str | None
+    dynamic_gate: str | None
 
 
 def feed_group_for_mode(solver_mode: str) -> int:
@@ -243,8 +244,8 @@ def write_csr_binary(
     num_repairs: int,
     num_wards: int,
     sorted_edges: Sequence[EdgeInput],
-    corridor_to_idx: Dict[str, int],
-    repair_to_idx: Dict[str, int],
+    corridor_to_idx: dict[str, int],
+    repair_to_idx: dict[str, int],
 ) -> None:
     """
     Write PRCSR001 binary file.
@@ -319,7 +320,7 @@ def write_csr_binary(
             f.write(_to_le_bytes(arr))
 
 
-def _round_point(pt: Sequence[Any], precision: int = 5) -> List[float]:
+def _round_point(pt: Sequence[Any], precision: int = 5) -> list[float]:
     return [round(float(v), precision) for v in pt]
 
 
@@ -327,12 +328,12 @@ def _dedupe_ring_or_line(
     coords: Sequence[Sequence[Any]],
     is_ring: bool,
     precision: int = 5,
-) -> Tuple[List[List[float]], bool]:
+) -> tuple[list[list[float]], bool]:
     """Round coordinates and drop consecutive duplicates while preserving valid GeoJSON geometry."""
     rounded = [_round_point(p, precision) for p in coords]
     if not rounded:
         return [], False
-    out: List[List[float]] = [rounded[0]]
+    out: list[list[float]] = [rounded[0]]
     for pt in rounded[1:]:
         if pt != out[-1]:
             out.append(pt)
@@ -348,7 +349,7 @@ def _dedupe_ring_or_line(
     return out, False
 
 
-def _slim_geometry(geom: Dict[str, Any], precision: int = 5) -> Tuple[Dict[str, Any], bool]:
+def _slim_geometry(geom: dict[str, Any], precision: int = 5) -> tuple[dict[str, Any], bool]:
     """Round geometry coordinates to `precision` decimals and drop consecutive duplicate points."""
     gtype = geom.get("type")
     coords = geom.get("coordinates")
@@ -378,15 +379,15 @@ def _slim_geometry(geom: Dict[str, Any], precision: int = 5) -> Tuple[Dict[str, 
 
 def write_city_bundle(
     city_dir: Path,
-    city_meta: Dict[str, Any],
+    city_meta: dict[str, Any],
     nodes: Sequence[NodeRecord],
     wards: Sequence[WardRecord],
     pois: Sequence[PoiRecord],
     corridors: Sequence[CorridorRecord],
     repairs: Sequence[RepairRecord],
     edges: Sequence[EdgeInput],
-    preset_sweeps: Sequence[Dict[str, Any]],
-) -> Tuple[Path, Path, Path]:
+    preset_sweeps: Sequence[dict[str, Any]],
+) -> tuple[Path, Path, Path]:
     """
     Write city_graph.sqlite, city_csr.bin, and base_map.geojson in complete 1-to-1 alignment.
 
@@ -591,10 +592,10 @@ def write_city_bundle(
         repair_to_idx=repair_to_idx,
     )
 
-    features: List[Dict[str, Any]] = []
+    features: list[dict[str, Any]] = []
     zero_len_lines = 0
     for c in corridors:
-        props: Dict[str, Any] = {
+        props: dict[str, Any] = {
             "feature_kind": "corridor",
             "corridor_id": c.corridor_id,
             "display_name": c.display_name,

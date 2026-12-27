@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
 import importlib.util
 import json
-from pathlib import Path
 import sys
-from typing import Any, Dict, List, Set, Tuple
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
 
 from db_schema import (
     CorridorRecord,
@@ -117,9 +117,9 @@ def _ward_polygon(lon: float, lat: float, dlon: float = 0.0045, dlat: float = 0.
 
 def _corridor_linestring(
     corridor_id: str,
-    u_xy: Tuple[float, float],
-    v_xy: Tuple[float, float],
-) -> Tuple[str, Tuple[float, float]]:
+    u_xy: tuple[float, float],
+    v_xy: tuple[float, float],
+) -> tuple[str, tuple[float, float]]:
     offset = PARALLEL_OFFSETS.get(corridor_id, 0.0)
     mx = (u_xy[0] + v_xy[0]) / 2.0
     my = (u_xy[1] + v_xy[1]) / 2.0
@@ -163,11 +163,11 @@ def _display_name(corridor_id: str) -> str:
     return corridor_id.replace("_", " ")
 
 
-def build_nodes_and_wards() -> Tuple[List[NodeRecord], List[WardRecord], List[PoiRecord], Dict[str, NodeRecord]]:
-    nodes: List[NodeRecord] = []
-    wards: List[WardRecord] = []
-    pois: List[PoiRecord] = []
-    by_id: Dict[str, NodeRecord] = {}
+def build_nodes_and_wards() -> tuple[list[NodeRecord], list[WardRecord], list[PoiRecord], dict[str, NodeRecord]]:
+    nodes: list[NodeRecord] = []
+    wards: list[WardRecord] = []
+    pois: list[PoiRecord] = []
+    by_id: dict[str, NodeRecord] = {}
 
     def add_node(node_id: str, node_type: str, lon: float, lat: float) -> NodeRecord:
         rec = NodeRecord(len(nodes), node_id, node_type, round(lon, 6), round(lat, 6))
@@ -201,10 +201,10 @@ def build_nodes_and_wards() -> Tuple[List[NodeRecord], List[WardRecord], List[Po
     return nodes, wards, pois, by_id
 
 
-def compute_preset_sweeps(pilot_mod, wards, pois, adj, raw_edges) -> List[Dict[str, Any]]:
+def compute_preset_sweeps(pilot_mod, wards, pois, adj, raw_edges) -> list[dict[str, Any]]:
     """Populate preset_sweeps summary KPIs across canonical policy, transit, crowding & Top-3 repair sweeps."""
-    rows: List[Dict[str, Any]] = []
-    seen_keys: Set[str] = set()
+    rows: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
 
     policy_map = [
         ("combined", "combined", 1),
@@ -304,17 +304,16 @@ def update_cities_manifest(data_root: Path, corridor_count: int) -> Path:
 def bake_synthetic(pilot_path: Path, data_root: Path) -> Path:
     pilot_mod = load_pilot_module(pilot_path)
     p_wards, p_pois, p_edges = pilot_mod.build_synthetic_corridor()
-    adj = pilot_mod.build_adj(p_edges)
 
     nodes, wards, pois, node_by_id = build_nodes_and_wards()
 
     # Preserve deterministic corridor insertion order from pilot_sim.py
-    corridor_first_edge: Dict[str, Any] = {}
+    corridor_first_edge: dict[str, Any] = {}
     for e in p_edges:
         corridor_first_edge.setdefault(e.corridor_id, e)
 
-    corridors: List[CorridorRecord] = []
-    corridor_midpoints: Dict[str, Tuple[float, float]] = {}
+    corridors: list[CorridorRecord] = []
+    corridor_midpoints: dict[str, tuple[float, float]] = {}
     for idx, (cid, rep_edge) in enumerate(corridor_first_edge.items()):
         u_node = node_by_id[rep_edge.u]
         v_node = node_by_id[rep_edge.v]
@@ -343,12 +342,12 @@ def bake_synthetic(pilot_path: Path, data_root: Path) -> Path:
             )
         )
 
-    repairs: List[RepairRecord] = []
+    repairs: list[RepairRecord] = []
     for r_idx, rep_id, rep_name, primary_cid, cost_tier in REPAIR_SPECS:
         mx, my = corridor_midpoints[primary_cid]
         repairs.append(RepairRecord(r_idx, rep_id, rep_name, primary_cid, cost_tier, mx, my))
 
-    edge_inputs: List[EdgeInput] = []
+    edge_inputs: list[EdgeInput] = []
     for e in p_edges:
         edge_inputs.append(
             EdgeInput(
@@ -379,7 +378,7 @@ def bake_synthetic(pilot_path: Path, data_root: Path) -> Path:
         "center_lon": 74.2400,
         "center_lat": 16.7010,
         "default_zoom": 13.4,
-        "baked_at_iso": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "baked_at_iso": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "largest_scc_ratio": 1.0,
         "dead_corridors": 0,
         "has_full_gtfs": 1,

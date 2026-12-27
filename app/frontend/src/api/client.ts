@@ -415,7 +415,8 @@ export const apiClient = {
         15000
       );
       return { data, isMock: false };
-    } catch {
+    } catch (err) {
+      console.warn("[api] /api/health unreachable, falling back to mock data:", err);
       return { data: MOCK_HEALTH, isMock: true };
     }
   },
@@ -435,7 +436,8 @@ export const apiClient = {
         15000
       );
       return { data, isMock: false };
-    } catch {
+    } catch (err) {
+      console.warn("[api] /api/cities unreachable, falling back to mock data:", err);
       return { data: { default_city: "synthetic_pilot", cities: MOCK_CITIES }, isMock: true };
     }
   },
@@ -460,6 +462,7 @@ export const apiClient = {
       return { data, isMock: false };
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") throw err;
+      console.warn("[api] /api/base-map metadata unreachable, falling back to mock data:", err);
       return { data: buildMockBaseMapWithStore(cityId), isMock: true };
     }
   },
@@ -471,14 +474,9 @@ export const apiClient = {
     signal?: AbortSignal
   ): Promise<{ data: BaseMapResponse; geojson: GeoJsonFeatureCollection; isMock: boolean }> {
     if (forceMock) {
-      const rawGeo = getMockGeoJson(cityId);
-      const split = splitBaseGeoJson(rawGeo);
       return {
         data: buildMockBaseMapWithStore(cityId),
-        geojson: {
-          type: "FeatureCollection",
-          features: [...split.corridors.features, ...split.wards.features, ...split.pois.features],
-        },
+        geojson: getMockGeoJson(cityId),
         isMock: true,
       };
     }
@@ -499,25 +497,17 @@ export const apiClient = {
         15000,
         signal
       );
-      const split = splitBaseGeoJson(rawGeo);
       return {
         data: raw,
-        geojson: {
-          type: "FeatureCollection",
-          features: [...split.corridors.features, ...split.wards.features, ...split.pois.features],
-        },
+        geojson: rawGeo,
         isMock: false,
       };
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") throw err;
-      const rawGeo = getMockGeoJson(cityId);
-      const split = splitBaseGeoJson(rawGeo);
+      console.warn("[api] /api/base-map unreachable, falling back to mock GeoJSON:", err);
       return {
         data: buildMockBaseMapWithStore(cityId),
-        geojson: {
-          type: "FeatureCollection",
-          features: [...split.corridors.features, ...split.wards.features, ...split.pois.features],
-        },
+        geojson: getMockGeoJson(cityId),
         isMock: true,
       };
     }

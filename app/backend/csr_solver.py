@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
-from array import array
-from collections import OrderedDict, deque
 import ctypes
 import heapq
+import logging
 import math
 import sys
 import threading
 import time
 import tracemalloc
-from typing import TYPE_CHECKING, Any, FrozenSet, Literal, Mapping, Optional, Sequence, Set, Tuple
+from array import array
+from collections import OrderedDict, deque
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Literal
 
 from app.backend.config import (
     CAUTION_SPEED_MULTIPLIER,
@@ -34,9 +36,10 @@ from app.backend.config import (
 if TYPE_CHECKING:
     from app.backend.data_store import CityContext
 
+logger = logging.getLogger(__name__)
 MAX_BPR_RATIO: float = 2.5  # Exact match to v5 baker/precompute_sweeps.py:14
 _FLOW_CACHE_MAX_ENTRIES: int = 32
-_POI_ORDER: Tuple[str, ...] = ("hospital", "school", "market")
+_POI_ORDER: tuple[str, ...] = ("hospital", "school", "market")
 
 
 # ---------------------------------------------------------------------------
@@ -70,9 +73,9 @@ def severity_pct_to_tier(severity_pct: float) -> int:
 def effective_dynamic_gate_status(
     severity_pct: float,
     gate_overridden: bool,
-    quorum_blocked_idxs: FrozenSet[int] | Set[int],
-    quorum_caution_idxs: FrozenSet[int] | Set[int],
-    dynamic_gate_corridor_idxs: FrozenSet[int] | Set[int],
+    quorum_blocked_idxs: frozenset[int] | set[int],
+    quorum_caution_idxs: frozenset[int] | set[int],
+    dynamic_gate_corridor_idxs: frozenset[int] | set[int],
 ) -> str:
     """Resolve effective status ('EDGE_BLOCK' | 'CAUTION' | 'CLEAR') for the 5/5 dynamic gate."""
     if dynamic_gate_corridor_idxs:
@@ -132,7 +135,7 @@ class FlowCache:
                 del self._data[k]
             return len(to_delete)
 
-    def get(self, key: tuple[Any, ...]) -> Optional[array]:
+    def get(self, key: tuple[Any, ...]) -> array | None:
         with self._lock:
             val = self._data.get(key)
             if val is not None:
@@ -157,7 +160,7 @@ class FlowCache:
 GLOBAL_FLOW_CACHE = FlowCache()
 
 
-def _ctx_dynamic_gate_corridors(ctx: "CityContext") -> FrozenSet[int]:
+def _ctx_dynamic_gate_corridors(ctx: CityContext) -> frozenset[int]:
     """Return corridor indices carrying dynamic_gate_mask == 1."""
     cached = getattr(ctx, "dynamic_gate_corridor_idxs", None)
     if cached is not None:
@@ -169,7 +172,7 @@ def _ctx_dynamic_gate_corridors(ctx: "CityContext") -> FrozenSet[int]:
     return frozenset(found)
 
 
-def _ctx_repair_edges(ctx: "CityContext") -> dict[int, list[int]]:
+def _ctx_repair_edges(ctx: CityContext) -> dict[int, list[int]]:
     """Group directed edge indices by repair_idx > 0."""
     csr = ctx.csr
     rep_arr = csr.repair_idx
@@ -185,17 +188,17 @@ def _ctx_repair_edges(ctx: "CityContext") -> dict[int, list[int]]:
 # Stage 1: Exact v5 Active-CSR Pre-Compaction
 # ---------------------------------------------------------------------------
 def _prepare_active_reverse_csr(
-    ctx: "CityContext",
+    ctx: CityContext,
     mode: str,
     gtfs_mode: str,
     severity_pct: float,
     use_caution: bool,
     *,
-    quorum_blocked_idxs: FrozenSet[int] | Set[int] = frozenset(),
-    quorum_caution_idxs: FrozenSet[int] | Set[int] = frozenset(),
+    quorum_blocked_idxs: frozenset[int] | set[int] = frozenset(),
+    quorum_caution_idxs: frozenset[int] | set[int] = frozenset(),
     gate_overridden: bool = False,
-    restored_repair_idxs: FrozenSet[int] | Set[int] = frozenset(),
-    gate_status_override: Optional[str] = None,
+    restored_repair_idxs: frozenset[int] | set[int] = frozenset(),
+    gate_status_override: str | None = None,
     build_reverse: bool = True,
 ) -> tuple[list[int], list[int], list[int], list[float], list[float], list[float], list[float], bytearray, str]:
     """
@@ -341,8 +344,8 @@ def _reverse_multisource_poi(
     act_rev_u: list[int],
     act_rev_e: list[int],
     edge_w: list[float],
-    target_nodes: Sequence[int] | FrozenSet[int],
-    ward_centroid_set: Optional[FrozenSet[int] | Set[int]] = None,
+    target_nodes: Sequence[int] | frozenset[int],
+    ward_centroid_set: frozenset[int] | set[int] | None = None,
 ) -> tuple[list[float], list[int]]:
     """Hot-loop Reverse-POI Dijkstra with early exit once all ward centroids settle."""
     heappush = heapq.heappush
@@ -385,15 +388,15 @@ def _reverse_multisource_poi(
 
 def trace_ward_path(
     start_u: int,
-    target_set: FrozenSet[int] | Set[int],
+    target_set: frozenset[int] | set[int],
     next_edge: list[int],
     targets: Sequence[int] | array,
-    max_steps: Optional[int] = None,
+    max_steps: int | None = None,
 ) -> list[int]:
     """Follow reverse-Dijkstra next_edge pointers from ward centroid to a POI target node."""
     path: list[int] = []
     cur = start_u
-    visited: Set[int] = set()
+    visited: set[int] = set()
     limit = max_steps if max_steps is not None else len(next_edge)
     while cur not in target_set:
         if cur in visited or len(path) >= limit:
@@ -408,22 +411,22 @@ def trace_ward_path(
 
 
 def solve_custom_od(
-    ctx: "CityContext",
+    ctx: CityContext,
     src_idx: int,
-    dst_node_set: FrozenSet[int] | Set[int],
+    dst_node_set: frozenset[int] | set[int],
     *,
     mode: str = "combined",
     gtfs_mode: str = "full_gtfs",
     severity_pct: float = 0.0,
     use_crowding: bool = True,
     use_caution: bool = True,
-    flows: Optional[Sequence[float] | array] = None,
-    quorum_blocked_idxs: FrozenSet[int] | Set[int] = frozenset(),
-    quorum_caution_idxs: FrozenSet[int] | Set[int] = frozenset(),
+    flows: Sequence[float] | array | None = None,
+    quorum_blocked_idxs: frozenset[int] | set[int] = frozenset(),
+    quorum_caution_idxs: frozenset[int] | set[int] = frozenset(),
     gate_overridden: bool = False,
-    restored_repair_idxs: FrozenSet[int] | Set[int] = frozenset(),
-    active_state: Optional[tuple[Any, ...]] = None,
-) -> tuple[Optional[int], list[int], float, float]:
+    restored_repair_idxs: frozenset[int] | set[int] = frozenset(),
+    active_state: tuple[Any, ...] | None = None,
+) -> tuple[int | None, list[int], float, float]:
     """
     Forward single-source Dijkstra for query_kind in ('custom_od', 'nearest_er').
 
@@ -466,7 +469,7 @@ def solve_custom_od(
     prev_edge = [-1] * num_nodes
     dist[src_idx] = 0.0
     pq: list[tuple[float, int]] = [(0.0, src_idx)]
-    hit_dst: Optional[int] = None
+    hit_dst: int | None = None
     best_cost = inf
 
     while pq:
@@ -505,7 +508,7 @@ def solve_custom_od(
 
     edges_rev: list[int] = []
     cur = hit_dst
-    visited: Set[int] = set()
+    visited: set[int] = set()
     while cur != src_idx:
         if cur in visited or len(edges_rev) >= num_nodes:
             return None, [], inf, inf
@@ -538,10 +541,10 @@ def solve_custom_od(
 # ---------------------------------------------------------------------------
 # Stage 3: Equilibrium Solver (Classic MSA & MSWA d=1 + Warm-Start Delta-MSA)
 # ---------------------------------------------------------------------------
-def _poi_types_and_sets(ctx: "CityContext") -> tuple[list[tuple[str, FrozenSet[int]]], dict[int, tuple[str, str]]]:
+def _poi_types_and_sets(ctx: CityContext) -> tuple[list[tuple[str, frozenset[int]]], dict[int, tuple[str, str]]]:
     """Extract ordered (poi_type, node_frozenset) pairs and hospital node -> (id, name) map."""
-    poi_node_sets: Mapping[str, FrozenSet[int]] = ctx.poi_node_sets
-    items: list[tuple[str, FrozenSet[int]]] = []
+    poi_node_sets: Mapping[str, frozenset[int]] = ctx.poi_node_sets
+    items: list[tuple[str, frozenset[int]]] = []
     for pt in _POI_ORDER:
         if pt in poi_node_sets:
             items.append((pt, frozenset(poi_node_sets[pt])))
@@ -559,8 +562,8 @@ def _reverse_bfs_reachable(
     num_nodes: int,
     act_rev_offsets: list[int],
     act_rev_u: list[int],
-    target_nodes: Sequence[int] | FrozenSet[int],
-    ward_centroid_set: Optional[FrozenSet[int] | Set[int]] = None,
+    target_nodes: Sequence[int] | frozenset[int],
+    ward_centroid_set: frozenset[int] | set[int] | None = None,
 ) -> bytearray:
     """Unweighted reverse BFS reachability with early exit once all ward centroids are visited."""
     visited = bytearray(num_nodes)
@@ -594,16 +597,16 @@ def _reverse_bfs_reachable(
 
 
 def _classify_isolate_reasons(
-    ctx: "CityContext",
+    ctx: CityContext,
     missing_pairs: list[tuple[str, str]],
     mode: str,
     gtfs_mode: str,
     severity_pct: float,
     use_caution: bool,
-    quorum_blocked_idxs: FrozenSet[int] | Set[int],
-    quorum_caution_idxs: FrozenSet[int] | Set[int],
+    quorum_blocked_idxs: frozenset[int] | set[int],
+    quorum_caution_idxs: frozenset[int] | set[int],
     gate_overridden: bool,
-    restored_repair_idxs: FrozenSet[int] | Set[int],
+    restored_repair_idxs: frozenset[int] | set[int],
 ) -> dict[str, str]:
     """Classify failed (ward_id, poi_type) pairs into physical_cut / accessibility_barrier / dark_only."""
     if not missing_pairs:
@@ -631,7 +634,7 @@ def _classify_isolate_reasons(
     )
     fastest_reach_cache: dict[str, bytearray] = {}
     step_free_reach_cache: dict[str, bytearray] = {}
-    step_free_state: Optional[tuple[Any, ...]] = None
+    step_free_state: tuple[Any, ...] | None = None
 
     priority = {"none": 0, "dark_only": 1, "accessibility_barrier": 2, "physical_cut": 3}
     reasons: dict[str, str] = {}
@@ -704,26 +707,26 @@ def _compute_step_and_batch_weights(iters: int, is_mswa: bool, is_warm: bool) ->
 
 
 def evaluate_city_msa(
-    ctx: "CityContext",
+    ctx: CityContext,
     *,
     mode: str = "combined",
     gtfs_mode: str = "full_gtfs",
     severity_pct: float = 0.0,
     use_crowding: bool = True,
     use_caution: bool = True,
-    quorum_blocked_idxs: FrozenSet[int] | Set[int] = frozenset(),
-    quorum_caution_idxs: FrozenSet[int] | Set[int] = frozenset(),
+    quorum_blocked_idxs: frozenset[int] | set[int] = frozenset(),
+    quorum_caution_idxs: frozenset[int] | set[int] = frozenset(),
     gate_overridden: bool = False,
-    restored_repair_idxs: FrozenSet[int] | Set[int] = frozenset(),
+    restored_repair_idxs: frozenset[int] | set[int] = frozenset(),
     msa_iters: int = DEFAULT_MSA_ITERS,
     disconnected_penalty_min: float = DISCONNECTED_PENALTY_MIN,
     step_schedule: Literal["classic", "mswa"] = "classic",
-    warm_start_flows: Optional[Sequence[float] | array] = None,
+    warm_start_flows: Sequence[float] | array | None = None,
     fault_version: int = 0,
     quorum_threshold: int = DEFAULT_QUORUM_THRESHOLD,
     include_diagnostics: bool = True,
     store_flow_cache: bool = True,
-    gate_status_override: Optional[str] = None,
+    gate_status_override: str | None = None,
 ) -> dict[str, Any]:
     """
     Evaluate citywide essential access & travel equilibrium using Reverse-POI Dijkstra + MSA/MSWA.
@@ -774,7 +777,7 @@ def evaluate_city_msa(
 
     max_ratio_cap = MAX_BPR_RATIO
     edge_w = list(w_base)
-    active_flow_edges: Set[int] = set()
+    active_flow_edges: set[int] = set()
 
     if is_warm:
         flows = array("d", warm_start_flows)  # type: ignore[arg-type]
@@ -797,15 +800,15 @@ def evaluate_city_msa(
 
     batch_records: list[tuple[str, str, float, list[int], bool]] = []
     ward_paths: dict[tuple[str, str], list[int]] = {}
-    ward_hospital_hit: dict[str, Optional[int]] = {}
-    active_corridor_idxs: Set[int] = set()
+    ward_hospital_hit: dict[str, int | None] = {}
+    active_corridor_idxs: set[int] = set()
     inf = math.inf
     relative_gap = 1.0
 
     for k in range(1, iters + 1):
         aux = [0.0] * num_edges
-        aux_edges: Set[int] = set()
-        rev_cache: dict[FrozenSet[int], tuple[list[float], list[int]]] = {}
+        aux_edges: set[int] = set()
+        rev_cache: dict[frozenset[int], tuple[list[float], list[int]]] = {}
         bw_k = batch_weights[k - 1]
         is_last = k == iters
 
@@ -878,7 +881,7 @@ def evaluate_city_msa(
 
         step = steps[k - 1]
         one_minus = 1.0 - step
-        new_active: Set[int] = set()
+        new_active: set[int] = set()
         touched = active_flow_edges | aux_edges
         if not is_last:
             for ei in touched:
@@ -1093,15 +1096,15 @@ def evaluate_city_msa(
 # Stage 4: Static Pre-Screen Pruning & Top-3 Repair ROI
 # ---------------------------------------------------------------------------
 def rank_repair_roi(
-    ctx: "CityContext",
+    ctx: CityContext,
     base_res: dict[str, Any],
     *,
     mode: str = "combined",
     gtfs_mode: str = "full_gtfs",
     severity_pct: float = 44.8,
     use_caution: bool = True,
-    quorum_blocked_idxs: FrozenSet[int] | Set[int] = frozenset(),
-    quorum_caution_idxs: FrozenSet[int] | Set[int] = frozenset(),
+    quorum_blocked_idxs: frozenset[int] | set[int] = frozenset(),
+    quorum_caution_idxs: frozenset[int] | set[int] = frozenset(),
     gate_overridden: bool = False,
     disconnected_penalty_min: float = DISCONNECTED_PENALTY_MIN,
     step_schedule: Literal["classic", "mswa"] = "classic",
@@ -1291,7 +1294,8 @@ def rank_repair_roi(
     static_survivors: list[tuple[float, float, str, int]] = []
     for r_idx in eligible:
         r_meta = repairs_by_idx[r_idx]
-        assert r_meta is not None
+        if r_meta is None:
+            raise RuntimeError(f"Missing repair metadata for eligible repair_idx={r_idx}")
         cand_edge_info: list[tuple[int, int, float]] = []
         for ei in rep_edges[r_idx]:
             if b_active[ei]:
@@ -1320,7 +1324,7 @@ def rank_repair_roi(
             w_e = be + (dark_mult * bt if (penalize_dark and not lit_flags[ei]) else 0.0)
             cand_edge_info.append((edge_u_idx[ei], targets[ei], w_e))
 
-        improvable_types: list[tuple[str, FrozenSet[int]]] = []
+        improvable_types: list[tuple[str, frozenset[int]]] = []
         if cand_edge_info:
             for p_type, t_set in poi_items:
                 b_dist = base_dists[p_type]
@@ -1417,7 +1421,8 @@ def rank_repair_roi(
     if is_large and not full_roi and len(static_survivors) > MAX_LIVE_ROI_SHORTLIST:
         for _, _, _, r_idx in static_survivors[MAX_LIVE_ROI_SHORTLIST:]:
             r_meta = repairs_by_idx[r_idx]
-            assert r_meta is not None
+            if r_meta is None:
+                raise RuntimeError(f"Missing repair metadata for pruned repair_idx={r_idx}")
             pruned.append(
                 {
                     "repair_id": r_meta["repair_id"],
@@ -1431,7 +1436,7 @@ def rank_repair_roi(
 
     use_warm_delta = is_large and not full_roi
     roi_iters = LIVE_DELTA_MSA_ITERS if use_warm_delta else DEFAULT_MSA_ITERS
-    warm_flows: Optional[Sequence[float] | array] = None
+    warm_flows: Sequence[float] | array | None = None
     if use_warm_delta:
         cache_key = FlowCache.make_key(
             city_id=ctx.city_id,
@@ -1451,7 +1456,8 @@ def rank_repair_roi(
     scored: list[tuple[float, float, str, dict[str, Any]]] = []
     for r_idx in shortlist:
         r_meta = repairs_by_idx[r_idx]
-        assert r_meta is not None
+        if r_meta is None:
+            raise RuntimeError(f"Missing repair metadata for shortlisted repair_idx={r_idx}")
         r_res = evaluate_city_msa(
             ctx,
             mode=norm_mode,
@@ -1551,8 +1557,8 @@ def measure_process_rss_mb() -> tuple[float, str]:
             rss_kb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
             divisor = (1024.0 * 1024.0) if sys.platform == "darwin" else 1024.0
             return round(rss_kb / divisor, 2), "posix_ru_maxrss"
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("POSIX RSS measurement unavailable, falling back to tracemalloc: %s", exc)
 
     if not tracemalloc.is_tracing():
         tracemalloc.start()

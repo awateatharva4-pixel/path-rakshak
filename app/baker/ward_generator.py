@@ -4,17 +4,18 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any
 
 import numpy as np
 from scipy.spatial import ConvexHull, cKDTree
 
 
-def _extract_outer_rings(geom: dict) -> List[List[Tuple[float, float]]]:
+def _extract_outer_rings(geom: dict) -> list[list[tuple[float, float]]]:
     gtype = geom.get("type")
     coords = geom.get("coordinates") or []
-    rings: List[List[Tuple[float, float]]] = []
+    rings: list[list[tuple[float, float]]] = []
     if gtype == "Polygon" and coords:
         rings.append([(float(p[0]), float(p[1])) for p in coords[0]])
     elif gtype == "MultiPolygon":
@@ -24,7 +25,7 @@ def _extract_outer_rings(geom: dict) -> List[List[Tuple[float, float]]]:
     return rings
 
 
-def _convex_polygon_geojson(pts: Sequence[Tuple[float, float]], max_pts: int = 32) -> str:
+def _convex_polygon_geojson(pts: Sequence[tuple[float, float]], max_pts: int = 32) -> str:
     arr = np.asarray(pts, dtype=float)
     if len(arr) >= 3:
         try:
@@ -79,21 +80,21 @@ def _deterministic_kmeans(coords: np.ndarray, k: int, iters: int = 25) -> np.nda
 
 
 def build_clustered_wards(
-    wards_geojson_path: Optional[Path],
-    bbox: Tuple[float, float, float, float],
+    wards_geojson_path: Path | None,
+    bbox: tuple[float, float, float, float],
     scc_node_xy: np.ndarray,
     scc_node_indices: Sequence[int],
     n_clusters: int = 24,
-    excluded_node_indices: Optional[Sequence[int]] = None,
-    node_degrees: Optional[Dict[int, int]] = None,
-) -> List[Dict[str, Any]]:
+    excluded_node_indices: Sequence[int] | None = None,
+    node_degrees: dict[int, int] | None = None,
+) -> list[dict[str, Any]]:
     """
     Cluster detailed municipal wards inside bbox into ~20-25 demand zones, snapping
     centroids to main-SCC road nodes (Anti-Stub Guard preserves ward reachability).
     Falls back cleanly to grid clusters if wards_geojson_path is absent.
     """
     min_lon, min_lat, max_lon, max_lat = bbox
-    raw_wards: List[Dict[str, Any]] = []
+    raw_wards: list[dict[str, Any]] = []
 
     if wards_geojson_path and wards_geojson_path.exists():
         gj = json.loads(wards_geojson_path.read_text(encoding="utf-8"))
@@ -137,8 +138,8 @@ def build_clustered_wards(
     coords = np.array([[w["cx"], w["cy"]] for w in raw_wards], dtype=float)
     labels = _deterministic_kmeans(coords, k=n_clusters)
 
-    groups: Dict[int, List[Dict[str, Any]]] = {}
-    for w, lbl in zip(raw_wards, labels.tolist()):
+    groups: dict[int, list[dict[str, Any]]] = {}
+    for w, lbl in zip(raw_wards, labels.tolist(), strict=True):
         groups.setdefault(lbl, []).append(w)
 
     # Order deterministically north-to-south, west-to-east
@@ -155,7 +156,7 @@ def build_clustered_wards(
     excluded = set(excluded_node_indices or ())
     k_q = min(64, len(scc_node_indices))
 
-    out_wards: List[Dict[str, Any]] = []
+    out_wards: list[dict[str, Any]] = []
     for z_num, grp in enumerate(ordered_groups, start=1):
         cx = sum(x["cx"] for x in grp) / len(grp)
         cy = sum(x["cy"] for x in grp) / len(grp)
@@ -174,9 +175,9 @@ def build_clustered_wards(
         nearest_dist = float(dist_list[0]) if dist_list else 0.0
         # Prefer SCC-interior nodes with deg >= 2 within a wider fallback radius before accepting a deg == 1 cul-de-sac
         fallback_radius_m = max(1500.0, nearest_dist * 5.0)
-        best_deg2: Optional[int] = None
-        best_any: Optional[int] = None
-        for d_val, pos in zip(dist_list, cand_list):
+        best_deg2: int | None = None
+        best_any: int | None = None
+        for d_val, pos in zip(dist_list, cand_list, strict=True):
             cand = int(scc_node_indices[int(pos)])
             if cand in excluded:
                 continue

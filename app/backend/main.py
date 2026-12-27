@@ -1,11 +1,12 @@
 """Path Rakshak (SC-1) FastAPI backend with zero-RAM GeoJSON streaming and pure-stdlib CSR solver."""
 from __future__ import annotations
 
-from collections import OrderedDict
-from contextlib import asynccontextmanager
+import logging
 import threading
 import time
-from typing import Any, Optional
+from collections import OrderedDict
+from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -60,6 +61,7 @@ from app.backend.overlays import (
 )
 from app.backend.quorum_guard import FaultCapacityError, QuorumGuard
 
+logger = logging.getLogger(__name__)
 _INIT_LOCK = threading.Lock()
 _ROI_LOCK = threading.Lock()
 
@@ -67,13 +69,13 @@ _ROI_LOCK = threading.Lock()
 class _BoundedLRU:
     """Thread-safe size-aware bounded LRU cache with per-city invalidation."""
 
-    def __init__(self, max_entries: int, large_max_entries: Optional[int] = None) -> None:
+    def __init__(self, max_entries: int, large_max_entries: int | None = None) -> None:
         self._max = max(1, int(max_entries))
         self._large_max = max(1, int(large_max_entries)) if large_max_entries is not None else self._max
         self._lock = threading.Lock()
         self._data: OrderedDict[tuple[Any, ...], Any] = OrderedDict()
 
-    def get(self, key: tuple[Any, ...]) -> Optional[Any]:
+    def get(self, key: tuple[Any, ...]) -> Any | None:
         with self._lock:
             val = self._data.get(key)
             if val is not None:
@@ -126,7 +128,8 @@ def _run_startup_benchmark(fastapi_app: FastAPI, stop_event: threading.Event) ->
         bench = benchmark_50k_csr_ms(trials=5)
         if not stop_event.is_set():
             fastapi_app.state.benchmark_50k_ms = float(bench["mean_od_ms"])
-    except Exception:
+    except Exception as exc:
+        logger.warning("Startup 50k CSR benchmark failed: %s", exc)
         if not stop_event.is_set():
             fastapi_app.state.benchmark_50k_ms = None
 
@@ -191,7 +194,7 @@ def _get_city_or_404(store: CityStoreManager, city_id: str) -> CityContext:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-def _etag_matches(if_none_match: Optional[str], current_etag: str) -> bool:
+def _etag_matches(if_none_match: str | None, current_etag: str) -> bool:
     if not if_none_match or not current_etag:
         return False
     norm_cur = current_etag.strip()
@@ -210,8 +213,8 @@ def _accepts_gzip(header_value: str) -> bool:
     """Parse HTTP Accept-Encoding q-values strictly (rejects gzip;q=0 and substring matches)."""
     if not header_value:
         return False
-    gzip_q: Optional[float] = None
-    star_q: Optional[float] = None
+    gzip_q: float | None = None
+    star_q: float | None = None
     for part in header_value.split(","):
         tokens = [tok.strip() for tok in part.split(";")]
         coding = tokens[0].lower()
@@ -270,7 +273,7 @@ def _edge_travel_times_sparse(
 
 def _pick_representative_path(
     res: dict[str, Any], origin_ward: str
-) -> tuple[list[int], Optional[str]]:
+) -> tuple[list[int], str | None]:
     ward_paths: dict[tuple[str, str], list[int]] = res.get("ward_paths") or {}
     for p_type in ("hospital", "school", "market"):
         path = ward_paths.get((origin_ward, p_type))
@@ -297,7 +300,7 @@ def _resolve_origin_node_or_404(ctx: CityContext, origin_ward: str) -> int:
 
 
 def _resolve_dest_nodes_or_404(
-    ctx: CityContext, query_kind: str, destination_id: Optional[str]
+    ctx: CityContext, query_kind: str, destination_id: str | None
 ) -> frozenset[int]:
     if query_kind == "nearest_er":
         return ctx.poi_node_sets.get("hospital", frozenset())
@@ -433,7 +436,7 @@ def base_map_geojson(request: Request, city_id: str = "synthetic_pilot") -> Any:
 
     wants_gzip = _accepts_gzip(request.headers.get("accept-encoding", ""))
     file_path = None
-    etag: Optional[str] = None
+    etag: str | None = None
     is_gzip_repr = False
 
     if (
@@ -480,7 +483,7 @@ def simulate(body: SimulateRequest, response: Response) -> Any:
 
     # Validate explicit IDs before solving or caching.
     src_idx = _resolve_origin_node_or_404(ctx, body.origin_ward)
-    dst_set: Optional[frozenset[int]] = None
+    dst_set: frozenset[int] | None = None
     if body.query_kind in ("custom_od", "nearest_er"):
         dst_set = _resolve_dest_nodes_or_404(ctx, body.query_kind, body.destination_id)
 
@@ -571,7 +574,7 @@ def simulate(body: SimulateRequest, response: Response) -> Any:
             include_diagnostics=True,
             store_flow_cache=True,
         )
-        naive_res: Optional[dict[str, Any]] = None
+        naive_res: dict[str, Any] | None = None
         if body.compare_naive_gps:
             if active_is_naive:
                 naive_res = active_res
@@ -647,7 +650,11 @@ def simulate(body: SimulateRequest, response: Response) -> Any:
     # Route selection & GeoJSON stitching
     naive_route_edges: list[int] = []
     if body.query_kind in ("custom_od", "nearest_er"):
-        assert dst_set is not None
+        if dst_set is None:
+            raise HTTPException(
+                status_code=400,
+                detail="Destination set is required for custom_od and nearest_er queries.",
+            )
         hit_dst, active_route_edges, _, od_real_min = solve_custom_od(
             ctx,
             src_idx,
@@ -793,7 +800,7 @@ def simulate(body: SimulateRequest, response: Response) -> Any:
     disrupted_geojson = build_disrupted_geojson(ctx, disrupted_cidxs, quorum_blocked_cidxs)
 
     # Ward runtime states
-    naive_er_map: dict[str, Optional[float]] = {}
+    naive_er_map: dict[str, float | None] = {}
     if naive_res is not None:
         for nwr in naive_res.get("ward_results") or ():
             naive_er_map[str(nwr["ward_id"])] = nwr.get("er_eta_min")

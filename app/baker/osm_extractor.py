@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 import math
 import re
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any
 
 import numpy as np
 from scipy.spatial import cKDTree
@@ -74,12 +75,12 @@ def haversine_m(lon1: float, lat1: float, lon2: float, lat2: float) -> float:
     return 2.0 * r * math.asin(min(1.0, math.sqrt(a)))
 
 
-def simplify_coords(coords: Sequence[Tuple[float, float]], tol_deg: float = 0.00005) -> List[List[float]]:
+def simplify_coords(coords: Sequence[tuple[float, float]], tol_deg: float = 0.00005) -> list[list[float]]:
     """Douglas-Peucker simplification (~5m) keeping 5-decimal coordinates."""
     if len(coords) <= 2:
         return [[round(c[0], 5), round(c[1], 5)] for c in coords]
 
-    def perp_dist(pt: Tuple[float, float], a: Tuple[float, float], b: Tuple[float, float]) -> float:
+    def perp_dist(pt: tuple[float, float], a: tuple[float, float], b: tuple[float, float]) -> float:
         dx, dy = b[0] - a[0], b[1] - a[1]
         if dx == 0.0 and dy == 0.0:
             return math.hypot(pt[0] - a[0], pt[1] - a[1])
@@ -107,7 +108,7 @@ def simplify_coords(coords: Sequence[Tuple[float, float]], tol_deg: float = 0.00
     return [[round(coords[i][0], 5), round(coords[i][1], 5)] for i in range(len(coords)) if keep[i]]
 
 
-def _parse_maxspeed(val: Optional[str], hw: str) -> float:
+def _parse_maxspeed(val: str | None, hw: str) -> float:
     if val:
         digits = "".join(ch for ch in str(val).split(";")[0] if ch.isdigit() or ch == ".")
         if digits:
@@ -134,7 +135,7 @@ def _parse_capacity(tags: dict, hw: str) -> float:
     return round(cap, 1)
 
 
-def _is_step_free(tags: dict, hw: str) -> Tuple[int, str]:
+def _is_step_free(tags: dict, hw: str) -> tuple[int, str]:
     if hw == "steps" or str(tags.get("wheelchair", "")).lower() == "no":
         return 0, "osm_tag"
     inc = str(tags.get("incline", "")).strip().lower()
@@ -241,7 +242,7 @@ def _parse_beds(val: Any) -> int:
         return 0
 
 
-def _classify_and_score_poi(tags: dict, name: str, lon: float, lat: float) -> Optional[Dict[str, Any]]:
+def _classify_and_score_poi(tags: dict, name: str, lon: float, lat: float) -> dict[str, Any] | None:
     """Filter non-relevant POIs and return scored POI dict with richness tie-break metadata."""
     am = str(tags.get("amenity", "")).strip().lower()
     hc = str(tags.get("healthcare", "")).strip().lower()
@@ -370,15 +371,15 @@ def _classify_and_score_poi(tags: dict, name: str, lon: float, lat: float) -> Op
 
 def extract_osm_data(
     raw_dir: Path,
-    bbox: Tuple[float, float, float, float],
+    bbox: tuple[float, float, float, float],
     max_nodes_budget: int = 12000,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Load cached Overpass tiles + POIs/water/bus into clean deduplicated structures."""
     min_lon, min_lat, max_lon, max_lat = bbox
-    osm_nodes: Dict[int, Tuple[float, float]] = {}
-    osm_ways: Dict[int, dict] = {}
+    osm_nodes: dict[int, tuple[float, float]] = {}
+    osm_ways: dict[int, dict] = {}
 
-    raw_ways_buf: List[dict] = []
+    raw_ways_buf: list[dict] = []
     for tile in sorted(raw_dir.glob("osm_roads_*.json")):
         data = json.loads(tile.read_text(encoding="utf-8"))
         for el in data.get("elements", []):
@@ -392,7 +393,7 @@ def extract_osm_data(
     for el in raw_ways_buf:
         tags = el.get("tags") or {}
         # Clip ways strictly to contiguous node runs inside bbox so sub-city bakes stay true to bbox
-        run: List[int] = []
+        run: list[int] = []
         sub_idx = 0
         for nid in el["nodes"]:
             xy = osm_nodes.get(nid)
@@ -429,9 +430,9 @@ def extract_osm_data(
     # Parse bus routes/stops first so bus-route ways are always preserved
     bus_meta_path = raw_dir / "osm_bus_meta.json"
     bus_data = json.loads(bus_meta_path.read_text(encoding="utf-8")) if bus_meta_path.exists() else {"elements": []}
-    bus_way_ids: Set[int] = set()
-    osm_bus_stops: List[Dict[str, Any]] = []
-    osm_bus_routes: List[List[int]] = []
+    bus_way_ids: set[int] = set()
+    osm_bus_stops: list[dict[str, Any]] = []
+    osm_bus_routes: list[list[int]] = []
     for el in bus_data.get("elements", []):
         et = el.get("type")
         if et == "node" and (el.get("tags") or {}).get("highway") == "bus_stop":
@@ -446,7 +447,7 @@ def extract_osm_data(
                     }
                 )
         elif et == "relation":
-            stop_seq: List[int] = []
+            stop_seq: list[int] = []
             for m in el.get("members", []):
                 if m.get("type") == "way":
                     bus_way_ids.add(int(m["ref"]))
@@ -458,9 +459,9 @@ def extract_osm_data(
     # Parse POIs & waterways
     pw_path = raw_dir / "osm_pois_water.json"
     pw_data = json.loads(pw_path.read_text(encoding="utf-8")) if pw_path.exists() else {"elements": []}
-    water_pts: List[Tuple[float, float]] = []
-    raw_pois: Dict[str, List[Dict[str, Any]]] = {"hospital": [], "school": [], "market": []}
-    seen_poi_keys: Set[Tuple[str, str, float, float]] = set()
+    water_pts: list[tuple[float, float]] = []
+    raw_pois: dict[str, list[dict[str, Any]]] = {"hospital": [], "school": [], "market": []}
+    seen_poi_keys: set[tuple[str, str, float, float]] = set()
 
     for el in pw_data.get("elements", []):
         tags = el.get("tags") or {}
@@ -492,7 +493,7 @@ def extract_osm_data(
         raw_pois[ptype_key].append(poi)
 
     # Spatial diversity filter for POIs: pick top ~20 hospitals, ~20 schools, ~15 markets spread across bbox
-    selected_pois: List[Dict[str, Any]] = []
+    selected_pois: list[dict[str, Any]] = []
     caps = {"hospital": 20, "school": 20, "market": 15}
     for ptype, limit in caps.items():
         cand = sorted(
@@ -508,7 +509,7 @@ def extract_osm_data(
                 x["name"].lower(),
             ),
         )
-        picked: List[Dict[str, Any]] = []
+        picked: list[dict[str, Any]] = []
         for p in cand:
             if len(picked) >= limit:
                 break
@@ -530,12 +531,12 @@ def extract_osm_data(
             )
 
     # Filter kept OSM ways cleanly so city backbone + tagged bridges/steps/lit + unclassified fit <= max_nodes_budget
-    def select_ways(include_unclassified: bool, include_local_near_poi: bool) -> List[dict]:
+    def select_ways(include_unclassified: bool, include_local_near_poi: bool) -> list[dict]:
         poi_xy = np.array([[p["lon"], p["lat"]] for p in selected_pois], dtype=float)
         cos_lat = math.cos(math.radians((min_lat + max_lat) / 2.0))
         poi_tree = cKDTree(np.column_stack([poi_xy[:, 0] * cos_lat * 111320.0, poi_xy[:, 1] * 111320.0])) if len(poi_xy) else None
 
-        kept: List[dict] = []
+        kept: list[dict] = []
         for wid, w in osm_ways.items():
             tags = w.get("tags") or {}
             hw = tags.get("highway", "")
@@ -566,8 +567,8 @@ def extract_osm_data(
 
     kept_ways = select_ways(include_unclassified=True, include_local_near_poi=True)
     # Estimate junction count (nodes shared by >=2 ways or endpoints); trim if too huge
-    def count_junctions(ways: List[dict]) -> int:
-        deg: Dict[int, int] = {}
+    def count_junctions(ways: list[dict]) -> int:
+        deg: dict[int, int] = {}
         for w in ways:
             nds = w["nodes"]
             deg[nds[0]] = deg.get(nds[0], 0) + 1

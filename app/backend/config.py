@@ -1,10 +1,12 @@
 """Path Rakshak (SC-1) runtime configuration and frozen solver constants."""
 from __future__ import annotations
 
+import logging
 import os
-import sys
 import warnings
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 APP_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = Path(os.getenv("PR_DATA_DIR", str(APP_ROOT / "data"))).resolve()
@@ -74,7 +76,7 @@ def get_allowed_cors_origins() -> list[str]:
                 "PR_CORS_ORIGINS is unset on Render; defaulting to localhost origins only. "
                 "Set comma-separated frontend origins (no trailing slash) to enable browser calls."
             )
-            print(f"ERROR: {msg}", file=sys.stderr, flush=True)
+            logger.error(msg)
             warnings.warn(msg, stacklevel=1)
         return list(_DEFAULT_CORS)
     return [item.strip().rstrip("/") for item in raw.split(",") if item.strip()]

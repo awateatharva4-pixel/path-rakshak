@@ -5,14 +5,14 @@ from __future__ import annotations
 import heapq
 import json
 import math
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any
 
 import numpy as np
-from scipy.spatial import cKDTree
-
 from db_schema import CorridorRecord, EdgeInput, NodeRecord, PoiRecord, RepairRecord
 from osm_extractor import haversine_m, simplify_coords
+from scipy.spatial import cKDTree
 from validate_bake import _tarjan_largest_scc
 
 DISRUPT_TO_PCT = {0: 999.0, 1: 10.3, 2: 27.6, 3: 44.8}
@@ -22,7 +22,7 @@ def _load_geojson_points(path: Path) -> np.ndarray:
     if not path.exists():
         return np.zeros((0, 2), dtype=float)
     gj = json.loads(path.read_text(encoding="utf-8"))
-    pts: List[List[float]] = []
+    pts: list[list[float]] = []
     for f in gj.get("features", []):
         geom = f.get("geometry") or {}
         gt = geom.get("type")
@@ -57,7 +57,7 @@ def _stack_xy(arrays: Sequence[np.ndarray]) -> np.ndarray:
     return np.vstack(non_empty) if non_empty else np.zeros((0, 2), dtype=float)
 
 
-def _polyline_midpoint(coords: Sequence[Sequence[float]]) -> Tuple[float, float]:
+def _polyline_midpoint(coords: Sequence[Sequence[float]]) -> tuple[float, float]:
     """Return true geometric midpoint (exact mean for 2-pt segments, arc-length midpoint otherwise)."""
     if not coords:
         return (0.0, 0.0)
@@ -68,7 +68,7 @@ def _polyline_midpoint(coords: Sequence[Sequence[float]]) -> Tuple[float, float]
             (float(coords[0][0]) + float(coords[1][0])) / 2.0,
             (float(coords[0][1]) + float(coords[1][1])) / 2.0,
         )
-    seg_lens: List[float] = []
+    seg_lens: list[float] = []
     total = 0.0
     for i in range(len(coords) - 1):
         d = haversine_m(coords[i][0], coords[i][1], coords[i + 1][0], coords[i + 1][1])
@@ -92,11 +92,11 @@ def _polyline_midpoint(coords: Sequence[Sequence[float]]) -> Tuple[float, float]
 
 
 def build_road_corridors(
-    osm_data: Dict[str, Any],
+    osm_data: dict[str, Any],
     raw_dir: Path,
-    bbox: Tuple[float, float, float, float],
+    bbox: tuple[float, float, float, float],
     max_nodes: int = 12000,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Split OSM ways at junctions, contract degree-2 chains cleanly, fuse K-GIS streetlights
     (lit_source='official_gis') and K-GIS/SWD hydrology disruption tiers, and extract largest SCC.
@@ -104,8 +104,8 @@ def build_road_corridors(
     min_lon, min_lat, max_lon, max_lat = bbox
     cos_lat = math.cos(math.radians((min_lat + max_lat) / 2.0))
 
-    osm_nodes: Dict[int, Tuple[float, float]] = osm_data["osm_nodes"]
-    kept_ways: List[dict] = osm_data["kept_ways"]
+    osm_nodes: dict[int, tuple[float, float]] = osm_data["osm_nodes"]
+    kept_ways: list[dict] = osm_data["kept_ways"]
     parse_maxspeed = osm_data["parse_maxspeed"]
     parse_capacity = osm_data["parse_capacity"]
     is_step_free = osm_data["is_step_free"]
@@ -133,7 +133,7 @@ def build_road_corridors(
     swd2_tree = cKDTree(_to_meters(swd2_xy, cos_lat)) if len(swd2_xy) else None
 
     # 2. Identify junctions (nodes shared by >=2 ways or way endpoints)
-    node_way_hits: Dict[int, int] = {}
+    node_way_hits: dict[int, int] = {}
     for w in kept_ways:
         nds = w["nodes"]
         if len(nds) < 2:
@@ -144,7 +144,7 @@ def build_road_corridors(
             node_way_hits[nid] = node_way_hits.get(nid, 0) + 1
 
     # Split each way at shared nodes into contracted way segments
-    raw_segments: List[Dict[str, Any]] = []
+    raw_segments: list[dict[str, Any]] = []
     for w in kept_ways:
         nds = [nid for nid in w["nodes"] if nid in osm_nodes]
         if len(nds) < 2:
@@ -281,7 +281,7 @@ def build_road_corridors(
     # 4. Extract Largest DIRECTED SCC on raw segments first (drop dead islands & one-way sinks/sources)
     osm_id_list = sorted({s["u_osm"] for s in raw_segments} | {s["v_osm"] for s in raw_segments})
     tmp_idx = {oid: i for i, oid in enumerate(osm_id_list)}
-    adj_tmp: List[List[int]] = [[] for _ in range(len(osm_id_list))]
+    adj_tmp: list[list[int]] = [[] for _ in range(len(osm_id_list))]
     for s in raw_segments:
         u, v = tmp_idx[s["u_osm"]], tmp_idx[s["v_osm"]]
         adj_tmp[u].append(v)
@@ -295,7 +295,7 @@ def build_road_corridors(
 
     # 5. Inter-way Guarded Degree-2 Contraction (only if attribute tuples match identically!)
     # Protect bridge/tunnel endpoints and hazard/repair boundaries
-    deg_map: Dict[int, List[int]] = {}
+    deg_map: dict[int, list[int]] = {}
     for idx, s in enumerate(raw_segments):
         deg_map.setdefault(s["u_osm"], []).append(idx)
         deg_map.setdefault(s["v_osm"], []).append(idx)
@@ -346,7 +346,7 @@ def build_road_corridors(
         )
 
     for _pass in range(12):
-        adj_seg: Dict[int, List[int]] = {}
+        adj_seg: dict[int, list[int]] = {}
         for i, s in enumerate(raw_segments):
             if active[i]:
                 adj_seg.setdefault(s["u_osm"], []).append(i)
@@ -401,7 +401,7 @@ def build_road_corridors(
     # Re-verify single directed SCC after contraction just in case
     used_osm = sorted({s["u_osm"] for s in final_segs} | {s["v_osm"] for s in final_segs})
     u_map = {oid: i for i, oid in enumerate(used_osm)}
-    adj_final: List[List[int]] = [[] for _ in range(len(used_osm))]
+    adj_final: list[list[int]] = [[] for _ in range(len(used_osm))]
     for s in final_segs:
         u, v = u_map[s["u_osm"]], u_map[s["v_osm"]]
         adj_final[u].append(v)
@@ -411,8 +411,8 @@ def build_road_corridors(
     final_segs = [s for s in final_segs if u_map[s["u_osm"]] in scc_set and u_map[s["v_osm"]] in scc_set]
 
     # Deduplicate parallel corridors with identical rounded LineString geometry and attributes
-    deduped_segs: List[Dict[str, Any]] = []
-    seen_geom_keys: Set[Tuple[Any, ...]] = set()
+    deduped_segs: list[dict[str, Any]] = []
+    seen_geom_keys: set[tuple[Any, ...]] = set()
     for s in final_segs:
         simp = simplify_coords(s["coords"])
         r_coords = tuple((round(float(pt[0]), 6), round(float(pt[1]), 6)) for pt in simp)
@@ -441,7 +441,7 @@ def build_road_corridors(
 
     final_osm_ids = sorted({s["u_osm"] for s in final_segs} | {s["v_osm"] for s in final_segs})
     node_idx_by_osm = {oid: idx for idx, oid in enumerate(final_osm_ids)}
-    road_nodes: List[NodeRecord] = [
+    road_nodes: list[NodeRecord] = [
         NodeRecord(idx, f"N_{oid}", "junction", round(osm_nodes[oid][0], 6), round(osm_nodes[oid][1], 6))
         for idx, oid in enumerate(final_osm_ids)
     ]
@@ -451,8 +451,8 @@ def build_road_corridors(
         (i for i, s in enumerate(final_segs) if s["disruption_tier"] in (1, 2, 3) and s["step_free"] == 1),
         key=lambda i: (-(1 if final_segs[i]["bridge"] or final_segs[i]["tunnel"] else 0), -final_segs[i]["cap"], final_segs[i]["d_flood"]),
     )
-    repairs: List[RepairRecord] = []
-    seen_rep_names: Set[str] = set()
+    repairs: list[RepairRecord] = []
+    seen_rep_names: set[str] = set()
     for seg_i in disrupted_candidates:
         if len(repairs) >= 10:
             break
@@ -468,9 +468,9 @@ def build_road_corridors(
         repairs.append(RepairRecord(r_idx, f"B{r_idx}_{slug}", s["name"], cid, cost_tier, round(mid[0], 6), round(mid[1], 6)))
 
     # 8. Emit CorridorRecords & bidirectional EdgeInputs (2-way fault blocking on shared corridor_id)
-    corridors: List[CorridorRecord] = []
-    road_edges: List[EdgeInput] = []
-    seen_pairs: Set[Tuple[int, int, str]] = set()
+    corridors: list[CorridorRecord] = []
+    road_edges: list[EdgeInput] = []
+    seen_pairs: set[tuple[int, int, str]] = set()
 
     for seg_i, s in enumerate(final_segs):
         u_idx = node_idx_by_osm[s["u_osm"]]
@@ -537,7 +537,7 @@ def build_road_corridors(
             )
 
     # 9. Snap POIs & dry ward anchors strictly inside step_free=1 Largest SCC (prevents 0%-severity stair stubs)
-    sf_adj: List[List[int]] = [[] for _ in range(len(road_nodes))]
+    sf_adj: list[list[int]] = [[] for _ in range(len(road_nodes))]
     for e in road_edges:
         if e.step_free == 1:
             sf_adj[e.u_idx].append(e.v_idx)
@@ -546,7 +546,7 @@ def build_road_corridors(
 
     road_xy_m = _to_meters(np.array([[n.lon, n.lat] for n in sf_road_nodes], dtype=float), cos_lat)
     road_tree = cKDTree(road_xy_m)
-    pois: List[PoiRecord] = []
+    pois: list[PoiRecord] = []
     for p in osm_data["pois"]:
         _, pos = road_tree.query([p["lon"] * cos_lat * 111320.0, p["lat"] * 111320.0])
         snapped = sf_road_nodes[int(pos)]
@@ -562,7 +562,7 @@ def build_road_corridors(
             )
         )
 
-    dry_node_set: Set[int] = (
+    dry_node_set: set[int] = (
         {e.u_idx for e in road_edges if e.disruption_tier == 0 and e.step_free == 1}
         & {e.v_idx for e in road_edges if e.disruption_tier == 0 and e.step_free == 1}
         & sf_scc_set
@@ -570,12 +570,12 @@ def build_road_corridors(
     dry_road_nodes = [n for n in road_nodes if n.node_idx in dry_node_set] or sf_road_nodes
 
     cor_lit_lookup = {c.corridor_id: (c.lit, c.lit_source) for c in corridors}
-    node_lit_votes: Dict[int, List[Tuple[int, str]]] = {}
+    node_lit_votes: dict[int, list[tuple[int, str]]] = {}
     for e in road_edges:
         info = cor_lit_lookup.get(e.corridor_id, (e.lit, "highway_proxy"))
         node_lit_votes.setdefault(e.u_idx, []).append(info)
         node_lit_votes.setdefault(e.v_idx, []).append(info)
-    road_lit_by_node: Dict[int, Tuple[int, str]] = {}
+    road_lit_by_node: dict[int, tuple[int, str]] = {}
     for nidx, infos in node_lit_votes.items():
         lit_cnt = sum(1 for lv, _ in infos if lv == 1)
         is_lit = 1 if lit_cnt * 2 >= len(infos) else 0
@@ -598,21 +598,21 @@ def assign_rescue_bottleneck_repairs(
     nodes: Sequence[NodeRecord],
     wards: Sequence[Any],
     pois: Sequence[PoiRecord],
-    corridors: List[CorridorRecord],
-    edges: List[EdgeInput],
+    corridors: list[CorridorRecord],
+    edges: list[EdgeInput],
     fallback_repairs: Sequence[RepairRecord],
-) -> Tuple[List[CorridorRecord], List[EdgeInput], List[RepairRecord]]:
+) -> tuple[list[CorridorRecord], list[EdgeInput], list[RepairRecord]]:
     """
     Pick high-leverage road-only 0-1 min-cut flood repairs, a verified active DYNAMIC_5OF5_GATE
     on a dry major junction, plus step_free=0 decoy(s) for /planner prescreen pruning proof.
     """
     nn = len(nodes)
     cor_by_id = {c.corridor_id: c for c in corridors}
-    rev_road: List[List[Tuple[int, int]]] = [[] for _ in range(nn)]
-    rev_full: List[List[Tuple[int, int]]] = [[] for _ in range(nn)]
-    node_nbrs: List[Set[int]] = [set() for _ in range(nn)]
-    edge_u_v_by_cid: Dict[str, Tuple[int, int]] = {}
-    max_cap_by_cid: Dict[str, float] = {}
+    rev_road: list[list[tuple[int, int]]] = [[] for _ in range(nn)]
+    rev_full: list[list[tuple[int, int]]] = [[] for _ in range(nn)]
+    node_nbrs: list[set[int]] = [set() for _ in range(nn)]
+    edge_u_v_by_cid: dict[str, tuple[int, int]] = {}
+    max_cap_by_cid: dict[str, float] = {}
     for idx, e in enumerate(edges):
         if e.solver_mode in ("road", "bridge"):
             rev_road[e.v_idx].append((e.u_idx, idx))
@@ -624,13 +624,13 @@ def assign_rescue_bottleneck_repairs(
         if not e.solver_mode.startswith("bus_"):
             rev_full[e.v_idx].append((e.u_idx, idx))
 
-    poi_groups: Dict[str, List[int]] = {"hospital": [], "school": [], "market": []}
+    poi_groups: dict[str, list[int]] = {"hospital": [], "school": [], "market": []}
     for p in pois:
         if p.poi_type in poi_groups:
             poi_groups[p.poi_type].append(p.node_idx)
 
-    def eval_blocked_travel(blocked_cid: Optional[str], crisis_pct: float = 0.0) -> Tuple[float, Dict[str, int]]:
-        hits: Dict[str, int] = {}
+    def eval_blocked_travel(blocked_cid: str | None, crisis_pct: float = 0.0) -> tuple[float, dict[str, int]]:
+        hits: dict[str, int] = {}
         total_t = 0.0
         total_cnt = 0
         for t_nodes in poi_groups.values():
@@ -639,7 +639,7 @@ def assign_rescue_bottleneck_repairs(
             t_set = set(t_nodes)
             dist_loc = [math.inf] * nn
             nxt_loc = [-1] * nn
-            pq_loc: List[Tuple[float, int]] = []
+            pq_loc: list[tuple[float, int]] = []
             for tn in t_nodes:
                 dist_loc[tn] = 0.0
                 pq_loc.append((0.0, tn))
@@ -665,7 +665,7 @@ def assign_rescue_bottleneck_repairs(
                 total_cnt += 1
                 if blocked_cid is None and crisis_pct == 0.0 and math.isfinite(d_val):
                     cur = w.centroid_idx
-                    vis: Set[int] = set()
+                    vis: set[int] = set()
                     while cur not in t_set and cur not in vis and nxt_loc[cur] >= 0:
                         vis.add(cur)
                         e = edges[nxt_loc[cur]]
@@ -676,14 +676,14 @@ def assign_rescue_bottleneck_repairs(
     _, base_hits = eval_blocked_travel(None, 0.0)
 
     # Compute road-only 0-1 min-cut rescue bundles FIRST (never masked by GTFS)
-    bundles: List[Tuple[float, Tuple[str, ...]]] = []
-    for p_type, t_nodes in poi_groups.items():
+    bundles: list[tuple[float, tuple[str, ...]]] = []
+    for _p_type, t_nodes in poi_groups.items():
         if not t_nodes:
             continue
         t_set = set(t_nodes)
-        dist_mc: List[Tuple[float, float]] = [(math.inf, math.inf)] * nn
+        dist_mc: list[tuple[float, float]] = [(math.inf, math.inf)] * nn
         nxt_mc = [-1] * nn
-        pq_mc: List[Tuple[float, float, int]] = []
+        pq_mc: list[tuple[float, float, int]] = []
         for tn in t_nodes:
             dist_mc[tn] = (0.0, 0.0)
             pq_mc.append((0.0, 0.0, tn))
@@ -706,9 +706,9 @@ def assign_rescue_bottleneck_repairs(
             c_need, _ = dist_mc[w.centroid_idx]
             if not math.isfinite(c_need) or c_need <= 0.0:
                 continue
-            cut_cids: List[str] = []
+            cut_cids: list[str] = []
             cur = w.centroid_idx
-            vis: Set[int] = set()
+            vis: set[int] = set()
             while cur not in t_set and cur not in vis and nxt_mc[cur] >= 0:
                 vis.add(cur)
                 e = edges[nxt_mc[cur]]
@@ -725,22 +725,22 @@ def assign_rescue_bottleneck_repairs(
                 score = (w.peak_demand * bridge_bonus * name_bonus * art_bonus * (1.0 + 0.15 * max_tier)) / (len(cut_cids) ** 1.4)
                 bundles.append((score, tuple(cut_cids)))
 
-    bundle_scores: Dict[Tuple[str, ...], float] = {}
+    bundle_scores: dict[tuple[str, ...], float] = {}
     for sc, cids in bundles:
         key = tuple(sorted(set(cids)))
         bundle_scores[key] = bundle_scores.get(key, 0.0) + sc
     ranked_bundles = sorted(bundle_scores.items(), key=lambda x: (-x[1], len(x[0]), x[0]))
 
-    repairs_out: List[RepairRecord] = []
-    cid_to_rep: Dict[str, str] = {}
-    seen_slugs: Set[str] = set()
-    seen_display_names: Dict[str, int] = {}
+    repairs_out: list[RepairRecord] = []
+    cid_to_rep: dict[str, str] = {}
+    seen_slugs: set[str] = set()
+    seen_display_names: dict[str, int] = {}
 
-    def _cor_mid(cid: str) -> Tuple[float, float]:
+    def _cor_mid(cid: str) -> tuple[float, float]:
         coords = json.loads(cor_by_id[cid].geometry_geojson)["coordinates"]
         return _polyline_midpoint(coords)
 
-    def _add_repair(cids_tup: Tuple[str, ...], force_cost: Optional[str] = None, suffix_tag: str = "") -> None:
+    def _add_repair(cids_tup: tuple[str, ...], force_cost: str | None = None, suffix_tag: str = "") -> None:
         primary_cid = max(
             cids_tup,
             key=lambda c: (
@@ -794,7 +794,7 @@ def assign_rescue_bottleneck_repairs(
         _add_repair(cids_tup)
 
     # Exclude any corridor touching an endpoint of a tier > 0 repair corridor (prevents series deadlock)
-    tier_pos_repair_nodes: Set[int] = set()
+    tier_pos_repair_nodes: set[int] = set()
     for cid in cid_to_rep:
         c_obj = cor_by_id.get(cid)
         if c_obj and c_obj.disruption_tier > 0:
@@ -829,7 +829,7 @@ def assign_rescue_bottleneck_repairs(
     test_tiers = (0.0, 10.3, 27.6, 44.8)
     tier_bases = {tp: eval_blocked_travel(None, tp)[0] for tp in test_tiers}
 
-    gate_cid: Optional[str] = None
+    gate_cid: str | None = None
     best_min_delta = -math.inf
     for _, _, _, cand_cid in gate_cands[:25]:
         min_delta = math.inf

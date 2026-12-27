@@ -332,7 +332,8 @@ export const MapCanvas: React.FC = () => {
       });
 
       mapRef.current = map;
-    } catch {
+    } catch (err) {
+      console.warn("[MapCanvas] WebGL initialization failed, falling back:", err);
       setWebglFailed(true);
     }
 
@@ -395,9 +396,7 @@ export const MapCanvas: React.FC = () => {
     if (simulation.city_id !== loadedCity) return;
 
     if (map.getSource("corridors")) {
-      for (const prevId of prevCorridorIdsRef.current) {
-        map.removeFeatureState({ source: "corridors", id: prevId });
-      }
+      map.removeFeatureState({ source: "corridors" });
       const nextCorridorIds = Object.keys(simulation.corridor_states);
       for (const [id, st] of Object.entries(simulation.corridor_states)) {
         map.setFeatureState(
@@ -413,9 +412,7 @@ export const MapCanvas: React.FC = () => {
     }
 
     if (map.getSource("wards")) {
-      for (const prevWardId of prevWardIdsRef.current) {
-        map.removeFeatureState({ source: "wards", id: prevWardId });
-      }
+      map.removeFeatureState({ source: "wards" });
       const nextWardIds: string[] = [];
       for (const ws of simulation.ward_states ?? []) {
         nextWardIds.push(ws.ward_id);
