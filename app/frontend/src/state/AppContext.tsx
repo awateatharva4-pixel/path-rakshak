@@ -25,6 +25,23 @@ function makeEphemeralNonce(): string {
   );
 }
 
+function readSessionFlag(key: string): boolean {
+  try {
+    const val = window.sessionStorage.getItem(key);
+    return val === "true" || val === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeSessionFlag(key: string, value: boolean): void {
+  try {
+    window.sessionStorage.setItem(key, value ? "true" : "false");
+  } catch {
+    // Ignore storage access errors in restricted contexts
+  }
+}
+
 interface AppContextValue {
   cityId: CityId;
   setCityId: (id: CityId) => void;
@@ -46,6 +63,10 @@ interface AppContextValue {
   setPolicePing: (v: boolean) => void;
   previewRepairId: string | null;
   setPreviewRepairId: (id: string | null) => void;
+  engineerView: boolean;
+  setEngineerView: (v: boolean) => void;
+  firstHintDismissed: boolean;
+  dismissFirstHint: () => void;
   ephemeralNonce: string;
   rotateNonce: () => void;
   apiBaseUrl: string;
@@ -87,6 +108,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [showNaiveOverlay, setShowNaiveOverlay] = useState<boolean>(true);
   const [policePing, setPolicePing] = useState<boolean>(false);
   const [previewRepairId, setPreviewRepairId] = useState<string | null>(null);
+  const [engineerView, setEngineerViewState] = useState<boolean>(() =>
+    readSessionFlag("pr_engineer_view")
+  );
+  const [firstHintDismissed, setFirstHintDismissed] = useState<boolean>(() =>
+    readSessionFlag("pr_first_hint_dismissed")
+  );
   const [ephemeralNonce, setEphemeralNonce] = useState<string>(makeEphemeralNonce);
   const [apiBaseUrl, setApiBaseUrlState] = useState<string>(DEFAULT_BASE_URL);
   const [forceMock, setForceMock] = useState<boolean>(false);
@@ -111,11 +138,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const mapReqIdRef = useRef<number>(0);
   const metaReqIdRef = useRef<number>(0);
   const cityIdRef = useRef<CityId>(cityId);
-  cityIdRef.current = cityId;
   const simAbortRef = useRef<AbortController | null>(null);
   const mapAbortRef = useRef<AbortController | null>(null);
   const nonceRef = useRef<string>(ephemeralNonce);
   const mapIsMockRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    cityIdRef.current = cityId;
+  }, [cityId]);
 
   useEffect(() => {
     nonceRef.current = ephemeralNonce;
@@ -146,6 +176,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setOriginWard("W1");
     setDestinationId(null);
     setSimError(null);
+  }, []);
+
+  const setEngineerView = useCallback((v: boolean) => {
+    setEngineerViewState(v);
+    writeSessionFlag("pr_engineer_view", v);
+  }, []);
+
+  const dismissFirstHint = useCallback(() => {
+    setFirstHintDismissed(true);
+    writeSessionFlag("pr_first_hint_dismissed", true);
   }, []);
 
   const rotateNonce = useCallback(() => {
@@ -309,6 +349,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setPolicePing,
         previewRepairId,
         setPreviewRepairId,
+        engineerView,
+        setEngineerView,
+        firstHintDismissed,
+        dismissFirstHint,
         ephemeralNonce,
         rotateNonce,
         apiBaseUrl,
