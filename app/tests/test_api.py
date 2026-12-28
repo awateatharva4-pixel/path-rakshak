@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 import gzip
 import json
+import sys
 import tempfile
 import time
 import unittest
@@ -300,8 +301,16 @@ class TestPathRakshakAPI(unittest.TestCase):
         )
         blr_od_ms = (time.perf_counter() - t0) * 1000.0
         self.assertEqual(r_blr_od.status_code, 200, r_blr_od.text)
-        self.assertLess(r_blr_od.json()["solve_latency_ms"], 500.0)
-        self.assertLess(blr_od_ms, 1500.0)
+        # Coverage bytecode tracing (sys.gettrace / sys.monitoring) slows pure-Python Dijkstra ~4-8x.
+        monitoring = getattr(sys, "monitoring", None)
+        cov_active = sys.gettrace() is not None or (
+            monitoring is not None
+            and monitoring.get_tool(monitoring.COVERAGE_ID) is not None
+        )
+        max_solve_ms = 5000.0 if cov_active else 500.0
+        max_wall_ms = 8000.0 if cov_active else 1500.0
+        self.assertLess(r_blr_od.json()["solve_latency_ms"], max_solve_ms)
+        self.assertLess(blr_od_ms, max_wall_ms)
 
         # Switching back to synthetic_pilot evicts bengaluru caches
         self.client.get("/api/base-map?city_id=synthetic_pilot")
