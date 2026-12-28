@@ -1,16 +1,26 @@
 import React from "react";
 import { useNavigate } from "react-router-dom";
 import { useApp } from "../state/AppContext";
+import { prunedReasonPlain } from "../utils/plainLabels";
 
-function formatDeltaMin(deltaMin: number | null | undefined, reachable: boolean): string {
+function formatDeltaMin(
+  deltaMin: number | null | undefined,
+  reachable: boolean
+): string {
   if (!reachable || deltaMin == null) return "—";
-  if (deltaMin < 0) return `${Math.abs(deltaMin).toFixed(1)}m faster`;
-  if (deltaMin > 0) return `+${deltaMin.toFixed(1)}m`;
-  return "0.0m";
+  if (deltaMin < 0) return `${Math.abs(deltaMin).toFixed(1)} min faster`;
+  if (deltaMin > 0) return `+${deltaMin.toFixed(1)} min`;
+  return "0.0 min";
 }
 
 export const PlannerRoiPage: React.FC = () => {
-  const { simulation, loadingSim, setPreviewRepairId } = useApp();
+  const {
+    simulation,
+    loadingSim,
+    setPreviewRepairId,
+    setSeverityPct,
+    engineerView,
+  } = useApp();
   const navigate = useNavigate();
 
   const planning = simulation?.overlays.simulated_planning_roi;
@@ -18,33 +28,138 @@ export const PlannerRoiPage: React.FC = () => {
   const pruned = planning?.pruned_candidates ?? [];
   const triage = simulation?.overlays.simulated_er_pre_alert.er_triage_rows ?? [];
 
+  const maxEta = Math.max(
+    1,
+    ...triage.flatMap((row) => [row.eta_min ?? 0, row.naive_eta_min ?? 0])
+  );
+
   return (
-    <div style={{ padding: 20, maxWidth: 1060, margin: "0 auto", display: "flex", flexDirection: "column", gap: 18 }}>
+    <div
+      style={{
+        padding: 20,
+        maxWidth: 1060,
+        margin: "0 auto",
+        display: "flex",
+        flexDirection: "column",
+        gap: 18,
+      }}
+    >
+      <header>
+        <h1 className="page-title">Best Fixes First &amp; Hospital Triage</h1>
+        <p style={{ margin: 0, fontSize: 14, color: "var(--text-secondary)" }}>
+          If crews can fix only one road today, start at #1 to reconnect the most people.
+        </p>
+      </header>
+
       <div className="card">
-        <span className="badge-simulated">SIMULATED Planning Queue</span>
-        <h2 style={{ margin: "8px 0 12px", fontSize: 18 }}>Top-3 Repair Priority ROI</h2>
+        <span className="badge-simulated">Simulated Planning Queue</span>
+        <h2 style={{ margin: "8px 0 12px", fontSize: 19 }}>
+          Top-3 Repairs by Impact
+        </h2>
 
         {!simulation && loadingSim ? (
           <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0 }}>
             Loading repair priority simulation...
           </p>
         ) : topRoi.length === 0 ? (
-          <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0 }}>
-            No disrupted repair candidates ranked for this severity level. Increase disruption severity on the Recovery Map to evaluate repairs.
-          </p>
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "flex-start",
+              gap: 10,
+              padding: 12,
+              borderRadius: 12,
+              background: "var(--bg-muted)",
+            }}
+          >
+            <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0 }}>
+              All roads are open right now, so no repairs are ranked. Try a flood scenario to see which single repair helps the most neighborhoods.
+            </p>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                setSeverityPct(44.8);
+                navigate("/console");
+              }}
+            >
+              Try Major Flood (45%)
+            </button>
+          </div>
         ) : (
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 12 }}>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 250px), 1fr))",
+              gap: 12,
+            }}
+          >
             {topRoi.map((r) => (
-              <div key={r.repair_id} className="card" style={{ padding: 12 }}>
-                <div style={{ fontSize: 11, fontWeight: 700, color: "var(--accent-sage)" }}>#{r.rank} PRIORITY</div>
-                <div style={{ fontWeight: 700, fontSize: 15, marginTop: 2 }}>{r.display_name}</div>
-                <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 6 }}>
-                  Access Gain: <strong>+{r.delta_access_pp}pp</strong> · Wards: +{r.delta_isolated_wards} · Time Saved: {Math.abs(r.delta_effective_time_min).toFixed(1)}m
+              <div
+                key={r.repair_id}
+                className="card"
+                style={{
+                  padding: 14,
+                  display: "flex",
+                  flexDirection: "column",
+                  justifyContent: "space-between",
+                  gap: 10,
+                }}
+              >
+                <div>
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: 8,
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 700,
+                        color: "var(--accent-sage)",
+                      }}
+                    >
+                      #{r.rank} PRIORITY
+                    </span>
+                    <span className="badge-proxy">Cost: {r.est_cost_tier}</span>
+                  </div>
+                  <div style={{ fontWeight: 700, fontSize: 15, marginTop: 6 }}>
+                    {r.display_name}
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 13,
+                      color: "var(--text-secondary)",
+                      marginTop: 8,
+                      lineHeight: 1.5,
+                    }}
+                  >
+                    <div>
+                      Access gain: <strong>+{r.delta_access_pp}%</strong>
+                      {engineerView ? ` (${r.delta_access_pp}pp)` : ""}
+                    </div>
+                    <div>
+                      Wards reconnected:{" "}
+                      <strong>{Math.abs(r.delta_isolated_wards)}</strong>
+                    </div>
+                    <div>
+                      Time saved:{" "}
+                      <strong>
+                        {Math.abs(r.delta_effective_time_min).toFixed(1)} min
+                      </strong>
+                    </div>
+                  </div>
                 </div>
+
                 <button
                   type="button"
                   className="btn btn-primary"
-                  style={{ width: "100%", marginTop: 10, fontSize: 12 }}
+                  style={{ width: "100%", fontSize: 13 }}
                   onClick={() => {
                     setPreviewRepairId(r.repair_id);
                     navigate(`/console?repair=${encodeURIComponent(r.repair_id)}`);
@@ -59,13 +174,36 @@ export const PlannerRoiPage: React.FC = () => {
 
         {pruned.length > 0 && (
           <details style={{ marginTop: 14 }}>
-            <summary style={{ cursor: "pointer", fontSize: 13, fontWeight: 700 }}>
-              Skipped Candidates (Algorithmic Pruning Log — {pruned.length})
+            <summary
+              style={{
+                cursor: "pointer",
+                fontSize: 13,
+                fontWeight: 700,
+                minHeight: 36,
+                display: "flex",
+                alignItems: "center",
+              }}
+            >
+              {engineerView
+                ? `Skipped Candidates (Algorithmic Pruning Log — ${pruned.length})`
+                : `Roads skipped (${pruned.length})`}
             </summary>
-            <ul style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+            <ul
+              style={{
+                fontSize: 13,
+                color: "var(--text-secondary)",
+                lineHeight: 1.6,
+                margin: "6px 0 0",
+              }}
+            >
               {pruned.map((p) => (
                 <li key={p.repair_id}>
-                  <strong>{p.display_name}</strong>: {p.reason}
+                  <strong>{p.display_name}</strong>: {prunedReasonPlain(p.reason)}
+                  {engineerView && (
+                    <span className="mono" style={{ marginLeft: 6, fontSize: 12 }}>
+                      [{p.reason}]
+                    </span>
+                  )}
                 </li>
               ))}
             </ul>
@@ -74,57 +212,111 @@ export const PlannerRoiPage: React.FC = () => {
       </div>
 
       <div className="card">
-        <span className="badge-simulated">SIMULATED ER Pre-Alert</span>
-        <h2 style={{ margin: "8px 0 12px", fontSize: 18 }}>Hospital / 108 ER Triage</h2>
+        <span className="badge-simulated">Simulated ER Pre-Alert</span>
+        <h2 style={{ margin: "8px 0 12px", fontSize: 19 }}>
+          Hospital Trip Times
+        </h2>
 
         {!simulation && loadingSim ? (
           <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0 }}>
-            Loading ER triage table...
+            Loading hospital trip table...
           </p>
         ) : triage.length === 0 ? (
           <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0 }}>
-            No ward triage rows available yet. Run a simulation from the Recovery Map.
+            No hospital trip data available yet. Run a simulation from the Live Map.
           </p>
         ) : (
           <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+            <table
+              style={{
+                width: "100%",
+                borderCollapse: "collapse",
+                fontSize: 13,
+              }}
+            >
               <thead>
-                <tr style={{ textAlign: "left", borderBottom: "1px solid var(--border-subtle)" }}>
-                  <th style={{ padding: 8 }}>Ward</th>
+                <tr
+                  style={{
+                    textAlign: "left",
+                    borderBottom: "1px solid var(--border-subtle)",
+                  }}
+                >
+                  <th style={{ padding: 8 }}>Neighborhood</th>
                   <th style={{ padding: 8 }}>Hospital</th>
                   <th style={{ padding: 8 }}>Reachable</th>
-                  <th style={{ padding: 8 }}>Path Rakshak ETA</th>
-                  <th style={{ padding: 8 }}>Naive GPS ETA</th>
-                  <th style={{ padding: 8 }}>Delta vs Naive</th>
+                  <th style={{ padding: 8 }}>Path Rakshak</th>
+                  <th style={{ padding: 8 }}>Normal GPS</th>
+                  <th style={{ padding: 8 }}>Time Saved</th>
                 </tr>
               </thead>
               <tbody>
-                {triage.map((row) => (
-                  <tr key={row.ward_id} style={{ borderBottom: "1px solid var(--border-subtle)" }}>
-                    <td style={{ padding: 8 }}>{row.ward_name}</td>
-                    <td style={{ padding: 8, fontWeight: 600 }}>{row.hospital_name ?? "—"}</td>
-                    <td style={{ padding: 8 }}>{row.reachable ? "Yes" : "No"}</td>
-                    <td style={{ padding: 8 }} className="mono">
-                      {row.reachable && row.eta_min != null ? `${row.eta_min.toFixed(1)} min` : "Unreachable"}
-                    </td>
-                    <td style={{ padding: 8 }} className="mono">
-                      {row.naive_eta_min != null ? `${row.naive_eta_min.toFixed(1)} min` : "Unreachable"}
-                    </td>
-                    <td
-                      style={{
-                        padding: 8,
-                        color:
-                          row.reachable && row.delta_min != null && row.delta_min < 0
-                            ? "var(--accent-sage)"
-                            : undefined,
-                        fontWeight: row.delta_min != null && row.delta_min < 0 ? 700 : 400,
-                      }}
-                      className="mono"
+                {triage.map((row) => {
+                  const prPct =
+                    row.reachable && row.eta_min != null
+                      ? Math.min(100, Math.max(4, Math.round((row.eta_min / maxEta) * 100)))
+                      : 0;
+                  const naivePct =
+                    row.naive_eta_min != null
+                      ? Math.min(100, Math.max(4, Math.round((row.naive_eta_min / maxEta) * 100)))
+                      : 0;
+
+                  return (
+                    <tr
+                      key={row.ward_id}
+                      style={{ borderBottom: "1px solid var(--border-subtle)" }}
                     >
-                      {formatDeltaMin(row.delta_min, row.reachable)}
-                    </td>
-                  </tr>
-                ))}
+                      <td style={{ padding: 8 }}>{row.ward_name}</td>
+                      <td style={{ padding: 8, fontWeight: 600 }}>
+                        {row.hospital_name ?? "—"}
+                      </td>
+                      <td style={{ padding: 8 }}>
+                        {row.reachable ? "Yes" : "No"}
+                      </td>
+                      <td style={{ padding: 8, minWidth: 110 }}>
+                        <div className="mono">
+                          {row.reachable && row.eta_min != null
+                            ? `${row.eta_min.toFixed(1)} min`
+                            : "Unreachable"}
+                        </div>
+                        <div className="compare-bar-track" style={{ marginTop: 4 }}>
+                          <div
+                            className="compare-bar-fill"
+                            style={{ width: `${prPct}%` }}
+                          />
+                        </div>
+                      </td>
+                      <td style={{ padding: 8, minWidth: 110 }}>
+                        <div className="mono">
+                          {row.naive_eta_min != null
+                            ? `${row.naive_eta_min.toFixed(1)} min`
+                            : "Unreachable"}
+                        </div>
+                        <div className="compare-bar-track" style={{ marginTop: 4 }}>
+                          <div
+                            className="compare-bar-fill is-naive"
+                            style={{ width: `${naivePct}%` }}
+                          />
+                        </div>
+                      </td>
+                      <td
+                        style={{
+                          padding: 8,
+                          color:
+                            row.reachable &&
+                            row.delta_min != null &&
+                            row.delta_min < 0
+                              ? "var(--accent-sage)"
+                              : undefined,
+                          fontWeight:
+                            row.delta_min != null && row.delta_min < 0 ? 700 : 400,
+                        }}
+                        className="mono"
+                      >
+                        {formatDeltaMin(row.delta_min, row.reachable)}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

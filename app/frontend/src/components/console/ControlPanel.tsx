@@ -1,31 +1,76 @@
-import React from "react";
-import { ArrowLeftRight, ListOrdered, Shield } from "lucide-react";
+import React, { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import {
+  ArrowLeftRight,
+  ChevronDown,
+  ChevronUp,
+  Info,
+  ListOrdered,
+  RotateCcw,
+  Shield,
+  Siren,
+  Wrench,
+} from "lucide-react";
 import { useApp } from "../../state/AppContext";
-import type { GtfsMode, PolicyMode, QueryKind } from "../../types/api";
+import type { GtfsMode, PolicyMode, QueryKind, SimulateResponse } from "../../types/api";
+import {
+  GTFS_LABELS,
+  isolateReasonPlain,
+  POLICY_LABELS,
+  QUERY_LABELS,
+  SEVERITY_PRESETS,
+  severityPresetName,
+} from "../../utils/plainLabels";
 
-const POLICY_MODES: { slug: PolicyMode; label: string; hint: string }[] = [
-  { slug: "combined", label: "Combined", hint: "Lit + Step-Free + MSA" },
-  { slug: "safe_lit", label: "Safe-Lit", hint: "Bright evening roads" },
-  { slug: "step_free", label: "Step-Free", hint: "Flat paths & ramps" },
-  { slug: "fastest_msa", label: "Fastest + MSA", hint: "Balanced shortest" },
-];
+const POLICY_ORDER: PolicyMode[] = ["combined", "safe_lit", "step_free", "fastest_msa"];
+const GTFS_ORDER: GtfsMode[] = ["full_gtfs", "osm_bus_fallback", "road_only"];
+const QUERY_ORDER: QueryKind[] = ["city_sweep", "custom_od", "nearest_er"];
 
-const GTFS_MODES: { slug: GtfsMode; label: string }[] = [
-  { slug: "full_gtfs", label: "Full GTFS" },
-  { slug: "osm_bus_fallback", label: "OSM Bus" },
-  { slug: "road_only", label: "Road Only" },
-];
+function buildWhyThisRoute(
+  simulation: SimulateResponse | null,
+  policyMode: PolicyMode,
+  gtfsMode: GtfsMode,
+  previewRepairId: string | null,
+  totalWards: number
+): string {
+  if (!simulation) return "Calculating safe, lit, and step-free routes…";
+  const { scenario, kpis, itinerary_steps: steps } = simulation;
+  const reachedWards = Math.max(0, totalWards - kpis.isolated_wards);
+  const closedCount = scenario.corridors_cut + scenario.corridors_blocked_quorum;
+  const busSteps = steps.filter((s) => s.mode === "bus").length;
+  const bridgeSteps = steps.filter((s) => s.mode === "bridge").length;
+  const erSavedMin =
+    kpis.naive_er_min != null ? Math.round(kpis.naive_er_min - kpis.effective_er_min) : 0;
 
-const QUERY_KINDS: { slug: QueryKind; label: string }[] = [
-  { slug: "city_sweep", label: "City Sweep" },
-  { slug: "custom_od", label: "Custom A→B" },
-  { slug: "nearest_er", label: "Nearest ER" },
-];
+  if (previewRepairId) {
+    return `Previewing repair fix — ${reachedWards} of ${totalWards} neighborhoods can now reach help.`;
+  }
+  if (closedCount === 0) {
+    const modePhrase = POLICY_LABELS[policyMode].label.toLowerCase();
+    return `All roads open — showing the ${modePhrase} route${busSteps > 0 ? " with bus/metro links" : ""}.`;
+  }
 
-const PRESET_CUTS = [0, 10.3, 27.6, 44.8];
+  const parts: string[] = [];
+  parts.push(`Avoids ${closedCount} closed road${closedCount === 1 ? "" : "s"}`);
+  if (policyMode === "safe_lit") parts.push("and dark lanes");
+  else if (policyMode === "step_free") parts.push("and stairs");
+
+  let transitClause = "";
+  if (gtfsMode !== "road_only" && busSteps > 0) {
+    transitClause = "; uses bus/metro links to prevent crowding";
+  } else if (bridgeSteps > 0) {
+    transitClause = "; uses high-ground bridges";
+  } else if (kpis.max_edge_load_ratio <= 1.15) {
+    transitClause = "; spreads traffic to avoid bottlenecks";
+  }
+
+  const savedClause = erSavedMin >= 1 ? ` (saves ~${erSavedMin} min to ER)` : "";
+  return `${parts.join(" ")}${transitClause}${savedClause}.`;
+}
 
 export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenSteps }) => {
   const {
+    cityId,
     policyMode,
     setPolicyMode,
     gtfsMode,
@@ -42,17 +87,30 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
     setShowNaiveOverlay,
     policePing,
     setPolicePing,
+    previewRepairId,
+    setPreviewRepairId,
+    engineerView,
+    dismissFirstHint,
     simulation,
     baseMap,
     loadingSim,
     simError,
   } = useApp();
 
+  const navigate = useNavigate();
+  const [sheetExpanded, setSheetExpanded] = useState<boolean>(false);
+
   const kpis = simulation?.kpis;
   const totalWards = baseMap?.wards.length ?? 6;
+  const reachedWards = kpis ? Math.max(0, totalWards - kpis.isolated_wards) : null;
   const corridorsTotal = simulation?.scenario.corridors_total ?? baseMap?.corridors_total ?? "—";
   const wards = baseMap?.wards ?? [];
   const pois = baseMap?.pois ?? [];
+
+  const topRoi = simulation?.overlays.simulated_planning_roi.top3[0] ?? null;
+  const fallbackRepair = baseMap?.repairs[0] ?? null;
+  const primaryFixId = topRoi?.repair_id ?? fallbackRepair?.repair_id ?? null;
+  const primaryFixName = topRoi?.display_name ?? fallbackRepair?.display_name ?? "Best fix";
 
   const canSwap =
     queryKind === "custom_od" &&
@@ -66,35 +124,264 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
     setDestinationId(prevOrigin);
   };
 
-  return (
-    <aside className="console-floating-panel frosted-panel" aria-label="Simulation Controls">
-      <div style={{ borderBottom: "1px solid rgba(221, 214, 199, 0.78)", paddingBottom: 10 }}>
-        <h1 className="serif-title" style={{ margin: 0, fontSize: 22, fontWeight: 500, lineHeight: 1.15 }}>
-          Plan a calm walk
-        </h1>
-        <p style={{ margin: "3px 0 0", fontSize: 11.5, color: "var(--text-secondary)" }}>
-          Well-lit, step-free &amp; crowding-aware recovery.
-        </p>
+  const handleReset = () => {
+    setSeverityPct(0);
+    setPolicyMode("combined");
+    setGtfsMode("full_gtfs");
+    setQueryKind("city_sweep");
+    setDestinationId(null);
+    setPreviewRepairId(null);
+    dismissFirstHint();
+  };
+
+  // Barrier callouts for No Stairs / Safe at Night
+  const barrierWards =
+    policyMode === "step_free"
+      ? (simulation?.ward_states.filter(
+          (w) => !w.reachable && w.isolate_reason === "accessibility_barrier"
+        ) ?? [])
+      : policyMode === "safe_lit"
+        ? (simulation?.ward_states.filter(
+            (w) => !w.reachable && w.isolate_reason === "dark_only"
+          ) ?? [])
+        : [];
+
+  const barrierReason =
+    policyMode === "step_free" ? "accessibility_barrier" : "dark_only";
+
+  const scenarioSummaryText =
+    severityPct >= 36
+      ? `Example: Major Flood (${Math.round(severityPct)}% closed) — tap Normal to clear.`
+      : severityPct >= 5
+        ? `Example: ${severityPresetName(severityPct)} (${Math.round(severityPct)}% closed) — tap Normal to clear.`
+        : "Normal conditions — all roads open.";
+
+  const peekSummary = kpis
+    ? `${reachedWards} of ${totalWards} reach help · ${Math.round(kpis.effective_er_min)}m ER`
+    : "Loading routes…";
+
+  const whyThisRoute = buildWhyThisRoute(
+    simulation,
+    policyMode,
+    gtfsMode,
+    previewRepairId,
+    totalWards
+  );
+
+  const fineTuneControls = (
+    <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 8 }}>
+      <div>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            fontSize: 12,
+            fontWeight: 700,
+            marginBottom: 4,
+          }}
+        >
+          <label htmlFor="severity-slider">Closed roads</label>
+          <span className="mono tabular">{severityPct.toFixed(1)}%</span>
+        </div>
+        <input
+          id="severity-slider"
+          type="range"
+          min={0}
+          max={50}
+          step={0.1}
+          value={severityPct}
+          onChange={(e) => {
+            setSeverityPct(Number(e.target.value));
+            dismissFirstHint();
+          }}
+          aria-label="Closed roads percentage"
+          style={{ width: "100%", accentColor: "#2c5e4f", minHeight: 28 }}
+        />
+        <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
+          Closed roads: {simulation?.scenario.corridors_cut ?? "—"} of {corridorsTotal}
+          {engineerView && simulation
+            ? ` · Quorum blocks: ${simulation.scenario.corridors_blocked_quorum}`
+            : ""}
+        </div>
       </div>
 
-      {/* Query Mode Switcher: City Sweep | Custom A→B | Nearest ER */}
-      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+      <div>
+        <div
+          style={{
+            fontSize: 12,
+            fontWeight: 700,
+            color: "var(--text-secondary)",
+            marginBottom: 6,
+          }}
+        >
+          Buses available
+        </div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 5 }}>
-          {QUERY_KINDS.map((q) => {
-            const active = queryKind === q.slug;
+          {GTFS_ORDER.map((slug) => {
+            const g = GTFS_LABELS[slug];
+            const active = gtfsMode === slug;
             return (
               <button
-                key={q.slug}
+                key={slug}
                 type="button"
                 className={active ? "glass-tile-active" : "glass-tile"}
-                style={{ padding: "5px 4px", fontSize: 10.5, fontWeight: 700, cursor: "pointer" }}
+                style={{
+                  minHeight: 36,
+                  padding: "6px 6px",
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+                onClick={() => setGtfsMode(slug)}
+                aria-pressed={active}
+                title={engineerView ? g.engineerLabel : g.label}
+              >
+                {g.label}
+                {engineerView && (
+                  <div className="mono" style={{ fontSize: 12, fontWeight: 400, marginTop: 2 }}>
+                    {g.engineerLabel}
+                  </div>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <aside
+      className={`console-floating-panel frosted-panel ${sheetExpanded ? "" : "is-sheet-collapsed"}`}
+      aria-label="Route Controls"
+    >
+      {/* Header + Mobile 2-Snap Sheet Toggle */}
+      <div
+        style={{
+          borderBottom: "1px solid rgba(221, 214, 199, 0.78)",
+          paddingBottom: 10,
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "flex-start",
+          gap: 8,
+        }}
+      >
+        <div>
+          <h1 className="serif-title" style={{ margin: 0, fontSize: 22, fontWeight: 500, lineHeight: 1.15 }}>
+            Plan a safe trip
+          </h1>
+          <p style={{ margin: "3px 0 0", fontSize: 12, color: "var(--text-secondary)" }}>
+            {sheetExpanded ? "Bright, step-free & uncrowded paths." : peekSummary}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          className="mobile-sheet-toggle"
+          onClick={() => setSheetExpanded((prev) => !prev)}
+          aria-expanded={sheetExpanded}
+        >
+          {sheetExpanded ? (
+            <>
+              Minimize <ChevronDown size={14} aria-hidden="true" />
+            </>
+          ) : (
+            <>
+              Controls <ChevronUp size={14} aria-hidden="true" />
+            </>
+          )}
+        </button>
+      </div>
+
+      {/* Mobile Quick Actions (visible <=900px inside collapsed peek) */}
+      <div className="mobile-quick-actions" aria-label="Quick actions">
+        <button
+          type="button"
+          className={`btn ${queryKind === "nearest_er" ? "btn-danger" : ""}`}
+          style={{ fontSize: 12, padding: "6px 10px", flex: 1 }}
+          onClick={() => setQueryKind("nearest_er")}
+          aria-pressed={queryKind === "nearest_er"}
+        >
+          <Siren size={13} aria-hidden="true" /> Hospital ER
+        </button>
+        <button
+          type="button"
+          className={`btn ${previewRepairId && primaryFixId === previewRepairId ? "btn-primary" : ""}`}
+          style={{ fontSize: 12, padding: "6px 10px", flex: 1 }}
+          disabled={!primaryFixId}
+          onClick={() => {
+            if (!primaryFixId) return;
+            setPreviewRepairId(previewRepairId === primaryFixId ? null : primaryFixId);
+          }}
+          aria-pressed={Boolean(previewRepairId && primaryFixId === previewRepairId)}
+        >
+          <Wrench size={13} aria-hidden="true" /> #1 Fix
+        </button>
+        <button
+          type="button"
+          className={`btn ${showNaiveOverlay ? "btn-ink" : ""}`}
+          style={{ fontSize: 12, padding: "6px 10px", flex: 1 }}
+          onClick={() => setShowNaiveOverlay(!showNaiveOverlay)}
+          aria-pressed={showNaiveOverlay}
+        >
+          Compare GPS
+        </button>
+      </div>
+
+      {/* Calm Scenario Banner + Reset */}
+      <div
+        className="glass-well"
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+          padding: "8px 10px",
+        }}
+      >
+        <span style={{ fontSize: 12, fontWeight: 600, color: "var(--text-primary)" }}>
+          {scenarioSummaryText}
+        </span>
+        <button
+          type="button"
+          className="btn"
+          onClick={handleReset}
+          style={{ padding: "4px 10px", fontSize: 12, flexShrink: 0 }}
+          aria-label="Reset map to normal conditions"
+        >
+          <RotateCcw size={13} aria-hidden="true" /> Reset
+        </button>
+      </div>
+
+      {/* 1. Where? */}
+      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        <div style={{ fontSize: 12, fontWeight: 700, color: "var(--text-secondary)" }}>
+          Where?
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 5 }}>
+          {QUERY_ORDER.map((slug) => {
+            const active = queryKind === slug;
+            const q = QUERY_LABELS[slug];
+            return (
+              <button
+                key={slug}
+                type="button"
+                className={active ? "glass-tile-active" : "glass-tile"}
+                style={{
+                  minHeight: 36,
+                  padding: "6px 6px",
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
                 onClick={() => {
-                  setQueryKind(q.slug);
-                  if (q.slug === "custom_od" && !destinationId && pois.length > 0) {
+                  setQueryKind(slug);
+                  if (slug === "custom_od" && !destinationId && pois.length > 0) {
                     setDestinationId(pois[0].poi_id);
                   }
                 }}
                 aria-pressed={active}
+                title={engineerView ? q.engineerLabel : q.label}
               >
                 {q.label}
               </button>
@@ -103,21 +390,22 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
         </div>
 
         {(queryKind === "custom_od" || queryKind === "nearest_er") && (
-          <div className="glass-well" style={{ display: "flex", flexDirection: "column", gap: 6, padding: 8 }}>
-            <label style={{ fontSize: 10.5, fontWeight: 700, color: "var(--text-secondary)" }}>
-              Origin Ward
+          <div className="glass-well" style={{ display: "flex", flexDirection: "column", gap: 8, padding: 10 }}>
+            <label style={{ fontSize: 12, fontWeight: 700, color: "var(--text-secondary)" }}>
+              From neighborhood
               <select
                 value={originWard}
                 onChange={(e) => setOriginWard(e.target.value)}
-                aria-label="Origin ward"
+                aria-label="Starting neighborhood"
                 style={{
                   width: "100%",
-                  marginTop: 2,
-                  padding: "5px 8px",
+                  marginTop: 4,
+                  minHeight: 36,
+                  padding: "6px 8px",
                   borderRadius: 8,
                   border: "1px solid var(--border-strong)",
                   background: "#fff",
-                  fontSize: 11.5,
+                  fontSize: 13,
                 }}
               >
                 {wards.length === 0 ? (
@@ -125,7 +413,8 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
                 ) : (
                   wards.map((w) => (
                     <option key={w.ward_id} value={w.ward_id}>
-                      {w.ward_name} ({w.ward_id})
+                      {w.ward_name}
+                      {engineerView ? ` (${w.ward_id})` : ""}
                     </option>
                   ))
                 )}
@@ -134,24 +423,25 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
 
             {queryKind === "custom_od" && (
               <div style={{ display: "flex", alignItems: "flex-end", gap: 6 }}>
-                <label style={{ flex: 1, fontSize: 10.5, fontWeight: 700, color: "var(--text-secondary)" }}>
-                  Destination
+                <label style={{ flex: 1, fontSize: 12, fontWeight: 700, color: "var(--text-secondary)" }}>
+                  To destination
                   <select
                     value={destinationId ?? ""}
                     onChange={(e) => setDestinationId(e.target.value || null)}
                     aria-label="Destination"
                     style={{
                       width: "100%",
-                      marginTop: 2,
-                      padding: "5px 8px",
+                      marginTop: 4,
+                      minHeight: 36,
+                      padding: "6px 8px",
                       borderRadius: 8,
                       border: "1px solid var(--border-strong)",
                       background: "#fff",
-                      fontSize: 11.5,
+                      fontSize: 13,
                     }}
                   >
                     {pois.length > 0 && (
-                      <optgroup label="Essential Destinations (POIs)">
+                      <optgroup label="Hospitals, Schools & Markets">
                         {pois.map((p) => (
                           <option key={p.poi_id} value={p.poi_id}>
                             {p.poi_name} ({p.poi_type})
@@ -160,10 +450,11 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
                       </optgroup>
                     )}
                     {wards.length > 0 && (
-                      <optgroup label="Wards">
+                      <optgroup label="Neighborhoods">
                         {wards.map((w) => (
                           <option key={w.ward_id} value={w.ward_id}>
-                            {w.ward_name} ({w.ward_id})
+                            {w.ward_name}
+                            {engineerView ? ` (${w.ward_id})` : ""}
                           </option>
                         ))}
                       </optgroup>
@@ -173,13 +464,17 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
                 <button
                   type="button"
                   className="btn"
-                  style={{ padding: "5px 8px", fontSize: 11 }}
+                  style={{ minHeight: 36, padding: "6px 10px", fontSize: 12 }}
                   onClick={handleSwap}
                   disabled={!canSwap}
-                  title={canSwap ? "Swap origin and destination wards" : "Swap available when destination is a ward"}
-                  aria-label="Swap origin and destination"
+                  title={
+                    canSwap
+                      ? "Swap start and destination neighborhoods"
+                      : "Swap works when destination is a neighborhood"
+                  }
+                  aria-label="Swap start and destination"
                 >
-                  <ArrowLeftRight size={13} />
+                  <ArrowLeftRight size={14} aria-hidden="true" />
                 </button>
               </div>
             )}
@@ -187,90 +482,181 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
         )}
       </div>
 
+      {/* 2. What matters most? */}
       <div>
-        <div style={{ fontSize: 10.5, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--text-secondary)", marginBottom: 6 }}>
-          Routing Policy
+        <div
+          style={{
+            fontSize: 12,
+            fontWeight: 700,
+            color: "var(--text-secondary)",
+            marginBottom: 6,
+          }}
+        >
+          What matters most?
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
-          {POLICY_MODES.map((m) => {
-            const active = policyMode === m.slug;
+          {POLICY_ORDER.map((slug) => {
+            const active = policyMode === slug;
+            const m = POLICY_LABELS[slug];
             return (
               <button
-                key={m.slug}
+                key={slug}
                 type="button"
                 className={active ? "glass-tile-active" : "glass-tile"}
-                style={{ padding: "8px 9px", textAlign: "left", cursor: "pointer" }}
-                onClick={() => setPolicyMode(m.slug)}
+                style={{ minHeight: 44, padding: "8px 10px", textAlign: "left", cursor: "pointer" }}
+                onClick={() => setPolicyMode(slug)}
                 aria-pressed={active}
               >
-                <div style={{ fontSize: 12, fontWeight: 700, color: active ? "var(--accent-sage)" : "var(--text-primary)" }}>
+                <div
+                  style={{
+                    fontSize: 13,
+                    fontWeight: 700,
+                    color: active ? "var(--accent-sage)" : "var(--text-primary)",
+                  }}
+                >
                   {m.label}
                 </div>
-                <div style={{ fontSize: 10, color: "var(--text-secondary)", marginTop: 1 }}>{m.hint}</div>
+                <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
+                  {engineerView ? m.engineerLabel : m.hint}
+                </div>
               </button>
             );
           })}
         </div>
       </div>
 
+      {/* 3. How bad is the flood? */}
       <div className="glass-well" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-        <div>
-          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11.5, fontWeight: 700, marginBottom: 3 }}>
-            <span>Disruption Severity</span>
-            <span className="mono">{severityPct.toFixed(1)}%</span>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={50}
-            step={0.1}
-            value={severityPct}
-            onChange={(e) => setSeverityPct(Number(e.target.value))}
-            aria-label="Disruption severity percentage"
-            style={{ width: "100%", accentColor: "#2c5e4f" }}
-          />
-          <div style={{ display: "flex", gap: 5, marginTop: 5 }}>
-            {PRESET_CUTS.map((cut) => {
-              const active = Math.abs(severityPct - cut) < 0.2;
-              return (
-                <button
-                  key={cut}
-                  type="button"
-                  onClick={() => setSeverityPct(cut)}
-                  aria-pressed={active}
-                  className={active ? "glass-tile-active" : "glass-tile"}
-                  style={{ flex: 1, padding: "4px 4px", fontSize: 10.5, fontWeight: 600, cursor: "pointer" }}
-                >
-                  {cut}%
-                </button>
-              );
-            })}
-          </div>
-          <div style={{ fontSize: 10.5, color: "var(--text-secondary)", marginTop: 4 }}>
-            Corridors Cut: {simulation?.scenario.corridors_cut ?? "—"} / {corridorsTotal}
-          </div>
+        <div style={{ fontSize: 12, fontWeight: 700, color: "var(--text-secondary)" }}>
+          How bad is the flood?
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+          {SEVERITY_PRESETS.map((preset) => {
+            const active = Math.abs(severityPct - preset.cut) < 0.6;
+            return (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => {
+                  setSeverityPct(preset.cut);
+                  dismissFirstHint();
+                }}
+                aria-pressed={active}
+                className={active ? "glass-tile-active" : "glass-tile"}
+                style={{
+                  minHeight: 36,
+                  padding: "6px 8px",
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                }}
+              >
+                <span>{preset.label}</span>
+                <span className="mono" style={{ color: "var(--text-secondary)", fontWeight: 600 }}>
+                  {preset.shortPct}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
-        <div>
-          <div style={{ fontSize: 10.5, fontWeight: 700, color: "var(--text-secondary)", marginBottom: 4 }}>
-            Transit Feed Mode
+        {engineerView ? (
+          fineTuneControls
+        ) : (
+          <details>
+            <summary
+              style={{
+                cursor: "pointer",
+                fontSize: 12,
+                fontWeight: 700,
+                color: "var(--accent-sage)",
+                padding: "4px 0",
+              }}
+            >
+              Fine-tune flood &amp; buses
+            </summary>
+            {fineTuneControls}
+          </details>
+        )}
+      </div>
+
+      {/* Barrier & Bengaluru Proxy Honesty Callouts */}
+      {barrierWards.length > 0 && (
+        <div
+          role="status"
+          style={{
+            padding: "9px 11px",
+            borderRadius: 12,
+            background: "var(--accent-amber-soft)",
+            border: "1px solid #f59e0b66",
+            fontSize: 12,
+            color: "var(--accent-amber)",
+            display: "flex",
+            flexDirection: "column",
+            gap: 6,
+          }}
+        >
+          <div>
+            <strong>
+              {barrierWards.length} neighborhood{barrierWards.length === 1 ? "" : "s"} blocked:
+            </strong>{" "}
+            {isolateReasonPlain(barrierReason)}
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 5 }}>
-            {GTFS_MODES.map((g) => (
+          <div>
+            {primaryFixId ? (
               <button
-                key={g.slug}
                 type="button"
-                className={gtfsMode === g.slug ? "glass-tile-active" : "glass-tile"}
-                style={{ padding: "5px 4px", fontSize: 10.5, fontWeight: 600, cursor: "pointer" }}
-                onClick={() => setGtfsMode(g.slug)}
-                aria-pressed={gtfsMode === g.slug}
+                className="btn"
+                style={{ minHeight: 36, fontSize: 12, padding: "4px 10px" }}
+                onClick={() =>
+                  setPreviewRepairId(
+                    previewRepairId === primaryFixId ? null : primaryFixId
+                  )
+                }
               >
-                {g.label}
+                <Wrench size={13} aria-hidden="true" />
+                {previewRepairId === primaryFixId
+                  ? "Exit #1 Fix Preview"
+                  : `Try #1 Fix (${primaryFixName})`}
               </button>
-            ))}
+            ) : (
+              <button
+                type="button"
+                className="btn"
+                style={{ minHeight: 36, fontSize: 12, padding: "4px 10px" }}
+                onClick={() => navigate("/planner")}
+              >
+                See #1 Fix in Repairs
+              </button>
+            )}
           </div>
         </div>
-      </div>
+      )}
+
+      {cityId === "bengaluru" && policyMode === "step_free" && (
+        <div
+          role="note"
+          style={{
+            padding: "8px 10px",
+            borderRadius: 12,
+            background: "var(--bg-muted)",
+            border: "1px solid var(--border-subtle)",
+            fontSize: 12,
+            color: "var(--text-secondary)",
+            display: "flex",
+            gap: 6,
+            alignItems: "flex-start",
+          }}
+        >
+          <Info size={14} style={{ flexShrink: 0, marginTop: 2 }} aria-hidden="true" />
+          <span>
+            Most step-free data is best-guess (only {baseMap ? baseMap.step_osm_pct.toFixed(2) : "0.78"}% mapped).
+          </span>
+        </div>
+      )}
 
       {simError && (
         <div className="error-alert" role="alert">
@@ -278,89 +664,159 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
         </div>
       )}
 
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
-        <div className="glass-tile" style={{ padding: 9 }}>
-          <div style={{ fontSize: 10, color: "var(--text-secondary)" }}>Essential Access</div>
-          <div style={{ fontSize: 17, fontWeight: 700 }}>
-            {kpis ? `${kpis.essential_access_pct}%` : "--"}
+      {/* Summary Cards: 2 Calm Cards in Human View -> 4-Card Grid in Engineer View */}
+      {engineerView ? (
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+          <div className="glass-tile" style={{ padding: 10 }}>
+            <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>Essential Access</div>
+            <div className="tabular" style={{ fontSize: 17, fontWeight: 700 }}>
+              {kpis ? `${kpis.essential_access_pct}%` : "--"}
+            </div>
+            <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+              Naive: {kpis?.naive_access_pct != null ? `${kpis.naive_access_pct}%` : "--"}
+            </div>
           </div>
-          <div style={{ fontSize: 10, color: "var(--text-secondary)" }}>
-            Naive: {kpis?.naive_access_pct != null ? `${kpis.naive_access_pct}%` : "--"}
+          <div className="glass-tile" style={{ padding: 10 }}>
+            <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>Isolated Wards</div>
+            <div className="tabular" style={{ fontSize: 17, fontWeight: 700 }}>
+              {kpis ? `${kpis.isolated_wards} / ${totalWards}` : "--"}
+            </div>
+            <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+              Peak Load: {kpis ? `${kpis.max_edge_load_ratio.toFixed(2)}×` : "--"}
+            </div>
+          </div>
+          <div className="glass-tile" style={{ padding: 10 }}>
+            <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>ER Time</div>
+            <div className="tabular" style={{ fontSize: 17, fontWeight: 700 }}>
+              {kpis ? `${kpis.effective_er_min.toFixed(1)}m` : "--"}
+            </div>
+            <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+              Naive: {kpis?.naive_er_min != null ? `${kpis.naive_er_min.toFixed(1)}m` : "--"}
+            </div>
+          </div>
+          <div className="glass-tile" style={{ padding: 10 }}>
+            <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>Lit / Step-Free</div>
+            <div className="tabular" style={{ fontSize: 15, fontWeight: 700 }}>
+              {kpis ? `${kpis.safe_lit_share_pct}% / ${kpis.step_free_share_pct}%` : "--"}
+            </div>
+            <div className="mono" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+              {loadingSim
+                ? "Solving…"
+                : `${simulation?.solve_latency_ms ?? 0} ms · ${simulation?.source ?? ""}`}
+            </div>
           </div>
         </div>
-        <div className="glass-tile" style={{ padding: 9 }}>
-          <div style={{ fontSize: 10, color: "var(--text-secondary)" }}>Isolated Wards</div>
-          <div style={{ fontSize: 17, fontWeight: 700 }}>
-            {kpis ? `${kpis.isolated_wards} / ${totalWards}` : "--"}
+      ) : (
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+          <div className="glass-tile" style={{ padding: 10 }}>
+            <div style={{ fontSize: 12, color: "var(--text-secondary)", fontWeight: 600 }}>
+              Reach help
+            </div>
+            <div className="tabular" style={{ fontSize: 17, fontWeight: 700, marginTop: 2 }}>
+              {kpis ? `${reachedWards} of ${totalWards}` : "--"}
+            </div>
+            <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
+              {kpis?.naive_access_pct != null
+                ? `Normal GPS: ${kpis.naive_access_pct}%`
+                : "City access"}
+            </div>
           </div>
-          <div style={{ fontSize: 10, color: "var(--text-secondary)" }}>
-            Peak: {kpis ? `${kpis.max_edge_load_ratio.toFixed(2)}×` : "--"}
+          <div className="glass-tile" style={{ padding: 10 }}>
+            <div style={{ fontSize: 12, color: "var(--text-secondary)", fontWeight: 600 }}>
+              Hospital trip
+            </div>
+            <div className="tabular" style={{ fontSize: 17, fontWeight: 700, marginTop: 2 }}>
+              {kpis ? `${Math.round(kpis.effective_er_min)} min` : "--"}
+            </div>
+            <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
+              Lit &amp; step-free:{" "}
+              {kpis ? `${kpis.safe_lit_share_pct}% / ${kpis.step_free_share_pct}%` : "--"}
+            </div>
           </div>
         </div>
-        <div className="glass-tile" style={{ padding: 9 }}>
-          <div style={{ fontSize: 10, color: "var(--text-secondary)" }}>ER Time</div>
-          <div style={{ fontSize: 17, fontWeight: 700 }}>
-            {kpis ? `${kpis.effective_er_min.toFixed(1)}m` : "--"}
-          </div>
-          <div style={{ fontSize: 10, color: "var(--text-secondary)" }}>
-            Naive: {kpis?.naive_er_min != null ? `${kpis.naive_er_min.toFixed(1)}m` : "--"}
-          </div>
-        </div>
-        <div className="glass-tile" style={{ padding: 9 }}>
-          <div style={{ fontSize: 10, color: "var(--text-secondary)" }}>Lit / Step-Free</div>
-          <div style={{ fontSize: 14, fontWeight: 700 }}>
-            {kpis ? `${kpis.safe_lit_share_pct}% / ${kpis.step_free_share_pct}%` : "--"}
-          </div>
-          <div className="mono" style={{ fontSize: 10, color: "var(--text-secondary)" }}>
-            {loadingSim ? "Solving..." : `${simulation?.solve_latency_ms ?? 0} ms`}
-          </div>
-        </div>
+      )}
+
+      {/* Deterministic 1-line "Why this route?" Explainer */}
+      <div
+        style={{
+          padding: "8px 10px",
+          borderRadius: 12,
+          background: "var(--bg-surface)",
+          border: "1px solid var(--border-subtle)",
+          fontSize: 12,
+          color: "var(--text-secondary)",
+        }}
+      >
+        <strong style={{ color: "var(--text-primary)" }}>Why this route?</strong> {whyThisRoute}
       </div>
 
-      <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12, fontWeight: 600, cursor: "pointer" }}>
-        <span>Show Naive GPS Route Overlay</span>
+      {/* Quiet Compare with normal GPS Checkbox */}
+      <label
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          minHeight: 36,
+          fontSize: 13,
+          fontWeight: 600,
+          cursor: "pointer",
+        }}
+      >
+        <span>Compare with normal GPS</span>
         <input
           type="checkbox"
           checked={showNaiveOverlay}
           onChange={(e) => setShowNaiveOverlay(e.target.checked)}
-          style={{ accentColor: "#9a2c20" }}
+          style={{ width: 18, height: 18, accentColor: "#9a2c20" }}
         />
       </label>
 
+      {/* Simulated Patrol Alert Card */}
       <div className="glass-well" style={{ padding: "8px 10px" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700 }}>
-            <Shield size={14} color="#2c5e4f" /> Police Ping #A9F2
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 700 }}>
+            <Shield size={14} color="#2c5e4f" aria-hidden="true" />
+            Simulated Patrol Alert
           </span>
           <button
             type="button"
             className={`btn ${policePing ? "btn-primary" : ""}`}
-            style={{ padding: "3px 10px", fontSize: 11, borderRadius: 999 }}
+            style={{ padding: "4px 12px", fontSize: 12, borderRadius: 999 }}
             onClick={() => setPolicePing(!policePing)}
             aria-pressed={policePing}
           >
             {policePing ? "ON" : "OFF"}
           </button>
         </div>
-        <div style={{ marginTop: 4 }}>
+        <div style={{ marginTop: 6 }}>
           {policePing ? (
-            <span className="badge-simulated">SIMULATED Active (#A9F2 · 0B PII)</span>
+            <span className="badge-simulated">SIMULATED · Patrol #A9F2 · 0B PII</span>
           ) : (
-            <span style={{ fontSize: 10.5, color: "var(--text-secondary)" }}>
-              Inactive — local routing only
+            <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+              Off — private routing on your device only
             </span>
           )}
         </div>
       </div>
 
-      <button
-        type="button"
-        className="btn btn-ink"
-        onClick={onOpenSteps}
-        style={{ width: "100%", borderRadius: 12, padding: "10px 14px", marginTop: "auto" }}
-      >
-        <ListOrdered size={14} /> View Step-by-Step Route Itinerary
-      </button>
+      <div aria-live="polite" style={{ fontSize: 12, color: "var(--text-muted)" }}>
+        {loadingSim
+          ? "Updating routes…"
+          : kpis
+            ? `${reachedWards} of ${totalWards} neighborhoods connected · ${Math.round(kpis.effective_er_min)} min hospital trip`
+            : "Ready"}
+      </div>
+
+      <div style={{ marginTop: "auto", paddingTop: 4, flexShrink: 0 }}>
+        <button
+          type="button"
+          className="btn btn-ink"
+          onClick={onOpenSteps}
+          style={{ width: "100%", borderRadius: 12, padding: "10px 14px" }}
+        >
+          <ListOrdered size={15} aria-hidden="true" /> See Turn-by-Turn Steps
+        </button>
+      </div>
     </aside>
   );
 };

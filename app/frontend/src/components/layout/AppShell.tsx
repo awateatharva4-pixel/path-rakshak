@@ -1,5 +1,5 @@
-import React from "react";
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import React, { useEffect, useRef, useState } from "react";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Activity,
   AlertTriangle,
@@ -7,13 +7,16 @@ import {
   Building2,
   Home,
   Map as MapIcon,
+  MoreHorizontal,
   RefreshCw,
   Settings,
   Shield,
   Siren,
+  SlidersHorizontal,
 } from "lucide-react";
 import { useApp } from "../../state/AppContext";
 import type { CityId } from "../../types/api";
+import { cityPlainName } from "../../utils/plainLabels";
 import { InjectFaultModal } from "../modals/InjectFaultModal";
 
 export const AppShell: React.FC = () => {
@@ -27,22 +30,84 @@ export const AppShell: React.FC = () => {
     ephemeralNonce,
     rotateNonce,
     policePing,
+    engineerView,
+    setEngineerView,
     baseMap,
     openFaultModal,
     refreshAll,
   } = useApp();
   const navigate = useNavigate();
+  const location = useLocation();
+
+  const currentRouteKey = `${location.pathname}${location.search}`;
+  const [moreOpenForRoute, setMoreOpenForRoute] = useState<string | null>(null);
+  const moreOpen = moreOpenForRoute === currentRouteKey;
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(max-width: 900px)").matches
+      : false
+  );
+
+  const morePopoverRef = useRef<HTMLDivElement | null>(null);
+  const moreTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(max-width: 900px)");
+    const onChange = (e: MediaQueryListEvent) => setIsMobile(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  // Close mobile More popover on Escape or outside click
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMoreOpenForRoute(null);
+        moreTriggerRef.current?.focus();
+      }
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (morePopoverRef.current?.contains(target)) return;
+      if (moreTriggerRef.current?.contains(target)) return;
+      setMoreOpenForRoute(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [moreOpen]);
 
   const activeFaultCount = baseMap?.active_faults.length ?? 0;
   const availableCities = cities.filter((c) => c.available);
 
-  const statusText = !health
-    ? "Connecting..."
+  const statusLabel = !health
+    ? "Connecting…"
     : forceMock
-      ? "Offline Mock (Forced)"
+      ? engineerView
+        ? "forceMock=true · local snapshot"
+        : "Practice Mode"
       : isOfflineMock
-        ? "Offline Snapshot"
-        : `API Online · ${health.rss_mb} MB`;
+        ? engineerView
+          ? "API unreachable · bundled snapshot"
+          : "Saved Offline Map"
+        : engineerView
+          ? `FastAPI online · ${health.rss_mb} MB RSS`
+          : "Live";
+
+  const statusDotColor = !health
+    ? "var(--text-muted)"
+    : forceMock || isOfflineMock
+      ? "var(--accent-amber)"
+      : "var(--accent-sage)";
+
+  const moreRouteActive =
+    location.pathname === "/benchmarks" || location.pathname === "/settings";
 
   return (
     <div className="shell-root">
@@ -53,7 +118,7 @@ export const AppShell: React.FC = () => {
       <header className="topbar">
         <div className="topbar-left">
           <NavLink to="/" className="brand-link" aria-label="Path Rakshak Home">
-            <Shield size={18} color="#2d6a4f" />
+            <Shield size={18} color="var(--accent-sage)" aria-hidden="true" />
             <span className="serif-title">Path Rakshak</span>
           </NavLink>
 
@@ -61,60 +126,107 @@ export const AppShell: React.FC = () => {
             aria-label="Active city dataset"
             value={cityId}
             onChange={(e) => setCityId(e.target.value as CityId)}
-            className="pill"
-            style={{ cursor: "pointer", padding: "4px 10px" }}
+            className="pill topbar-city-select"
+            style={{ cursor: "pointer", padding: "5px 10px", minHeight: 36, fontSize: 12 }}
           >
             {availableCities.length === 0 ? (
-              <option value={cityId}>{baseMap?.display_name ?? cityId}</option>
+              <option value={cityId}>{cityPlainName(cityId, baseMap?.display_name)}</option>
             ) : (
               availableCities.map((c) => (
                 <option key={c.city_id} value={c.city_id}>
-                  {c.display_name}
+                  {cityPlainName(c.city_id, c.display_name)}
                 </option>
               ))
             )}
           </select>
 
-          <span className="pill">{statusText}</span>
+          <span
+            className="pill topbar-hide-mobile"
+            role="status"
+            aria-label={`Connection status: ${statusLabel}`}
+            title={statusLabel}
+            style={{ minHeight: 36, fontSize: 12 }}
+          >
+            <span
+              aria-hidden="true"
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: "999px",
+                background: statusDotColor,
+                display: "inline-block",
+                flexShrink: 0,
+              }}
+            />
+            <span>{statusLabel}</span>
+          </span>
         </div>
 
         <div className="topbar-right">
-          <span className="pill mono" title="Zero-PII Ephemeral Session Token">
-            {ephemeralNonce.slice(0, 12)}… · 0B PII
-            <button
-              type="button"
-              onClick={rotateNonce}
-              aria-label="Regenerate ephemeral session token"
-              style={{
-                border: "none",
-                background: "transparent",
-                cursor: "pointer",
-                padding: 0,
-                display: "inline-flex",
-              }}
+          <button
+            type="button"
+            onClick={() => setEngineerView(!engineerView)}
+            aria-pressed={engineerView}
+            className="btn topbar-hide-mobile"
+            style={{
+              borderRadius: 999,
+              minHeight: 36,
+              padding: "5px 12px",
+              fontSize: 12,
+              background: engineerView ? "var(--accent-sage-soft)" : "var(--bg-surface)",
+              color: engineerView ? "var(--accent-sage)" : "var(--text-secondary)",
+              borderColor: engineerView ? "var(--accent-sage)" : "var(--border-strong)",
+            }}
+          >
+            <SlidersHorizontal size={13} aria-hidden="true" />
+            Engineer View
+          </button>
+
+          {engineerView ? (
+            <span
+              className="pill mono topbar-hide-mobile"
+              title={`Zero-PII Ephemeral Session Token: ${ephemeralNonce}`}
+              style={{ minHeight: 36, padding: "2px 6px 2px 10px", fontSize: 12 }}
             >
-              <RefreshCw size={12} />
-            </button>
-          </span>
+              <span>{ephemeralNonce.slice(0, 10)}… · 0B PII</span>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={rotateNonce}
+                aria-label="Rotate ephemeral session token"
+                title="Rotate ephemeral session token"
+              >
+                <RefreshCw size={14} aria-hidden="true" />
+              </button>
+            </span>
+          ) : (
+            <span
+              className="pill topbar-hide-mobile"
+              title="No account, no tracking, zero persistent personal data"
+              style={{ minHeight: 36, fontSize: 12 }}
+            >
+              Private · No Sign-In
+            </span>
+          )}
 
           <button
             type="button"
             className="btn"
             onClick={() => navigate("/console?sos=1")}
-            aria-label="Nearest Emergency Room SOS"
+            aria-label="Nearest Hospital"
           >
-            <Siren size={14} color="#c2410c" />
-            Nearest ER SOS
+            <Siren size={14} color="var(--accent-danger)" aria-hidden="true" />
+            {isMobile ? "ER" : "Nearest Hospital"}
           </button>
 
           <button
             type="button"
             className="btn btn-danger"
             onClick={() => openFaultModal()}
-            aria-label="Flag Hazard"
+            aria-label="Report Road Hazard"
           >
-            <AlertTriangle size={14} />
-            + Flag Hazard
+            <AlertTriangle size={14} aria-hidden="true" />
+            {isMobile ? "+ Report" : "+ Report Road"}
           </button>
         </div>
       </header>
@@ -123,17 +235,17 @@ export const AppShell: React.FC = () => {
         <div className="offline-banner" role="status">
           <span>
             {forceMock
-              ? "Offline Mock Mode forced in Settings — using local stateful snapshot."
-              : "Backend unreachable — running on local snapshot."}
+              ? "Practice Mode is on — exploring saved offline map without connecting to the live server."
+              : "Live server unavailable — exploring saved offline map."}
           </span>
           {!forceMock && (
             <button
               type="button"
               className="btn"
-              style={{ padding: "3px 10px", fontSize: 11 }}
+              style={{ minHeight: 36, padding: "5px 12px", fontSize: 13 }}
               onClick={() => void refreshAll()}
             >
-              Retry
+              Retry Live Server
             </button>
           )}
         </div>
@@ -146,7 +258,7 @@ export const AppShell: React.FC = () => {
             className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
           >
             <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <MapIcon size={15} /> Recovery Map
+              <MapIcon size={15} aria-hidden="true" /> Map
             </span>
           </NavLink>
 
@@ -155,9 +267,9 @@ export const AppShell: React.FC = () => {
             className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
           >
             <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <AlertTriangle size={15} /> Fault Guard
+              <AlertTriangle size={15} aria-hidden="true" /> Reports
             </span>
-            <span className="pill" style={{ padding: "1px 7px", fontSize: 11 }}>
+            <span className="pill" style={{ padding: "1px 8px", fontSize: 12 }}>
               {activeFaultCount}
             </span>
           </NavLink>
@@ -167,15 +279,15 @@ export const AppShell: React.FC = () => {
             className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
           >
             <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <Shield size={15} /> Night Safety
+              <Shield size={15} aria-hidden="true" /> Safety
             </span>
             <span
               className="pill"
               style={{
-                padding: "1px 7px",
-                fontSize: 10,
-                background: policePing ? "#e6f2ec" : undefined,
-                color: policePing ? "#2d6a4f" : undefined,
+                padding: "1px 8px",
+                fontSize: 12,
+                background: policePing ? "var(--accent-sage-soft)" : undefined,
+                color: policePing ? "var(--accent-sage)" : undefined,
               }}
             >
               {policePing ? "ON" : "OFF"}
@@ -187,7 +299,7 @@ export const AppShell: React.FC = () => {
             className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
           >
             <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <Building2 size={15} /> Planner &amp; EMS
+              <Building2 size={15} aria-hidden="true" /> Repairs
             </span>
           </NavLink>
 
@@ -196,9 +308,9 @@ export const AppShell: React.FC = () => {
             className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
           >
             <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <BarChart3 size={15} /> Benchmarks
+              <BarChart3 size={15} aria-hidden="true" /> Proof
             </span>
-            <Activity size={13} />
+            <Activity size={13} aria-hidden="true" />
           </NavLink>
 
           <div className="nav-spacer" />
@@ -208,7 +320,7 @@ export const AppShell: React.FC = () => {
             className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
           >
             <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <Settings size={15} /> Settings
+              <Settings size={15} aria-hidden="true" /> Settings
             </span>
           </NavLink>
         </nav>
@@ -218,37 +330,110 @@ export const AppShell: React.FC = () => {
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation Bar (<= 900px) with all 7 pages */}
+      {/* Mobile 5-Tab Bottom Navigation Bar (<= 900px) */}
       <nav className="mobile-bottom-nav" aria-label="Mobile Navigation">
-        <NavLink to="/" end className={({ isActive }) => `mobile-nav-item ${isActive ? "active" : ""}`}>
-          <Home size={16} />
-          <span>Home</span>
-        </NavLink>
-        <NavLink to="/console" className={({ isActive }) => `mobile-nav-item ${isActive ? "active" : ""}`}>
-          <MapIcon size={16} />
+        <NavLink
+          to="/console"
+          className={({ isActive }) => `mobile-nav-item ${isActive ? "active" : ""}`}
+        >
+          <MapIcon size={17} aria-hidden="true" />
           <span>Map</span>
         </NavLink>
-        <NavLink to="/reports" className={({ isActive }) => `mobile-nav-item ${isActive ? "active" : ""}`}>
-          <AlertTriangle size={16} />
-          <span>Guard</span>
+        <NavLink
+          to="/reports"
+          className={({ isActive }) => `mobile-nav-item ${isActive ? "active" : ""}`}
+        >
+          <AlertTriangle size={17} aria-hidden="true" />
+          <span>Reports</span>
         </NavLink>
-        <NavLink to="/safety" className={({ isActive }) => `mobile-nav-item ${isActive ? "active" : ""}`}>
-          <Shield size={16} />
+        <NavLink
+          to="/safety"
+          className={({ isActive }) => `mobile-nav-item ${isActive ? "active" : ""}`}
+        >
+          <Shield size={17} aria-hidden="true" />
           <span>Safety</span>
         </NavLink>
-        <NavLink to="/planner" className={({ isActive }) => `mobile-nav-item ${isActive ? "active" : ""}`}>
-          <Building2 size={16} />
-          <span>Planner</span>
+        <NavLink
+          to="/planner"
+          className={({ isActive }) => `mobile-nav-item ${isActive ? "active" : ""}`}
+        >
+          <Building2 size={17} aria-hidden="true" />
+          <span>Repairs</span>
         </NavLink>
-        <NavLink to="/benchmarks" className={({ isActive }) => `mobile-nav-item ${isActive ? "active" : ""}`}>
-          <BarChart3 size={16} />
-          <span>Bench</span>
-        </NavLink>
-        <NavLink to="/settings" className={({ isActive }) => `mobile-nav-item ${isActive ? "active" : ""}`}>
-          <Settings size={16} />
-          <span>Setup</span>
-        </NavLink>
+        <button
+          ref={moreTriggerRef}
+          type="button"
+          className={`mobile-nav-item ${moreOpen || moreRouteActive ? "active" : ""}`}
+          onClick={() => setMoreOpenForRoute(moreOpen ? null : currentRouteKey)}
+          aria-expanded={moreOpen}
+          aria-haspopup="menu"
+          aria-controls="mobile-more-popover"
+        >
+          <MoreHorizontal size={17} aria-hidden="true" />
+          <span>More</span>
+        </button>
       </nav>
+
+      {moreOpen && (
+        <div
+          id="mobile-more-popover"
+          ref={morePopoverRef}
+          role="menu"
+          aria-label="More pages and options"
+          className="mobile-more-popover frosted-panel"
+        >
+          <NavLink
+            to="/benchmarks"
+            role="menuitem"
+            className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
+          >
+            <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <BarChart3 size={15} aria-hidden="true" /> Proof
+            </span>
+          </NavLink>
+          <NavLink
+            to="/settings"
+            role="menuitem"
+            className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
+          >
+            <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <Settings size={15} aria-hidden="true" /> Settings
+            </span>
+          </NavLink>
+          <NavLink
+            to="/"
+            end
+            role="menuitem"
+            className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
+          >
+            <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <Home size={15} aria-hidden="true" /> Home
+            </span>
+          </NavLink>
+          <button
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={engineerView}
+            className="nav-item"
+            style={{
+              width: "100%",
+              border: "none",
+              background: engineerView ? "var(--accent-sage-soft)" : "transparent",
+              color: engineerView ? "var(--accent-sage)" : "var(--text-secondary)",
+              cursor: "pointer",
+              fontFamily: "inherit",
+            }}
+            onClick={() => setEngineerView(!engineerView)}
+          >
+            <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <SlidersHorizontal size={15} aria-hidden="true" /> Engineer View
+            </span>
+            <span style={{ fontSize: 12, fontWeight: 700 }}>
+              {engineerView ? "ON" : "OFF"}
+            </span>
+          </button>
+        </div>
+      )}
 
       <InjectFaultModal />
     </div>
