@@ -3,16 +3,15 @@
 from __future__ import annotations
 
 import argparse
-from array import array
 import gzip
 import heapq
 import json
 import math
-from pathlib import Path
 import sqlite3
 import struct
 import sys
-from typing import Dict, List, Set, Tuple
+from array import array
+from pathlib import Path
 
 from db_schema import PRCSR_MAGIC, PRCSR_VERSION, feed_group_for_mode
 
@@ -23,19 +22,19 @@ TRANSIT_SOURCE_PREFIXES = ("GTFS_RIDE_", "GTFS_XFER_", "OSM_BUS_LINK_")
 FAKE_TRANSIT_SOURCES = {"official_gis", "osm_tag"}
 
 
-def _tarjan_largest_scc(num_nodes: int, adj: List[List[int]]) -> Tuple[int, Set[int]]:
+def _tarjan_largest_scc(num_nodes: int, adj: list[list[int]]) -> tuple[int, set[int]]:
     """Iterative Tarjan SCC finder returning (largest_size, largest_component_nodes)."""
     index_counter = 0
     indices = [-1] * num_nodes
     lowlink = [0] * num_nodes
     on_stack = [False] * num_nodes
-    tarjan_stack: List[int] = []
-    components: List[List[int]] = []
+    tarjan_stack: list[int] = []
+    components: list[list[int]] = []
 
     for start in range(num_nodes):
         if indices[start] != -1:
             continue
-        call_stack: List[Tuple[int, int]] = [(start, 0)]
+        call_stack: list[tuple[int, int]] = [(start, 0)]
         indices[start] = lowlink[start] = index_counter
         index_counter += 1
         tarjan_stack.append(start)
@@ -62,7 +61,7 @@ def _tarjan_largest_scc(num_nodes: int, adj: List[List[int]]) -> Tuple[int, Set[
                     if lowlink[v] < lowlink[parent]:
                         lowlink[parent] = lowlink[v]
                 if lowlink[v] == indices[v]:
-                    comp: List[int] = []
+                    comp: list[int] = []
                     while True:
                         w = tarjan_stack.pop()
                         on_stack[w] = False
@@ -199,8 +198,8 @@ def _csr_can_reach(csr: dict, src: int, dst: int, severity_pct: float, restored_
 
 def _csr_avg_travel_for_gate(
     csr: dict,
-    ward_nodes: List[int],
-    poi_groups: Dict[str, List[int]],
+    ward_nodes: list[int],
+    poi_groups: dict[str, list[int]],
     gate_state: str,
     severity_pct: float = 0.0,
 ) -> float:
@@ -213,7 +212,7 @@ def _csr_avg_travel_for_gate(
     count = 0
     for p_nodes in poi_groups.values():
         dist = [math.inf] * N
-        pq: List[Tuple[float, int]] = []
+        pq: list[tuple[float, int]] = []
         for p in p_nodes:
             dist[p] = 0.0
             pq.append((0.0, p))
@@ -360,7 +359,7 @@ def validate_city(city_dir: Path) -> dict:
     repair_id_by_idx[0] = None
 
     prev_key = None
-    seen_eids: Set[str] = set()
+    seen_eids: set[str] = set()
     for u in range(n_cnt):
         for edge_idx in range(csr["offsets"][u], csr["offsets"][u + 1]):
             (
@@ -426,8 +425,8 @@ def validate_city(city_dir: Path) -> dict:
 
     # Check SCC & POI/Ward connectivity on full_gtfs and osm_bus_fallback
     def check_scc(skip_group: int, label: str) -> float:
-        adj_active: List[List[int]] = [[] for _ in range(n_cnt)]
-        active_nodes: Set[int] = set()
+        adj_active: list[list[int]] = [[] for _ in range(n_cnt)]
+        active_nodes: set[int] = set()
         for u in range(n_cnt):
             for idx in range(csr["offsets"][u], csr["offsets"][u + 1]):
                 if csr["feed_group"][idx] == skip_group:
@@ -450,13 +449,13 @@ def validate_city(city_dir: Path) -> dict:
 
     # Verify dynamic 5-of-5 gate alters network performance (CLEAR <= CAUTION <= EDGE_BLOCK across disruption tiers)
     w_nodes = [w[1] for w in wards]
-    poi_groups: Dict[str, List[int]] = {}
+    poi_groups: dict[str, list[int]] = {}
     for _, ptype, pnode in pois:
         poi_groups.setdefault(str(ptype), []).append(int(pnode))
     road_indices = [i for i in range(e_cnt) if csr["is_road_flags"][i]]
     road_total = max(len(road_indices), 1)
-    achieved_road_cut_pct: Dict[str, float] = {}
-    dynamic_gate_deltas: Dict[str, float] = {}
+    achieved_road_cut_pct: dict[str, float] = {}
+    dynamic_gate_deltas: dict[str, float] = {}
     best_delta = 0.0
     for sev_test in (0.0, 10.3, 27.6, 44.8):
         cut_cnt = sum(1 for i in road_indices if csr["cut_thresholds"][i] <= sev_test + 1e-9)

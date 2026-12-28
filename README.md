@@ -76,14 +76,21 @@ flowchart LR
 Zero heavy GIS/scientific libraries (`numpy`, `pandas`, `scipy`, `osmnx`, `geopandas`, `shapely`) are required at runtime — only `fastapi`, `pydantic`, and `uvicorn`.
 
 ```powershell
-# From repository root (e:\atharva\INCURSION_2027)
+# From repository root (<repo-root>)
 python -m pip install -r app/backend/requirements.txt
 python -m uvicorn app.backend.main:app --host 127.0.0.1 --port 8000 --workers 1
 ```
 
 - Health check: `http://127.0.0.1:8000/health` (alias: `/api/health`)
 - Interactive OpenAPI docs: `http://127.0.0.1:8000/docs`
-- Contract SSOT: [API_CONTRACT.md](API_CONTRACT.md) · [openapi.json](app/backend/contracts/openapi.json) · [api.generated.ts](app/backend/contracts/api.generated.ts)
+- Contract SSOT: [API_CONTRACT.md](API_CONTRACT.md) · [openapi.json](app/backend/contracts/openapi.json) · [api.generated.ts](app/frontend/src/types/api.generated.ts)
+
+### Dev Quality Checks & Portability (Offline Dev/CI Only)
+Dev/lint tools (`ruff`, `pytest`, `pytest-cov`, `vulture`, `deptry`, `pre-commit`) live strictly in [requirements-dev.txt](requirements-dev.txt) and are **never** installed in the Render runtime image.
+- **Prerequisites probe:** `.\scripts\check_prereqs.ps1` (Windows PowerShell) or `./scripts/check_prereqs.sh` (Linux/macOS)
+- **OpenAPI SSOT check:** `python scripts/check_openapi_sync.py --check`
+- **Backend checks:** `ruff check app/backend app/baker app/tests` · `pytest --cov=app/backend app/tests`
+- **Frontend checks:** `npm --prefix app/frontend run typecheck` · `npm --prefix app/frontend run lint` · `npm --prefix app/frontend run build` *(use `npm.cmd` on Windows if `npm.ps1` is blocked by ExecutionPolicy)*
 
 ### 2. Local Frontend (Node.js `20+`)
 Vite proxies `/api` and `/health` to `http://127.0.0.1:8000` automatically during dev (`vite.config.ts`). Copy `.env.example` only if deploying the frontend to a separate origin (e.g., Vercel).

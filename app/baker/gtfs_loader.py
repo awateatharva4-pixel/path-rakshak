@@ -6,20 +6,19 @@ import csv
 import io
 import json
 import math
-from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Set, Tuple
 import zipfile
+from collections.abc import Sequence
+from pathlib import Path
 
 import numpy as np
-from scipy.spatial import cKDTree
-
 from db_schema import CorridorRecord, EdgeInput, NodeRecord
 from osm_extractor import haversine_m
+from scipy.spatial import cKDTree
 
 RAIL_METRO_ROUTE_TYPES = {"0", "1", "2", "12"}
 
 
-def _time_to_sec(t_str: str) -> Optional[int]:
+def _time_to_sec(t_str: str) -> int | None:
     parts = t_str.strip().split(":")
     if len(parts) != 3:
         return None
@@ -29,7 +28,7 @@ def _time_to_sec(t_str: str) -> Optional[int]:
         return None
 
 
-def _is_peak_sec(sec: Optional[int]) -> bool:
+def _is_peak_sec(sec: int | None) -> bool:
     if sec is None:
         return False
     return (8 * 3600 <= sec <= 11 * 3600) or (18 * 3600 <= sec <= 21 * 3600)
@@ -37,22 +36,22 @@ def _is_peak_sec(sec: Optional[int]) -> bool:
 
 def _load_gtfs_zip_peak_segments(
     zip_path: Path,
-    bbox: Tuple[float, float, float, float],
+    bbox: tuple[float, float, float, float],
     tag_prefix: str,
-) -> Tuple[
-    Dict[str, dict],
-    Dict[Tuple[str, str], List[float]],
-    Dict[str, int],
-    Dict[Tuple[str, str], Dict[str, int]],
+) -> tuple[
+    dict[str, dict],
+    dict[tuple[str, str], list[float]],
+    dict[str, int],
+    dict[tuple[str, str], dict[str, int]],
 ]:
     """Stream stops & weekday peak stop_times (08:00-11:00 & 18:00-21:00) into compact hub pairs."""
     min_lon, min_lat, max_lon, max_lat = bbox
-    stops_in_box: Dict[str, dict] = {}
-    trip_to_route: Dict[str, str] = {}
-    trip_to_service: Dict[str, str] = {}
-    metro_routes: Set[str] = set()
-    route_labels: Dict[str, str] = {}
-    weekday_services: Set[str] = set()
+    stops_in_box: dict[str, dict] = {}
+    trip_to_route: dict[str, str] = {}
+    trip_to_service: dict[str, str] = {}
+    metro_routes: set[str] = set()
+    route_labels: dict[str, str] = {}
+    weekday_services: set[str] = set()
 
     with zipfile.ZipFile(zip_path) as zf:
         names = set(zf.namelist())
@@ -119,7 +118,7 @@ def _load_gtfs_zip_peak_segments(
                 trip_to_service[tid] = svc_id or "default"
 
         # Aggregate consecutive stop pairs seen within peak windows per trip
-        trip_stops: Dict[str, List[Tuple[int, str, int]]] = {}
+        trip_stops: dict[str, list[tuple[int, str, int]]] = {}
         with zf.open("stop_times.txt") as fp:
             for row in csv.DictReader(io.TextIOWrapper(fp, encoding="utf-8-sig")):
                 raw_sid = row.get("stop_id", "")
@@ -140,9 +139,9 @@ def _load_gtfs_zip_peak_segments(
                     s_entry["is_metro"] = True
                 trip_stops.setdefault(tid, []).append((seq, raw_sid, int(t_sec)))
 
-    pair_times: Dict[Tuple[str, str], List[float]] = {}
-    pair_routes: Dict[Tuple[str, str], Dict[str, int]] = {}
-    stop_freq: Dict[str, int] = {}
+    pair_times: dict[tuple[str, str], list[float]] = {}
+    pair_routes: dict[tuple[str, str], dict[str, int]] = {}
+    stop_freq: dict[str, int] = {}
     for tid, seq_list in trip_stops.items():
         if len(seq_list) < 2:
             continue
@@ -162,7 +161,7 @@ def _load_gtfs_zip_peak_segments(
             stop_freq[ida] = stop_freq.get(ida, 0) + 1
             stop_freq[idb] = stop_freq.get(idb, 0) + 1
 
-    out_stops: Dict[str, dict] = {}
+    out_stops: dict[str, dict] = {}
     for v in stops_in_box.values():
         if v["peak_hits"] > 0:
             n_svc = max(len(v["services_seen"]), 1)
@@ -174,17 +173,17 @@ def _load_gtfs_zip_peak_segments(
 
 
 def build_transit_layers(
-    gtfs_zips: Sequence[Tuple[Path, str]],
-    bbox: Tuple[float, float, float, float],
+    gtfs_zips: Sequence[tuple[Path, str]],
+    bbox: tuple[float, float, float, float],
     osm_bus_stops: Sequence[dict],
     scc_road_nodes: Sequence[NodeRecord],
     next_node_idx: int,
     next_corridor_idx: int,
     max_bus_hubs: int = 180,
-    preferred_snap_nodes: Optional[Sequence[NodeRecord]] = None,
+    preferred_snap_nodes: Sequence[NodeRecord] | None = None,
     osm_bus_routes: Sequence[Sequence[int]] = (),
-    road_lit_by_node: Optional[Dict[int, Tuple[int, str]]] = None,
-) -> Tuple[List[NodeRecord], List[CorridorRecord], List[EdgeInput]]:
+    road_lit_by_node: dict[int, tuple[int, str]] | None = None,
+) -> tuple[list[NodeRecord], list[CorridorRecord], list[EdgeInput]]:
     """
     Build clean Full-GTFS transit hubs/rides/transfers + Tier-2 OSM route=bus fallback edges.
     """
@@ -199,7 +198,7 @@ def build_transit_layers(
         else None
     )
 
-    def snap_to_road(lon: float, lat: float, pref_max_m: float = 850.0) -> Tuple[int, float]:
+    def snap_to_road(lon: float, lat: float, pref_max_m: float = 850.0) -> tuple[int, float]:
         q = [lon * cos_lat * 111320.0, lat * 111320.0]
         if dry_tree is not None:
             d_dry, pos_dry = dry_tree.query(q)
@@ -208,15 +207,15 @@ def build_transit_layers(
         d_m, pos = road_tree.query(q)
         return int(scc_road_nodes[int(pos)].node_idx), float(d_m)
 
-    def access_lit_info(road_nidx: int) -> Tuple[int, str]:
+    def access_lit_info(road_nidx: int) -> tuple[int, str]:
         if road_lit_by_node and road_nidx in road_lit_by_node:
             return road_lit_by_node[road_nidx]
         return 1, "highway_proxy"
 
-    new_nodes: List[NodeRecord] = []
-    new_corridors: List[CorridorRecord] = []
-    new_edges: List[EdgeInput] = []
-    seen_eids: Set[str] = set()
+    new_nodes: list[NodeRecord] = []
+    new_corridors: list[CorridorRecord] = []
+    new_edges: list[EdgeInput] = []
+    seen_eids: set[str] = set()
     cur_nidx = next_node_idx
     cur_cidx = next_corridor_idx
 
@@ -225,13 +224,13 @@ def build_transit_layers(
         display_name: str,
         u_idx: int,
         v_idx: int,
-        coords: List[List[float]],
+        coords: list[list[float]],
         solver_mode: str,
         base_time_min: float,
         capacity: float,
         bidirectional: bool = True,
         lit_val: int = 1,
-        lit_src: Optional[str] = None,
+        lit_src: str | None = None,
     ) -> None:
         nonlocal cur_cidx
         if u_idx == v_idx:
@@ -274,9 +273,9 @@ def build_transit_layers(
             )
 
     # --- 1. Full GTFS (Clustered Bus hubs + Rail/Metro stations via route_type) ---
-    all_stops: Dict[str, dict] = {}
-    all_pairs: Dict[Tuple[str, str], List[float]] = {}
-    all_pair_routes: Dict[Tuple[str, str], Dict[str, int]] = {}
+    all_stops: dict[str, dict] = {}
+    all_pairs: dict[tuple[str, str], list[float]] = {}
+    all_pair_routes: dict[tuple[str, str], dict[str, int]] = {}
     for zpath, prefix in gtfs_zips:
         if not zpath.exists():
             continue
@@ -292,8 +291,8 @@ def build_transit_layers(
     metro_stops = [s for s in all_stops.values() if s.get("is_metro")]
     bus_stops_sorted = sorted((s for s in all_stops.values() if not s.get("is_metro")), key=lambda x: -x["daily_peak_hits"])
 
-    kept_metro_hubs: List[dict] = list(metro_stops)
-    kept_bus_hubs: List[dict] = []
+    kept_metro_hubs: list[dict] = list(metro_stops)
+    kept_bus_hubs: list[dict] = []
     for s in bus_stops_sorted:
         if len(kept_bus_hubs) >= max_bus_hubs:
             break
@@ -301,7 +300,7 @@ def build_transit_layers(
             continue
         kept_bus_hubs.append(s)
 
-    kept_hubs: List[dict] = kept_metro_hubs + kept_bus_hubs
+    kept_hubs: list[dict] = kept_metro_hubs + kept_bus_hubs
 
     # Separate KD-trees so Bus stops never snap onto Metro stations & vice versa
     metro_tree = (
@@ -314,7 +313,7 @@ def build_transit_layers(
         if kept_bus_hubs
         else None
     )
-    stop_to_hub: Dict[str, dict] = {}
+    stop_to_hub: dict[str, dict] = {}
     for sid, s in all_stops.items():
         q = [s["lon"] * cos_lat * 111320.0, s["lat"] * 111320.0]
         if s.get("is_metro") and metro_tree is not None:
@@ -327,9 +326,9 @@ def build_transit_layers(
             _, idx = metro_tree.query(q)
             stop_to_hub[sid] = kept_metro_hubs[int(idx)]
 
-    hub_node_idx: Dict[str, int] = {}
-    hub_by_id: Dict[str, dict] = {h["id"]: h for h in kept_hubs}
-    node_coord_by_idx: Dict[int, Tuple[float, float]] = {n.node_idx: (n.lon, n.lat) for n in scc_road_nodes}
+    hub_node_idx: dict[str, int] = {}
+    hub_by_id: dict[str, dict] = {h["id"]: h for h in kept_hubs}
+    node_coord_by_idx: dict[int, tuple[float, float]] = {n.node_idx: (n.lon, n.lat) for n in scc_road_nodes}
 
     for i, h in enumerate(kept_hubs):
         is_m = bool(h.get("is_metro"))
@@ -362,8 +361,8 @@ def build_transit_layers(
         new_edges.append(EdgeInput(f"galg_{i}", cid, nrec.node_idx, road_nidx, "gtfs_alight", 1.0, 860.0, lit_val, 1, 0, 999.0, 0, None, None))
 
     # Aggregate GTFS ride segments between kept hubs
-    hub_pair_times: Dict[Tuple[str, str], List[float]] = {}
-    hub_pair_routes: Dict[Tuple[str, str], Dict[str, int]] = {}
+    hub_pair_times: dict[tuple[str, str], list[float]] = {}
+    hub_pair_routes: dict[tuple[str, str], dict[str, int]] = {}
     for (sa, sb), dts in all_pairs.items():
         ha = stop_to_hub.get(sa)
         hb = stop_to_hub.get(sb)
@@ -382,7 +381,7 @@ def build_transit_layers(
                 rc_dst[rlbl] = rc_dst.get(rlbl, 0) + cnt
 
     sorted_pairs = sorted(hub_pair_times.items(), key=lambda kv: -len(kv[1]))
-    seen_hub_links: Set[Tuple[int, int]] = set()
+    seen_hub_links: set[tuple[int, int]] = set()
     ride_cnt = 0
     for (hid_a, hid_b), dts in sorted_pairs:
         if ride_cnt >= 1400:
@@ -403,7 +402,7 @@ def build_transit_layers(
         ha = hub_by_id[hid_a]
         hb = hub_by_id[hid_b]
         mode_label = "Metro Link" if (ha.get("is_metro") and hb.get("is_metro")) else "Bus Link"
-        merged_rc: Dict[str, int] = dict(hub_pair_routes.get((hid_a, hid_b)) or {})
+        merged_rc: dict[str, int] = dict(hub_pair_routes.get((hid_a, hid_b)) or {})
         for rlbl, cnt in (hub_pair_routes.get((hid_b, hid_a)) or {}).items():
             merged_rc[rlbl] = merged_rc.get(rlbl, 0) + cnt
         if merged_rc:
@@ -461,7 +460,7 @@ def build_transit_layers(
                 xfer_cnt += 1
 
     # --- 2. Tier-2 OSM route=bus Fallback Network (using real route sequences first, then kNN) ---
-    fallback_hubs: List[dict] = []
+    fallback_hubs: list[dict] = []
     for bs in osm_bus_stops:
         if any(haversine_m(bs["lon"], bs["lat"], fh["lon"], fh["lat"]) < 650.0 for fh in fallback_hubs):
             continue
@@ -469,8 +468,8 @@ def build_transit_layers(
         if len(fallback_hubs) >= 95:
             break
 
-    fb_node_idx: Dict[int, int] = {}
-    fb_road_nidx: Dict[int, int] = {}
+    fb_node_idx: dict[int, int] = {}
+    fb_road_nidx: dict[int, int] = {}
     for i, fh in enumerate(fallback_hubs):
         road_nidx, dist_m = snap_to_road(fh["lon"], fh["lat"])
         if dist_m > 1200.0:
@@ -502,13 +501,13 @@ def build_transit_layers(
     if len(fb_indices) >= 2:
         fb_m = np.array([[fallback_hubs[i]["lon"] * cos_lat * 111320.0, fallback_hubs[i]["lat"] * 111320.0] for i in fb_indices], dtype=float)
         fb_tree = cKDTree(fb_m)
-        stop_id_to_fb_pos: Dict[int, int] = {}
+        stop_id_to_fb_pos: dict[int, int] = {}
         for bs in osm_bus_stops:
             _, p = fb_tree.query([bs["lon"] * cos_lat * 111320.0, bs["lat"] * 111320.0])
             stop_id_to_fb_pos[int(bs["id"])] = fb_indices[int(p)]
 
         bus_link_cnt = 0
-        seen_fb: Set[Tuple[int, int]] = set()
+        seen_fb: set[tuple[int, int]] = set()
 
         def emit_fb_link(idx_a: int, idx_b: int, max_km: float = 4.5) -> None:
             nonlocal bus_link_cnt
@@ -527,7 +526,7 @@ def build_transit_layers(
             t_min = max(1.6, d_km / 22.0 * 60.0)
             ra = fb_road_nidx.get(idx_a)
             rb = fb_road_nidx.get(idx_b)
-            lit_candidates: List[Tuple[int, str]] = []
+            lit_candidates: list[tuple[int, str]] = []
             if road_lit_by_node:
                 if ra is not None and ra in road_lit_by_node:
                     lit_candidates.append(road_lit_by_node[ra])

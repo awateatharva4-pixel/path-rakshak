@@ -2,17 +2,16 @@
 
 from __future__ import annotations
 
-from array import array
 import math
 import sqlite3
 import time
 import unittest
-from pathlib import Path
+from array import array
 
 from app.backend.config import DATA_DIR, DEFAULT_MSA_ITERS, DISCONNECTED_PENALTY_MIN
 from app.backend.csr_solver import (
-    FlowCache,
     GLOBAL_FLOW_CACHE,
+    FlowCache,
     benchmark_50k_csr_ms,
     effective_dynamic_gate_status,
     evaluate_city_msa,
@@ -386,7 +385,7 @@ class TestCsrParityAndSolver(unittest.TestCase):
             include_diagnostics=False,
             store_flow_cache=False,
         )
-        for got, exp in zip(cold_mswa["batch_weights"], (0.10, 0.20, 0.30, 0.40)):
+        for got, exp in zip(cold_mswa["batch_weights"], (0.10, 0.20, 0.30, 0.40), strict=True):
             self.assertAlmostEqual(got, exp, places=12)
 
         warm_classic = evaluate_city_msa(
@@ -403,7 +402,7 @@ class TestCsrParityAndSolver(unittest.TestCase):
             store_flow_cache=False,
         )
         self.assertAlmostEqual(sum(warm_classic["batch_weights"]), 1.0, places=12)
-        for got, exp in zip(warm_classic["batch_weights"], (0.5, 0.5)):
+        for got, exp in zip(warm_classic["batch_weights"], (0.5, 0.5), strict=True):
             self.assertAlmostEqual(got, exp, places=12)
 
         warm_mswa = evaluate_city_msa(
@@ -422,7 +421,7 @@ class TestCsrParityAndSolver(unittest.TestCase):
         self.assertIsInstance(warm_mswa["flows"], array)
         self.assertEqual(warm_mswa["flows"].typecode, "d")
         self.assertAlmostEqual(sum(warm_mswa["batch_weights"]), 1.0, places=12)
-        for got, exp in zip(warm_mswa["batch_weights"], (0.4, 0.6)):
+        for got, exp in zip(warm_mswa["batch_weights"], (0.4, 0.6), strict=True):
             self.assertAlmostEqual(got, exp, places=12)
 
     def test_10_fastest_roi_does_not_prune_non_step_free(self) -> None:

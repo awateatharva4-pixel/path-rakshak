@@ -5,17 +5,15 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-from pathlib import Path
 import shutil
 import tempfile
-from typing import Dict, List, Optional, Tuple
-
 import zipfile
+from pathlib import Path
 
 from bake_graph import bake_city
 
 
-def _is_valid_gtfs_zip(zip_path: Optional[Path]) -> bool:
+def _is_valid_gtfs_zip(zip_path: Path | None) -> bool:
     if not zip_path or not zip_path.exists() or not zip_path.is_file():
         return False
     try:
@@ -26,10 +24,10 @@ def _is_valid_gtfs_zip(zip_path: Optional[Path]) -> bool:
         return False
 
 
-def _edges_csv_to_overpass_json(edges_csv: Path, out_json: Path) -> Tuple[float, float, float, float]:
+def _edges_csv_to_overpass_json(edges_csv: Path, out_json: Path) -> tuple[float, float, float, float]:
     """Convert a generic edges CSV (u_lon,u_lat,v_lon,v_lat[,name,highway,lit,oneway,bridge]) into Overpass JSON."""
-    node_id_by_xy: Dict[Tuple[float, float], int] = {}
-    elements: List[dict] = []
+    node_id_by_xy: dict[tuple[float, float], int] = {}
+    elements: list[dict] = []
     next_nid = 1000000
     next_wid = 2000000
     min_x, min_y, max_x, max_y = 180.0, 90.0, -180.0, -90.0
@@ -46,7 +44,7 @@ def _edges_csv_to_overpass_json(edges_csv: Path, out_json: Path) -> Tuple[float,
             elements.append({"type": "node", "id": nid, "lon": k[0], "lat": k[1]})
         return node_id_by_xy[k]
 
-    ways: List[dict] = []
+    ways: list[dict] = []
     with edges_csv.open(encoding="utf-8-sig") as fp:
         for row in csv.DictReader(fp):
             u_lon = float(row.get("u_lon") or row["from_lon"])
@@ -113,10 +111,10 @@ def main() -> None:
     args = parser.parse_args()
 
     cfg_all = json.loads(args.config.read_text(encoding="utf-8")) if args.config.exists() else {"cities": {}}
-    cfg_override: Optional[dict] = None
-    inferred_bbox: Optional[Tuple[float, float, float, float]] = None
+    cfg_override: dict | None = None
+    inferred_bbox: tuple[float, float, float, float] | None = None
 
-    staging_tmp: Optional[tempfile.TemporaryDirectory] = None
+    staging_tmp: tempfile.TemporaryDirectory | None = None
     effective_raw = args.raw_dir
     try:
         if args.edges_csv and args.edges_csv.exists():

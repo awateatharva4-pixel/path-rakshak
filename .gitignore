@@ -3,6 +3,14 @@ __pycache__/
 *.py[cod]
 *.pyo
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage/
+htmlcov/
+.eslintcache
+*.bak
+.plan1_baseline/
 .venv/
 venv/
 *.egg-info/

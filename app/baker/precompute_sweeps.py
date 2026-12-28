@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import heapq
 import json
 import math
-from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
 
 from db_schema import EdgeInput, PoiRecord, RepairRecord, WardRecord
 
@@ -14,7 +15,7 @@ DISCONNECTED_PENALTY_MIN = 60.0
 MAX_BPR_RATIO = 2.5
 DARK_PENALTY_TIME_MULT = 4.0  # Split-invariant extra weight on dark edges (free-flow total = 5.0 * base_time_min)
 ROI_TOP_K_FULL_MSA = 5
-SEVERITY_TIERS: List[Tuple[int, float, str]] = [
+SEVERITY_TIERS: list[tuple[int, float, str]] = [
     (0, 0.0, "CLEAR"),
     (1, 10.3, "CAUTION"),
     (2, 27.6, "EDGE_BLOCK"),
@@ -28,26 +29,26 @@ class _CSRGraph:
 
     num_nodes: int
     num_edges: int
-    offsets: List[int]
-    targets: List[int]
-    eidx: List[int]
-    rev_offsets: List[int]
-    rev_u: List[int]
-    rev_eidx: List[int]
-    e_v: List[int]
-    base_t: List[float]
-    inv_cap: List[float]
-    alpha: List[float]
-    lit: List[int]
-    sf: List[int]
-    cut_tier: List[int]
-    cut_pct: List[float]
-    caution_tier: List[int]
-    feed_g: List[int]
-    rep_idx: List[int]
-    rep_id_to_idx: Dict[str, int]
-    dyn_gate: List[int]
-    dark_extra: List[float]
+    offsets: list[int]
+    targets: list[int]
+    eidx: list[int]
+    rev_offsets: list[int]
+    rev_u: list[int]
+    rev_eidx: list[int]
+    e_v: list[int]
+    base_t: list[float]
+    inv_cap: list[float]
+    alpha: list[float]
+    lit: list[int]
+    sf: list[int]
+    cut_tier: list[int]
+    cut_pct: list[float]
+    caution_tier: list[int]
+    feed_g: list[int]
+    rep_idx: list[int]
+    rep_id_to_idx: dict[str, int]
+    dyn_gate: list[int]
+    dark_extra: list[float]
 
 
 def build_csr_graph(num_nodes: int, edges: Sequence[EdgeInput]) -> _CSRGraph:
@@ -68,7 +69,7 @@ def build_csr_graph(num_nodes: int, edges: Sequence[EdgeInput]) -> _CSRGraph:
     rep_idx = [0] * num_edges
     dyn_gate = [0] * num_edges
     dark_extra = [0.0] * num_edges
-    rep_id_to_idx: Dict[str, int] = {}
+    rep_id_to_idx: dict[str, int] = {}
     next_rep = 1
 
     for i, e in enumerate(edges):
@@ -184,7 +185,7 @@ def _edge_active(
     e: EdgeInput,
     severity_tier: int,
     gtfs_mode: str,
-    restored_repair_id: Optional[str],
+    restored_repair_id: str | None,
     s8_blocked: bool,
 ) -> bool:
     if gtfs_mode == "road_only" and (e.solver_mode.startswith("gtfs_") or e.solver_mode.startswith("bus_")):
@@ -213,15 +214,15 @@ def _prescreen_roi_candidates(
     sorted_edges: Sequence[EdgeInput],
     severity_tier: int,
     s8_blocked: bool,
-) -> List[str]:
+) -> list[str]:
     """Static prescreen pruning step_free=0 decoys & repairs with zero blocked edges at this severity."""
     sev_pct = TIER_TO_PCT.get(severity_tier, 0.0)
-    edges_by_rep: Dict[str, List[EdgeInput]] = {}
+    edges_by_rep: dict[str, list[EdgeInput]] = {}
     for e in sorted_edges:
         if e.repair_id:
             edges_by_rep.setdefault(e.repair_id, []).append(e)
 
-    kept: List[str] = []
+    kept: list[str] = []
     for r in repairs:
         es = edges_by_rep.get(r.repair_id, [])
         if not es:
@@ -241,21 +242,21 @@ def _prescreen_roi_candidates(
 def _solve_reverse_poi(
     num_nodes: int,
     edges: Sequence[EdgeInput],
-    rev_list: List[List[Tuple[int, int]]],
-    flows: List[float],
+    rev_list: list[list[tuple[int, int]]],
+    flows: list[float],
     target_nodes: Sequence[int],
     severity_tier: int,
     gtfs_mode: str,
     mode_policy: str,
     use_crowding: bool,
     use_caution: bool,
-    restored_repair_id: Optional[str],
+    restored_repair_id: str | None,
     s8_blocked: bool,
     s8_caution: bool,
-) -> Tuple[List[float], List[int]]:
+) -> tuple[list[float], list[int]]:
     dist = [math.inf] * num_nodes
     next_edge = [-1] * num_nodes
-    pq: List[Tuple[float, int]] = []
+    pq: list[tuple[float, int]] = []
     for tn in target_nodes:
         dist[tn] = 0.0
         pq.append((0.0, tn))
@@ -284,10 +285,10 @@ def _solve_reverse_poi(
     return dist, next_edge
 
 
-def _trace_path(start_u: int, target_set: Set[int], next_edge: Sequence[int], edges: Sequence[EdgeInput]) -> List[int]:
-    path: List[int] = []
+def _trace_path(start_u: int, target_set: set[int], next_edge: Sequence[int], edges: Sequence[EdgeInput]) -> list[int]:
+    path: list[int] = []
     cur = start_u
-    visited: Set[int] = set()
+    visited: set[int] = set()
     while cur not in target_set:
         if cur in visited:
             return []
@@ -300,10 +301,10 @@ def _trace_path(start_u: int, target_set: Set[int], next_edge: Sequence[int], ed
     return path
 
 
-def _trace_path_csr(start_u: int, target_set: FrozenSet[int], next_edge: List[int], e_v: List[int]) -> List[int]:
-    path: List[int] = []
+def _trace_path_csr(start_u: int, target_set: frozenset[int], next_edge: list[int], e_v: list[int]) -> list[int]:
+    path: list[int] = []
     cur = start_u
-    visited: Set[int] = set()
+    visited: set[int] = set()
     while cur not in target_set:
         if cur in visited:
             return []
@@ -318,12 +319,12 @@ def _trace_path_csr(start_u: int, target_set: FrozenSet[int], next_edge: List[in
 
 def _solve_reverse_poi_csr(
     num_nodes: int,
-    rev_offsets: List[int],
-    rev_u: List[int],
-    rev_eidx: List[int],
-    edge_w: List[float],
+    rev_offsets: list[int],
+    rev_u: list[int],
+    rev_eidx: list[int],
+    edge_w: list[float],
     target_nodes: Sequence[int],
-) -> Tuple[List[float], List[int]]:
+) -> tuple[list[float], list[int]]:
     """Hot-loop Reverse-POI Dijkstra over pre-filtered active flat CSR with bound locals."""
     heappush = heapq.heappush
     heappop = heapq.heappop
@@ -331,7 +332,7 @@ def _solve_reverse_poi_csr(
 
     dist = [inf] * num_nodes
     next_edge = [-1] * num_nodes
-    pq: List[Tuple[float, int]] = []
+    pq: list[tuple[float, int]] = []
     for tn in target_nodes:
         dist[tn] = 0.0
         pq.append((0.0, tn))
@@ -360,10 +361,10 @@ def _prepare_query_state(
     gtfs_mode: str,
     mode_policy: str,
     use_caution: bool,
-    restored_repair_id: Optional[str],
+    restored_repair_id: str | None,
     s8_blocked: bool,
     s8_caution: bool,
-) -> Tuple[List[int], List[int], List[int], List[float], List[float], List[float]]:
+) -> tuple[list[int], list[int], list[int], list[float], list[float], list[float]]:
     """Build active reverse CSR + precomputed base/dark/BPR edge arrays for one policy query."""
     num_nodes = csr.num_nodes
     num_edges = csr.num_edges
@@ -437,8 +438,8 @@ def _prepare_query_state(
     rev_u = csr.rev_u
     rev_eidx = csr.rev_eidx
     act_offsets = [0] * (num_nodes + 1)
-    act_u: List[int] = []
-    act_e: List[int] = []
+    act_u: list[int] = []
+    act_e: list[int] = []
     append_u = act_u.append
     append_e = act_e.append
     for v in range(num_nodes):
@@ -455,15 +456,15 @@ def _prepare_query_state(
 def _evaluate_policy_csr(
     csr: _CSRGraph,
     wards: Sequence[WardRecord],
-    poi_groups: Dict[str, List[int]],
-    target_sets: Dict[str, FrozenSet[int]],
+    poi_groups: dict[str, list[int]],
+    target_sets: dict[str, frozenset[int]],
     severity_tier: int,
     gtfs_mode: str,
     mode_policy: str,
     use_crowding: bool,
     use_caution: bool,
     s8_gate_status: str = "CLEAR",
-    restored_repair_id: Optional[str] = None,
+    restored_repair_id: str | None = None,
     msa_iters: int = 4,
 ) -> dict:
     """Fast CSR Reverse-POI MSA solver with capped BPR, split-invariant dark penalty, and free-flow crowd=0."""
@@ -484,17 +485,17 @@ def _evaluate_policy_csr(
 
     flows = [0.0] * num_edges
     edge_w = list(w_base)
-    active_flow_edges: Set[int] = set()
+    active_flow_edges: set[int] = set()
     batch_weight = 1.0 / iters
-    batch_records: List[Tuple[str, str, float, List[int], bool]] = []
+    batch_records: list[tuple[str, str, float, list[int], bool]] = []
     inf = math.inf
     max_ratio_cap = MAX_BPR_RATIO
     poi_items = list(poi_groups.items())
 
     for k in range(1, iters + 1):
         aux = [0.0] * num_edges
-        aux_edges: Set[int] = set()
-        rev_cache: Dict[FrozenSet[int], Tuple[List[float], List[int]]] = {}
+        aux_edges: set[int] = set()
+        rev_cache: dict[frozenset[int], tuple[list[float], list[int]]] = {}
         for p_type, t_nodes in poi_items:
             trip_share = 0.40 if p_type == "hospital" else 0.30
             t_set = target_sets[p_type]
@@ -520,7 +521,7 @@ def _evaluate_policy_csr(
 
         step = 1.0 / k
         one_minus = 1.0 - step
-        new_active: Set[int] = set()
+        new_active: set[int] = set()
         touched = active_flow_edges | aux_edges
         if k < iters:
             for ei in touched:
@@ -543,10 +544,10 @@ def _evaluate_policy_csr(
         active_flow_edges = new_active
 
     # Evaluate realized travel time without BPR congestion when crowding is disabled so crowd=1 >= crowd=0.
-    ward_poi_reach: Dict[Tuple[str, str], bool] = {}
+    ward_poi_reach: dict[tuple[str, str], bool] = {}
     reach_dem = total_dem = reach_tw = eff_tw = lit_tw = step_dem = er_reach_dem = er_total_dem = er_tw = er_eff_w = 0.0
     if use_crowding:
-        real_t_cache: Dict[int, float] = {}
+        real_t_cache: dict[int, float] = {}
         for ei in active_flow_edges:
             r = flows[ei] * inv_cap[ei]
             if r > max_ratio_cap:
@@ -640,20 +641,20 @@ def _evaluate_policy_csr(
 def evaluate_policy_fast(
     num_nodes: int,
     wards: Sequence[WardRecord],
-    poi_groups: Dict[str, List[int]],
+    poi_groups: dict[str, list[int]],
     edges: Sequence[EdgeInput],
-    rev_list: List[List[Tuple[int, int]]],
+    rev_list: list[list[tuple[int, int]]],
     severity_tier: int,
     gtfs_mode: str,
     mode_policy: str,
     use_crowding: bool,
     use_caution: bool,
     s8_gate_status: str = "CLEAR",
-    restored_repair_id: Optional[str] = None,
+    restored_repair_id: str | None = None,
     msa_iters: int = 4,
     *,
-    csr: Optional[_CSRGraph] = None,
-    target_sets: Optional[Dict[str, FrozenSet[int]]] = None,
+    csr: _CSRGraph | None = None,
+    target_sets: dict[str, frozenset[int]] | None = None,
 ) -> dict:
     """Symmetric 4-iteration Reverse-POI MSA matching pilot_sim.py metrics."""
     graph = csr if csr is not None else build_csr_graph(num_nodes, edges)
@@ -670,8 +671,8 @@ def evaluate_policy_fast(
 def _rank_roi_candidates_csr(
     csr: _CSRGraph,
     wards: Sequence[WardRecord],
-    poi_groups: Dict[str, List[int]],
-    target_sets: Dict[str, FrozenSet[int]],
+    poi_groups: dict[str, list[int]],
+    target_sets: dict[str, frozenset[int]],
     cands: Sequence[str],
     severity_tier: int,
     gtfs_mode: str,
@@ -681,7 +682,7 @@ def _rank_roi_candidates_csr(
     base_res: dict,
     msa_iters: int = 4,
     top_k_full: int = ROI_TOP_K_FULL_MSA,
-) -> Tuple[List[Tuple[float, float, str]], Dict[str, dict]]:
+) -> tuple[list[tuple[float, float, str]], dict[str, dict]]:
     """Fast 1-iter CSR prescreen across surviving candidates, then full msa_iters=4 on Top-K."""
     if not cands:
         return [], {}
@@ -693,7 +694,7 @@ def _rank_roi_candidates_csr(
             severity_tier, gtfs_mode, mode_policy, False, use_caution,
             s8_gate_status=s8_status, restored_repair_id=None, msa_iters=1,
         )
-        prescored: List[Tuple[float, float, str]] = []
+        prescored: list[tuple[float, float, str]] = []
         for cand in cands:
             fast_res = _evaluate_policy_csr(
                 csr, wards, poi_groups, target_sets,
@@ -709,8 +710,8 @@ def _rank_roi_candidates_csr(
         shortlist = list(cands)
 
     # Stage 2: exact msa_iters=4 scoring on Top-K promising candidates
-    scored: List[Tuple[float, float, str]] = []
-    full_results: Dict[str, dict] = {}
+    scored: list[tuple[float, float, str]] = []
+    full_results: dict[str, dict] = {}
     for cand in shortlist:
         r_res = _evaluate_policy_csr(
             csr, wards, poi_groups, target_sets,
@@ -732,9 +733,9 @@ def compute_city_preset_sweeps(
     pois: Sequence[PoiRecord],
     repairs: Sequence[RepairRecord],
     sorted_edges: Sequence[EdgeInput],
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """Compute lightweight preset_sweeps rows across policies, GTFS modes, severities & Top-3 repairs."""
-    poi_groups: Dict[str, List[int]] = {"hospital": [], "school": [], "market": []}
+    poi_groups: dict[str, list[int]] = {"hospital": [], "school": [], "market": []}
     for p in pois:
         if p.poi_type in poi_groups:
             poi_groups[p.poi_type].append(p.node_idx)
@@ -750,13 +751,13 @@ def compute_city_preset_sweeps(
     ]
     gtfs_map = [("full_gtfs", "full_gtfs"), ("osm_bus_fallback", "osm_bus_fallback"), ("road_only", "road_only")]
 
-    rows: List[Dict[str, Any]] = []
-    seen_keys: Set[str] = set()
+    rows: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
 
     for tier, sev_pct, s8_status in SEVERITY_TIERS:
         top3_repairs = ["none"]
         s8_blocked = s8_status == "EDGE_BLOCK"
-        cached_combined_results: Dict[str, dict] = {}
+        cached_combined_results: dict[str, dict] = {}
         if tier > 0 or s8_blocked:
             cands = _prescreen_roi_candidates(repairs, sorted_edges, tier, s8_blocked)
             base_res = _evaluate_policy_csr(

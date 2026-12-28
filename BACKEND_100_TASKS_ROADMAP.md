@@ -6,7 +6,7 @@
 
 ### 📁 01 · Environment, Dependencies & Config (`app/backend/`)
 * [ ] Verify Python `3.12+` runs `fastapi`, `uvicorn`, `pydantic`, and built-in `unittest` without external GIS installs.
-* [ ] Create empty `e:\atharva\INCURSION_2027\app\backend\__init__.py` and `e:\atharva\INCURSION_2027\app\tests\__init__.py`.
+* [ ] Create empty `app/backend/__init__.py` and `app/tests/__init__.py`.
 * [ ] Create slim `app/backend/requirements.txt` pinning ONLY `fastapi>=0.115,<1.0`, `uvicorn>=0.30,<1.0`, and `pydantic>=2.7,<3.0`.
 * [ ] Explicitly verify `numpy`, `pandas`, `osmnx`, `geopandas`, and `shapely` are absent from `app/backend/requirements.txt`.
 * [ ] Create `app/backend/config.py` resolving `APP_ROOT`, `PR_DATA_DIR` (default `app/data`), `MANIFEST_PATH`, and `PR_FRONTEND_DIST`.

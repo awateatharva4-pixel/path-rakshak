@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any, FrozenSet, Optional, Set, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from app.backend.data_store import CityContext
 
 
-def stitch_edge_polyline(ctx: "CityContext", edge_idx_list: Sequence[int]) -> list[list[float]]:
+def stitch_edge_polyline(ctx: CityContext, edge_idx_list: Sequence[int]) -> list[list[float]]:
     """Stitch directed edge indices into a continuous [lon, lat] polyline using O(1) lookup."""
     if not edge_idx_list:
         return []
@@ -43,10 +43,10 @@ def stitch_edge_polyline(ctx: "CityContext", edge_idx_list: Sequence[int]) -> li
 
 
 def build_route_features(
-    ctx: "CityContext",
+    ctx: CityContext,
     edge_idx_list: Sequence[int],
     route_kind: str,
-    extra_props: Optional[dict[str, Any]] = None,
+    extra_props: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a GeoJSON FeatureCollection containing a single stitched route LineString."""
     coords = stitch_edge_polyline(ctx, edge_idx_list)
@@ -80,7 +80,7 @@ def _edge_time(
 
 
 def build_itinerary_steps(
-    ctx: "CityContext",
+    ctx: CityContext,
     edge_idx_list: Sequence[int],
     flows: Sequence[float] | None,
     mults_or_times: Mapping[int, float] | Sequence[float] | None,
@@ -95,7 +95,7 @@ def build_itinerary_steps(
     edge_solver_modes = ctx.edge_solver_modes
 
     steps: list[dict[str, Any]] = []
-    cur: Optional[dict[str, Any]] = None
+    cur: dict[str, Any] | None = None
 
     for ei in edge_idx_list:
         ci = corridor_idx_arr[ei]
@@ -149,9 +149,9 @@ def build_route_breadcrumb(steps: Sequence[dict[str, Any]]) -> list[str]:
 
 
 def build_disrupted_geojson(
-    ctx: "CityContext",
-    disrupted_corridor_idxs: FrozenSet[int] | Set[int] | Sequence[int],
-    quorum_blocked_idxs: FrozenSet[int] | Set[int] | Sequence[int],
+    ctx: CityContext,
+    disrupted_corridor_idxs: frozenset[int] | set[int] | Sequence[int],
+    quorum_blocked_idxs: frozenset[int] | set[int] | Sequence[int],
 ) -> dict[str, Any]:
     """Build compact GeoJSON FeatureCollection of cut/quorum-blocked corridors."""
     blocked_set = set(quorum_blocked_idxs)
@@ -188,14 +188,14 @@ def build_disrupted_geojson(
 
 
 def build_overlays(
-    ctx: "CityContext",
+    ctx: CityContext,
     active_result: dict[str, Any],
-    naive_result: Optional[dict[str, Any]],
+    naive_result: dict[str, Any] | None,
     top3: list[dict[str, Any]],
     pruned: list[dict[str, str]],
     roi_meta: dict[str, Any],
     police_opt_in: bool,
-    active_corridor_idxs: FrozenSet[int] | Set[int],
+    active_corridor_idxs: frozenset[int] | set[int],
     origin_ward_id: str,
 ) -> dict[str, Any]:
     """Build strictly-labeled SIMULATED police, ER pre-alert, and planning ROI overlays."""
@@ -235,8 +235,8 @@ def build_overlays(
                 }
             )
 
-    patrol_seg: Optional[str] = None
-    patrol_name: Optional[str] = None
+    patrol_seg: str | None = None
+    patrol_name: str | None = None
     if police_opt_in and dark_summary:
         patrol_seg = dark_summary[0]["corridor_id"]
         patrol_name = dark_summary[0]["display_name"]
@@ -253,7 +253,7 @@ def build_overlays(
     }
 
     # ER Pre-Alert Triage Table
-    naive_er_by_ward: dict[str, Optional[float]] = {}
+    naive_er_by_ward: dict[str, float | None] = {}
     if naive_result:
         for wr in naive_result.get("ward_results") or ():
             naive_er_by_ward[str(wr["ward_id"])] = wr.get("er_eta_min")
@@ -290,7 +290,7 @@ def build_overlays(
 
     er_triage_rows.sort(key=_ward_sort_key)
 
-    selected_row: Optional[dict[str, Any]] = None
+    selected_row: dict[str, Any] | None = None
     for row in er_triage_rows:
         if row["ward_id"] == origin_ward_id:
             selected_row = row

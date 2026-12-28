@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
+import csv
 import json
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import List, Tuple
 
 import numpy as np
-
 from corridor_grouper import assign_rescue_bottleneck_repairs, build_road_corridors
 from db_schema import WardRecord, feed_group_for_mode, write_city_bundle
 from gtfs_loader import build_transit_layers
@@ -75,7 +74,6 @@ def bake_city(
     print(f"[1/6] Extracting OSM backbone, POIs, waterways & bus meta for {city_id}...")
     osm_data = extract_osm_data(raw_dir, bbox, max_nodes_budget=int(cfg.get("max_nodes", 12000)))
     if pois_override and pois_override.exists():
-        import csv
         ext_pois = []
         if pois_override.suffix.lower() == ".csv":
             with pois_override.open(encoding="utf-8-sig") as fp:
@@ -163,7 +161,7 @@ def bake_city(
     print(f"      Generated {len(wards)} clustered demand zones")
 
     print("[4/6] Loading Peak-Window GTFS (08:00-11:00 & 18:00-21:00) + OSM fallback...")
-    gtfs_inputs: List[Tuple[Path, str]] = []
+    gtfs_inputs: list[tuple[Path, str]] = []
     if gtfs_paths:
         for i, zp in enumerate(gtfs_paths):
             if zp and zp.exists():
@@ -204,7 +202,7 @@ def bake_city(
 
     print("[6/6] Writing SQLite + PRCSR001 CSR + base_map.geojson & validating...")
     skip_group = 2 if cfg.get("has_full_gtfs", True) else -1
-    adj_active: List[List[int]] = [[] for _ in range(len(all_nodes))]
+    adj_active: list[list[int]] = [[] for _ in range(len(all_nodes))]
     active_nodes = set()
     for e in sorted_edges:
         if feed_group_for_mode(e.solver_mode) == skip_group:
@@ -222,7 +220,7 @@ def bake_city(
         "center_lon": cfg["center"][0],
         "center_lat": cfg["center"][1],
         "default_zoom": cfg["zoom"],
-        "baked_at_iso": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "baked_at_iso": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "largest_scc_ratio": true_scc_ratio,
         "dead_corridors": 0,
         "has_full_gtfs": 1 if cfg.get("has_full_gtfs", True) else 0,

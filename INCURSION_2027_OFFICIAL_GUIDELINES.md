@@ -32,7 +32,7 @@
 
 ## 3. Official 8-Slide PPTX Template Structure
 
-Template file: [Incursion2027_Idea_Submission_Template_Final.pptx](file:///e:/atharva/INCURSION_2027/Incursion2027_Idea_Submission_Template_Final.pptx)  
+Template file: [Incursion2027_Idea_Submission_Template_Final.pptx](Incursion2027_Idea_Submission_Template_Final.pptx)  
 Format: **`.pptx` or `.pdf`** (strictly using the official 8-slide template only).
 
 1. **Slide 1 · Cover** — Placeholders: `Team Name` | `Track & PS Code` | `Problem Statement Title` | `College / City`

@@ -1,0 +1,48 @@
+# Tooling configuration only — runtime deps live strictly in app/backend/requirements.txt
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = [
+    "app/data",
+    "app/backend/contracts",
+    "docs/archive",
+    ".venv",
+    ".plan1_baseline",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+# Keep Sacred Frozen / dormant PRCSR002 files byte-for-byte untouched in Plan 1 (real bug rules stay active!)
+"app/backend/data_store.py" = ["I001", "UP035", "UP045"]
+"app/backend/models.py" = ["I001", "UP045"]
+"app/backend/quorum_guard.py" = ["I001", "UP045"]
+"app/baker/csr_compact.py" = ["I001", "UP035", "UP006", "UP045", "B905"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"
+
+[tool.pytest.ini_options]
+testpaths = ["app/tests"]
+addopts = "-q"
+
+[tool.vulture]
+min_confidence = 80
+paths = ["app/backend", "app/baker"]
+exclude = ["app/baker/csr_compact.py"]
+ignore_decorators = ["@app.*", "@router.*", "@fastapi_app.*"]
+
+[tool.deptry]
+ignore_notebooks = true
+package_module_name_map = { uvicorn = ["uvicorn"] }
+known_first_party = ["app"]
+
+[tool.deptry.per_rule_ignores]
+# uvicorn is invoked via CLI; starlette is a transitive runtime dep of fastapi
+DEP002 = ["uvicorn"]
+DEP003 = ["starlette"]

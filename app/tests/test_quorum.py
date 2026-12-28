@@ -4,10 +4,10 @@ from __future__ import annotations
 import ast
 import gzip
 import json
-from pathlib import Path
 import struct
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from app.backend.config import DATA_DIR, MANIFEST_PATH, MAX_TRACKED_FAULTS_PER_CITY
@@ -29,8 +29,7 @@ from app.backend.models import (
     WardMeta,
 )
 from app.backend.quorum_guard import FaultCapacityError, QuorumGuard, scrub_or_reject_pii
-
-_FORBIDDEN_IMPORTS = {"numpy", "pandas", "scipy", "osmnx", "geopandas", "shapely"}
+from app.tests._constants import FORBIDDEN_IMPORTS as _FORBIDDEN_IMPORTS
 
 
 class TestQuorumGuard(unittest.TestCase):

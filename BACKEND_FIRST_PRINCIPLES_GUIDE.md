@@ -1,6 +1,6 @@
 # Path Rakshak (`SC-1`) — Backend Explained From Zero (First Principles · Plain English)
 
-> **Purpose:** Understand **100% of your Path Rakshak Backend** from absolute scratch—with **zero scary jargon**, real everyday analogies, and exact worked numbers from [pilot_sim.py](file:///e:/atharva/INCURSION_2027/pilot_sim.py). Designed for **Atharva Awate (Backend Lead)** and formatted directly for **NotebookLM Audio/Video Explainers**.
+> **Purpose:** Understand **100% of your Path Rakshak Backend** from absolute scratch—with **zero scary jargon**, real everyday analogies, and exact worked numbers from [pilot_sim.py](pilot_sim.py). Designed for **Atharva Awate (Backend Lead)** and formatted directly for **NotebookLM Audio/Video Explainers**.
 
 ---
 

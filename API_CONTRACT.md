@@ -1,6 +1,6 @@
 # Path Rakshak (`SC-1`) — Frozen API Contract (`v1.0.0`, SSOT)
 
-> **Source of Truth:** [models.py](file:///e:/atharva/INCURSION_2027/app/backend/models.py) → `openapi.json` → `api.generated.ts`  
+> **Source of Truth:** [models.py](app/backend/models.py) → `openapi.json` → `api.generated.ts`  
 > **Binary Graph Format:** `PRCSR001` (frozen for Round 2; `0` heavy GIS deps in backend)  
 > **Privacy Invariant:** `pii_stored_bytes: 0` across every endpoint (`commuter_identity: null`, `persistent_id: null`).
 

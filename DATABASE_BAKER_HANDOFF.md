@@ -3,8 +3,8 @@
 > **Owner:** **Venkatesh Pai** (Database & Offline Map Baker)  
 > **Syncs 1-to-1 With:**  
 > - **Backend (Atharva):** `app/backend/csr_solver.py`, `quorum_guard.py`, `main.py`  
-> - **Frontend (Maahi & Tanishka):** [FRONTEND_UI_SKELETON_HANDOFF.md](file:///e:/atharva/INCURSION_2027/FRONTEND_UI_SKELETON_HANDOFF.md)  
-> - **Reference Truth Model:** [pilot_sim.py](file:///e:/atharva/INCURSION_2027/pilot_sim.py)  
+> - **Frontend (Maahi & Tanishka):** [FRONTEND_UI_SKELETON_HANDOFF.md](FRONTEND_UI_SKELETON_HANDOFF.md)  
+> - **Reference Truth Model:** [pilot_sim.py](pilot_sim.py)  
 >
 > **Golden Rule:** Heavy GIS libraries (`OSMnx`, `GeoPandas`, `Shapely`, `Pyrosm`) run **ONLY on your dev machine inside `app/baker/`**. They NEVER enter Render `requirements.txt`. Your output is strictly lightweight, pre-baked files in `app/data/<city_id>/` (`city_graph.sqlite`, `city_csr.bin`, `base_map.geojson`, optional `basemap.pmtiles`).
 
@@ -56,7 +56,7 @@ app/
 | **4. Transit Tier-2 Fallback (`route=bus`)** | Bus stop nodes & bus route ways (Kolhapur KMT / fallback) | **OSM Overpass query:** `rel["type"="route"]["route"="bus"](bbox)` + `node["highway"="bus_stop"](bbox)` | Auto-cluster bus stops along `highway=primary|secondary` corridors every `600m` |
 | **5. Wards & Population Demand** | Ward boundaries (`W1..Wn`), ward centroid, `demand` (15-min peak commuters) | **DataMeet Municipal Wards** (`github.com/datameet/Municipal_Spatial_Data`) + **OpenCity Pune Wards GeoJSON** | **Grid / K-Means Polygon Fallback** (`ward_generator.py` splits bbox into 6–20 equal demand zones if no GeoJSON exists) |
 | **6. Offline Map Tiles (Zero-WiFi)** | Base streets, water, buildings for MapLibre GL JS | **Protomaps CLI** (`pmtiles extract https://build.protomaps.com/<latest>.pmtiles city.pmtiles --bbox=...`) — creates a single `<15 MB` offline tile archive | Simplified **local `base_map.geojson`** rendered directly as MapLibre vector/line layers (zero tile server needed!) |
-| **7. Day-1 Synthetic Truth Dataset** | Exact 6 wards, 29 corridors (49 incl. GTFS/bus), 6 POIs | **Already inside** [pilot_sim.py](file:///e:/atharva/INCURSION_2027/pilot_sim.py) (`build_synthetic_corridor()`) | Assign clean synthetic `(lon, lat)` grid coordinates in `bake_synthetic.py` (see Section 5 below) |
+| **7. Day-1 Synthetic Truth Dataset** | Exact 6 wards, 29 corridors (49 incl. GTFS/bus), 6 POIs | **Already inside** [pilot_sim.py](pilot_sim.py) (`build_synthetic_corridor()`) | Assign clean synthetic `(lon, lat)` grid coordinates in `bake_synthetic.py` (see Section 5 below) |
 
 ---
 
@@ -454,7 +454,7 @@ Indian OSM exports have missing `lit` and `steps` tags. **Never crash or mark ev
 
 ## 7. Full 3-Way Sync Matrix (Database <-> Backend <-> Frontend)
 
-Every single UI screen in [FRONTEND_UI_SKELETON_HANDOFF.md](file:///e:/atharva/INCURSION_2027/FRONTEND_UI_SKELETON_HANDOFF.md) maps directly to these tables/files:
+Every single UI screen in [FRONTEND_UI_SKELETON_HANDOFF.md](FRONTEND_UI_SKELETON_HANDOFF.md) maps directly to these tables/files:
 
 | Frontend Screen / Control | Backend Endpoint (Atharva) | DB / File Source (Venkatesh) | Exact Sync Field / Value |
 | :--- | :--- | :--- | :--- |

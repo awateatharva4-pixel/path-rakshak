@@ -156,7 +156,8 @@ def export_all() -> tuple[Path, Path]:
     out_dir = BACKEND_DIR / "contracts"
     out_dir.mkdir(parents=True, exist_ok=True)
     openapi_path = out_dir / "openapi.json"
-    ts_path = out_dir / "api.generated.ts"
+    ts_path = BACKEND_DIR.parent / "frontend" / "src" / "types" / "api.generated.ts"
+    ts_path.parent.mkdir(parents=True, exist_ok=True)
     openapi_path.write_text(json.dumps(spec, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
     ts_path.write_text(render_typescript(spec), encoding="utf-8", newline="\n")
     return openapi_path, ts_path

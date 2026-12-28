@@ -1,3 +1,4 @@
+from pathlib import Path
 import os
 import pymupdf
 from pptx import Presentation
@@ -6,10 +7,11 @@ from pptx.dml.color import RGBColor
 from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
 from pptx.enum.shapes import MSO_SHAPE
 
-TEMPLATE = r"e:\atharva\INCURSION_2027\Incursion2027_Idea_Submission_Template_Final.pptx"
-OUT_PPTX = r"e:\atharva\INCURSION_2027\Path_Rakshak_SC1_Incursion2027.pptx"
-OUT_PDF = r"e:\atharva\INCURSION_2027\Path_Rakshak_SC1_Incursion2027.pdf"
-PREVIEW_DIR = r"C:\Users\HP\.gemini\antigravity\brain\e8bba2e7-ea69-4509-9685-c86681338f28\scratch\slide_previews"
+REPO_ROOT = Path(__file__).resolve().parent
+TEMPLATE = str(REPO_ROOT / "Incursion2027_Idea_Submission_Template_Final.pptx")
+OUT_PPTX = str(REPO_ROOT / "Path_Rakshak_SC1_Incursion2027.pptx")
+OUT_PDF = str(REPO_ROOT / "Path_Rakshak_SC1_Incursion2027.pdf")
+PREVIEW_DIR = str(REPO_ROOT / ".slide_previews")
 
 NAVY = RGBColor(0x12, 0x17, 0x2B)
 SLATE = RGBColor(0x5B, 0x62, 0x75)
@@ -334,7 +336,7 @@ def build_slide5(slide):
 
     # Right Minimalist White MapLibre-style SC-1 Console Mockup
     slide.shapes.add_picture(
-        r"e:\atharva\INCURSION_2027\slide5_map_ui.png",
+        str(REPO_ROOT / "slide5_map_ui.png"),
         Pt(314),
         Pt(96),
         width=Pt(370),
