@@ -32,7 +32,7 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, Error
           <h1 className="serif-title" style={{ margin: "0 0 8px", fontSize: 24 }}>
             Something went wrong
           </h1>
-          <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: "0 0 16px" }}>
+          <p style={{ fontSize: 14, color: "var(--text-secondary)", margin: "0 0 16px" }}>
             {this.state.message}
           </p>
           <button
@@ -40,7 +40,7 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, Error
             className="btn btn-primary"
             onClick={() => window.location.reload()}
           >
-            Reload Application
+            Reload App
           </button>
         </div>
       );
@@ -50,14 +50,19 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, Error
 }
 
 const NotFoundPage: React.FC = () => (
-  <div style={{ padding: 48, textAlign: "center" }}>
-    <h1 className="serif-title">404 — Route Not Found</h1>
-    <div style={{ display: "flex", justifyContent: "center", gap: 12, marginTop: 16 }}>
+  <div style={{ padding: 48, textAlign: "center", maxWidth: 540, margin: "40px auto" }}>
+    <h1 className="serif-title" style={{ fontSize: 28, margin: "0 0 8px" }}>
+      We couldn&apos;t find that page
+    </h1>
+    <p style={{ fontSize: 14, color: "var(--text-secondary)", margin: "0 0 20px" }}>
+      That link does not exist here. Let&apos;s take you back to the home screen or live map.
+    </p>
+    <div style={{ display: "flex", justifyContent: "center", gap: 12, flexWrap: "wrap" }}>
       <Link to="/" className="btn" style={{ textDecoration: "none" }}>
-        Landing Page
+        Home
       </Link>
       <Link to="/console" className="btn btn-primary" style={{ textDecoration: "none" }}>
-        Open Recovery Console
+        Open Map
       </Link>
     </div>
   </div>
