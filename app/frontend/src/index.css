@@ -585,14 +585,17 @@ button:disabled {
 .map-legend {
   position: absolute;
   left: 380px;
-  bottom: 50px;
+  right: 302px;
+  bottom: 64px;
+  width: fit-content;
+  max-width: calc(100% - 682px);
   z-index: 15;
   border-radius: 14px;
-  padding: 7px 11px;
-  font-size: 12px;
+  padding: 6px 10px;
+  font-size: 11px;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
@@ -614,9 +617,15 @@ button:disabled {
 }
 
 .map-stage .maplibregl-ctrl-bottom-right {
-  right: 298px;
+  left: 380px;
+  right: 302px;
   bottom: 12px;
-  max-width: 580px;
+  max-width: calc(100% - 682px);
+}
+
+.map-stage .maplibregl-ctrl-bottom-right .maplibregl-ctrl {
+  margin: 0;
+  max-width: 100%;
 }
 
 .mobile-bottom-nav,
@@ -828,6 +837,7 @@ button:disabled {
     right: 10px;
   }
   .map-stage .maplibregl-ctrl-bottom-right {
+    left: auto;
     right: 10px;
     bottom: 148px;
     top: auto;
