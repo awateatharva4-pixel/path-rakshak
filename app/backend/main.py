@@ -14,7 +14,6 @@ import time
 import zlib
 from collections import OrderedDict
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request, Response

@@ -11,7 +11,8 @@ from unittest import mock
 
 from fastapi.testclient import TestClient
 
-from app.backend import config, main as main_mod
+from app.backend import config
+from app.backend import main as main_mod
 from app.backend.csr_solver import FlowCache, evaluate_city_msa, rank_repair_roi
 from app.backend.data_store import CityStoreManager
 from app.backend.quorum_guard import QuorumGuard, scrub_or_reject_pii
