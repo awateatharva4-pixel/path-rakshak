@@ -25,6 +25,5 @@ services:
         value: "0"
       - key: PR_MAX_CONCURRENT_SOLVES
         value: "1"
-      # Optional: only needed if also serving a separate frontend origin (e.g., Vercel).
-      # - key: PR_CORS_ORIGINS
-      #   sync: false
+      - key: PR_CORS_ORIGINS
+        value: https://path-rakshak-seven.vercel.app
