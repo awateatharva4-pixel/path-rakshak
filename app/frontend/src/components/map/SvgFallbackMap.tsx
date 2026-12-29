@@ -241,6 +241,12 @@ export const SvgFallbackMap: React.FC<{ isDusk: boolean }> = ({ isDusk }) => {
           const d = geometryToPath(f.geometry, project);
           if (!d) return null;
           const st = simulation?.corridor_states[id];
+          const isLarge = sampledCorridors.length > 200;
+          const isFlagged =
+            st?.status === "repaired" ||
+            st?.status === "disrupted" ||
+            st?.status === "quorum_blocked" ||
+            st?.quorum_status === "CAUTION";
           let stroke = isDusk ? (f.properties.lit ? "#f4c95d" : "#546475") : "#b5afa2";
           if (st?.status === "repaired") stroke = isDusk ? "#4ade80" : "#2c5e4f";
           else if (st?.status === "disrupted" || st?.status === "quorum_blocked")
@@ -255,9 +261,9 @@ export const SvgFallbackMap: React.FC<{ isDusk: boolean }> = ({ isDusk }) => {
               d={d}
               fill="none"
               stroke={stroke}
-              strokeWidth={2.6}
+              strokeWidth={isFlagged ? 2.8 : isLarge ? 1.3 : 2.2}
               strokeLinecap="round"
-              strokeOpacity={0.85}
+              strokeOpacity={isFlagged ? 0.85 : isLarge ? 0.3 : 0.72}
               style={{ cursor: "pointer" }}
               onClick={() =>
                 setSelectedEdge({
@@ -322,19 +328,29 @@ export const SvgFallbackMap: React.FC<{ isDusk: boolean }> = ({ isDusk }) => {
               <path
                 d={d}
                 fill="none"
-                stroke="#ffffff"
-                strokeWidth={8.5}
+                stroke={isDusk ? "#34d399" : "#ffffff"}
+                strokeWidth={isDusk ? 10.5 : 9.5}
                 strokeLinecap="round"
                 strokeLinejoin="round"
-                strokeOpacity={0.95}
+                strokeOpacity={isDusk ? 0.36 : 0.96}
               />
               <path
                 d={d}
                 fill="none"
-                stroke="#2c5e4f"
-                strokeWidth={4.5}
+                stroke={isDusk ? "#34d399" : "#2c5e4f"}
+                strokeWidth={5}
                 strokeLinecap="round"
                 strokeLinejoin="round"
+              />
+              <path
+                d={d}
+                className="route-dash"
+                fill="none"
+                stroke={isDusk ? "#ecfdf5" : "#d1fae5"}
+                strokeWidth={2.2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeOpacity={0.9}
               />
             </g>
           );

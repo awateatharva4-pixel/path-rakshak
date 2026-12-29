@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useApp } from "../state/AppContext";
 import { prunedReasonPlain } from "../utils/plainLabels";
@@ -8,20 +8,38 @@ function formatDeltaMin(
   reachable: boolean
 ): string {
   if (!reachable || deltaMin == null) return "—";
-  if (deltaMin < 0) return `${Math.abs(deltaMin).toFixed(1)} min faster`;
-  if (deltaMin > 0) return `+${deltaMin.toFixed(1)} min`;
-  return "0.0 min";
+  const rounded = Number(deltaMin.toFixed(1));
+  if (rounded < 0) return `${Math.abs(rounded).toFixed(1)} min faster`;
+  if (rounded > 0) return `${rounded.toFixed(1)} min slower (safer)`;
+  return "Same time";
+}
+
+function formatWardZoneName(name: string): string {
+  return name.replace(/\((\d+)w\)/gi, (_, count: string) => {
+    const n = Number(count);
+    return `(${n} ${n === 1 ? "ward" : "wards"})`;
+  });
 }
 
 export const PlannerRoiPage: React.FC = () => {
   const {
     simulation,
     loadingSim,
+    simError,
+    healthResolved,
+    forceMock,
+    runSimulation,
     setPreviewRepairId,
     setSeverityPct,
     engineerView,
   } = useApp();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if ((healthResolved || forceMock) && !simulation && !loadingSim && !simError) {
+      void runSimulation();
+    }
+  }, [healthResolved, forceMock, simulation, loadingSim, simError, runSimulation]);
 
   const planning = simulation?.overlays.simulated_planning_roi;
   const topRoi = planning?.top3 ?? [];
@@ -250,7 +268,7 @@ export const PlannerRoiPage: React.FC = () => {
                   <th style={{ padding: 8 }}>Reachable</th>
                   <th style={{ padding: 8 }}>Path Rakshak</th>
                   <th style={{ padding: 8 }}>Normal GPS</th>
-                  <th style={{ padding: 8 }}>Time Saved</th>
+                  <th style={{ padding: 8 }}>vs Normal GPS</th>
                 </tr>
               </thead>
               <tbody>
@@ -269,7 +287,7 @@ export const PlannerRoiPage: React.FC = () => {
                       key={row.ward_id}
                       style={{ borderBottom: "1px solid var(--border-subtle)" }}
                     >
-                      <td style={{ padding: 8 }}>{row.ward_name}</td>
+                      <td style={{ padding: 8 }}>{formatWardZoneName(row.ward_name)}</td>
                       <td style={{ padding: 8, fontWeight: 600 }}>
                         {row.hospital_name ?? "—"}
                       </td>
@@ -306,13 +324,19 @@ export const PlannerRoiPage: React.FC = () => {
                         style={{
                           padding: 8,
                           color:
-                            row.reachable &&
-                            row.delta_min != null &&
-                            row.delta_min < 0
-                              ? "var(--accent-sage)"
+                            row.reachable && row.delta_min != null
+                              ? Number(row.delta_min.toFixed(1)) < 0
+                                ? "var(--accent-sage)"
+                                : Number(row.delta_min.toFixed(1)) > 0
+                                  ? "#92400e"
+                                  : undefined
                               : undefined,
                           fontWeight:
-                            row.delta_min != null && row.delta_min < 0 ? 700 : 400,
+                            row.reachable &&
+                            row.delta_min != null &&
+                            Number(row.delta_min.toFixed(1)) < 0
+                              ? 600
+                              : 400,
                         }}
                         className="mono"
                       >

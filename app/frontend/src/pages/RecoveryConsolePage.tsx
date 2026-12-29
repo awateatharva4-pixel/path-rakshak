@@ -37,7 +37,19 @@ export const RecoveryConsolePage: React.FC = () => {
     setOriginWard,
     setDestinationId,
     setPreviewRepairId,
+    healthResolved,
+    forceMock,
+    simulation,
+    loadingSim,
+    simError,
+    runSimulation,
   } = useApp();
+
+  useEffect(() => {
+    if ((healthResolved || forceMock) && !simulation && !loadingSim && !simError) {
+      void runSimulation();
+    }
+  }, [healthResolved, forceMock, simulation, loadingSim, simError, runSimulation]);
 
   useEffect(() => {
     const cityParam = searchParams.get("city");
