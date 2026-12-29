@@ -172,8 +172,11 @@ def _ctx_dynamic_gate_corridors(ctx: CityContext) -> frozenset[int]:
     return frozenset(found)
 
 
-def _ctx_repair_edges(ctx: CityContext) -> dict[int, list[int]]:
-    """Group directed edge indices by repair_idx > 0."""
+def _ctx_repair_edges(ctx: CityContext) -> dict[int, tuple[int, ...] | list[int]]:
+    """Group directed edge indices by repair_idx > 0, reusing precomputed tuples when present."""
+    precomputed = getattr(ctx, "repair_edges_by_idx", None)
+    if precomputed:
+        return {ri: es for ri, es in enumerate(precomputed) if ri > 0 and es}
     csr = ctx.csr
     rep_arr = csr.repair_idx
     by_rep: dict[int, list[int]] = {}
@@ -200,7 +203,7 @@ def _prepare_active_reverse_csr(
     restored_repair_idxs: frozenset[int] | set[int] = frozenset(),
     gate_status_override: str | None = None,
     build_reverse: bool = True,
-) -> tuple[list[int], list[int], list[int], list[float], list[float], list[float], list[float], bytearray, str]:
+) -> tuple[list[int], list[int], list[int], array, array, array, array, bytearray, str]:
     """
     Build active reverse CSR + precomputed base/caution/dark/BPR arrays matching
     baker/precompute_sweeps.py:_prepare_query_state 1-to-1.
@@ -261,10 +264,11 @@ def _prepare_active_reverse_csr(
     dark_mult = DARK_PENALTY_TIME_MULT
 
     active = bytearray(num_edges)
-    base_eff = [0.0] * num_edges
-    alpha_eff = [0.0] * num_edges
-    w_base = [0.0] * num_edges
-    inv_cap = [0.0] * num_edges
+    # Compact IEEE-754 float64 buffers (~4x less RAM than Python list[float], bit-exact parity).
+    base_eff = array("d", [0.0]) * num_edges
+    alpha_eff = array("d", [0.0]) * num_edges
+    w_base = array("d", [0.0]) * num_edges
+    inv_cap = array("d", [0.0]) * num_edges
 
     for i in range(num_edges):
         # 1. Feed filter
@@ -541,8 +545,34 @@ def solve_custom_od(
 # ---------------------------------------------------------------------------
 # Stage 3: Equilibrium Solver (Classic MSA & MSWA d=1 + Warm-Start Delta-MSA)
 # ---------------------------------------------------------------------------
+def _build_reverse_from_active(
+    num_nodes: int,
+    rev_offsets: array,
+    rev_sources: array,
+    rev_to_fwd: array,
+    active: bytearray,
+) -> tuple[list[int], list[int], list[int]]:
+    """Build active reverse CSR adjacency lists from a precomputed active edge mask."""
+    act_rev_offsets = [0] * (num_nodes + 1)
+    act_rev_u: list[int] = []
+    act_rev_e: list[int] = []
+    append_u = act_rev_u.append
+    append_e = act_rev_e.append
+    for v in range(num_nodes):
+        for p in range(rev_offsets[v], rev_offsets[v + 1]):
+            ei = rev_to_fwd[p]
+            if active[ei]:
+                append_u(rev_sources[p])
+                append_e(ei)
+        act_rev_offsets[v + 1] = len(act_rev_e)
+    return act_rev_offsets, act_rev_u, act_rev_e
+
+
 def _poi_types_and_sets(ctx: CityContext) -> tuple[list[tuple[str, frozenset[int]]], dict[int, tuple[str, str]]]:
     """Extract ordered (poi_type, node_frozenset) pairs and hospital node -> (id, name) map."""
+    cached = getattr(ctx, "_poi_lookup_cache", None)
+    if cached is not None:
+        return cached
     poi_node_sets: Mapping[str, frozenset[int]] = ctx.poi_node_sets
     items: list[tuple[str, frozenset[int]]] = []
     for pt in _POI_ORDER:
@@ -555,7 +585,12 @@ def _poi_types_and_sets(ctx: CityContext) -> tuple[list[tuple[str, frozenset[int
     hosp_lookup: dict[int, tuple[str, str]] = {}
     for p in ctx.pois_by_type.get("hospital", ()):
         hosp_lookup.setdefault(p["node_idx"], (p["poi_id"], p["poi_name"]))
-    return items, hosp_lookup
+    result = (items, hosp_lookup)
+    try:
+        ctx._poi_lookup_cache = result  # type: ignore[attr-defined]
+    except Exception:
+        pass
+    return result
 
 
 def _reverse_bfs_reachable(
@@ -1111,6 +1146,7 @@ def rank_repair_roi(
     full_roi: bool = False,
     fault_version: int = 0,
     quorum_threshold: int = DEFAULT_QUORUM_THRESHOLD,
+    base_active_state: tuple[Any, ...] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]], dict[str, Any]]:
     """
     Prune ineligible/zero-gain repair candidates and score shortlist for Top-3 ROI.
@@ -1227,27 +1263,43 @@ def rank_repair_roi(
     caution_mult = CAUTION_SPEED_MULTIPLIER
     dark_mult = DARK_PENALTY_TIME_MULT
 
-    (
-        b_rev_offsets,
-        b_rev_u,
-        b_rev_e,
-        b_base_eff,
-        _,
-        b_w_base,
-        _,
-        b_active,
-        _,
-    ) = _prepare_active_reverse_csr(
-        ctx,
-        mode=norm_mode,
-        gtfs_mode=norm_gtfs,
-        severity_pct=severity_pct,
-        use_caution=use_caution,
-        quorum_blocked_idxs=quorum_blocked_idxs,
-        quorum_caution_idxs=quorum_caution_idxs,
-        gate_overridden=gate_overridden,
-        gate_status_override=gate_status,
-    )
+    if base_active_state is not None and len(base_active_state) >= 8 and base_active_state[0]:
+        b_rev_offsets, b_rev_u, b_rev_e, b_base_eff, _, b_w_base, _, b_active = base_active_state[:8]
+    elif (
+        base_res
+        and base_res.get("active_mask") is not None
+        and base_res.get("base_eff") is not None
+        and base_res.get("w_base") is not None
+        and len(base_res["active_mask"]) == num_edges
+    ):
+        b_active = base_res["active_mask"]
+        b_base_eff = base_res["base_eff"]
+        b_w_base = base_res["w_base"]
+        b_rev_offsets, b_rev_u, b_rev_e = _build_reverse_from_active(
+            num_nodes, csr.rev_offsets, csr.rev_sources, csr.rev_to_fwd_edge, b_active
+        )
+    else:
+        (
+            b_rev_offsets,
+            b_rev_u,
+            b_rev_e,
+            b_base_eff,
+            _,
+            b_w_base,
+            _,
+            b_active,
+            _,
+        ) = _prepare_active_reverse_csr(
+            ctx,
+            mode=norm_mode,
+            gtfs_mode=norm_gtfs,
+            severity_pct=severity_pct,
+            use_caution=use_caution,
+            quorum_blocked_idxs=quorum_blocked_idxs,
+            quorum_caution_idxs=quorum_caution_idxs,
+            gate_overridden=gate_overridden,
+            gate_status_override=gate_status,
+        )
 
     base_dists: dict[str, list[float]] = {}
     base_poi_stats: dict[str, list[tuple[bool, float]]] = {}

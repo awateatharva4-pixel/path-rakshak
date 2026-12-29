@@ -62,9 +62,21 @@ export const WomenSafetyPage: React.FC = () => {
     engineerView,
   } = useApp();
 
-  const allUnlitCorridors = (baseMap?.corridors ?? []).filter((c) => !c.lit);
-  const unlitCorridors = allUnlitCorridors.slice(0, 8);
   const policeOverlay = simulation?.overlays.simulated_police_a9f2;
+  const routeAwareDark = policeOverlay?.dark_corridors_in_city ?? [];
+  const allUnlitCorridors =
+    routeAwareDark.length > 0
+      ? routeAwareDark
+      : (baseMap?.corridors ?? [])
+          .filter((c) => !c.lit)
+          .map((c) => ({
+            corridor_id: c.corridor_id,
+            display_name: c.display_name,
+            lit_source: c.lit_source,
+            on_active_route: false,
+          }));
+  const unlitCorridors = allUnlitCorridors.slice(0, 8);
+  const usingRouteAwareList = routeAwareDark.length > 0;
   const payload = {
     label: "SIMULATED",
     patrol_unit: policeOverlay?.patrol_unit ?? "SIMULATED_PATROL_A9F2",
@@ -252,7 +264,17 @@ export const WomenSafetyPage: React.FC = () => {
                         background: "var(--bg-muted)",
                       }}
                     >
-                      <span style={{ fontWeight: 600 }}>{c.display_name}</span>
+                      <span style={{ fontWeight: 600 }}>
+                        {c.display_name}
+                        {usingRouteAwareList && (
+                          <span
+                            className={c.on_active_route ? "badge-verified" : "badge-proxy"}
+                            style={{ marginLeft: 8 }}
+                          >
+                            {c.on_active_route ? "On route" : "Off-route watch"}
+                          </span>
+                        )}
+                      </span>
                       <span className={info.cls} title={info.detail}>
                         {engineerView ? `${info.plain} (${info.raw})` : info.plain}
                       </span>

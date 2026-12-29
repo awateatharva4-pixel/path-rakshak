@@ -10,6 +10,7 @@ export const FaultGuardPage: React.FC = () => {
     ephemeralNonce,
     apiBaseUrl,
     forceMock,
+    isOfflineMock,
     refreshMetadata,
     runSimulation,
     engineerView,
@@ -246,7 +247,14 @@ export const FaultGuardPage: React.FC = () => {
       >
         <div className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <div>
-            <span className="badge-simulated">Simulated 5-Neighbor Feed</span>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <span className="badge-simulated">Simulated 5-Neighbor Feed</span>
+              {(forceMock || isOfflineMock) && (
+                <span className="badge-proxy">
+                  {forceMock ? "Offline Mock (Practice Mode)" : "Offline Mock (Server Unreachable)"}
+                </span>
+              )}
+            </div>
             <h2 style={{ margin: "8px 0 4px", fontSize: 19 }}>
               Active Road Reports
             </h2>
@@ -330,6 +338,22 @@ export const FaultGuardPage: React.FC = () => {
                       {engineerView ? ` (${f.category})` : ""} · Total taps:{" "}
                       {f.raw_confirmations}
                     </div>
+
+                    {f.notes && f.notes.length > 0 && (
+                      <ul
+                        style={{
+                          margin: "6px 0 0",
+                          paddingLeft: 16,
+                          fontSize: 12,
+                          color: "var(--text-secondary)",
+                          lineHeight: 1.45,
+                        }}
+                      >
+                        {f.notes.map((note, idx) => (
+                          <li key={`${f.corridor_id}-note-${idx}`}>{note}</li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
                 );
               })}

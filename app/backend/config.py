@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import logging
 import os
-import warnings
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -40,7 +39,7 @@ MEMORY_LIMIT_MB: int = 512
 SIMULATE_CACHE_MAX_ENTRIES: int = 16
 LARGE_GRAPH_SIM_CACHE_MAX: int = 2
 BASE_EVAL_CACHE_MAX: int = 4
-LARGE_GRAPH_BASE_EVAL_CACHE_MAX: int = 2
+LARGE_GRAPH_BASE_EVAL_CACHE_MAX: int = 4
 
 # Demand trip shares across essential destination types
 TRIP_SHARES: dict[str, float] = {
@@ -72,12 +71,11 @@ def get_allowed_cors_origins() -> list[str]:
     raw = os.getenv("PR_CORS_ORIGINS", "").strip()
     if not raw:
         if os.getenv("RENDER", "").lower() in ("true", "1"):
-            msg = (
+            logger.info(
                 "PR_CORS_ORIGINS is unset on Render; defaulting to localhost origins only. "
-                "Set comma-separated frontend origins (no trailing slash) to enable browser calls."
+                "Single-origin Docker serving does not require CORS. "
+                "Set comma-separated frontend origins (no trailing slash) only for split-origin deploys."
             )
-            logger.error(msg)
-            warnings.warn(msg, stacklevel=1)
         return list(_DEFAULT_CORS)
     return [item.strip().rstrip("/") for item in raw.split(",") if item.strip()]
 

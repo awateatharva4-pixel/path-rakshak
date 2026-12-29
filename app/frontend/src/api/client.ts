@@ -1,7 +1,9 @@
 import type {
   BaseMapResponse,
+  BenchmarkRow,
   CitiesResponse,
   CityId,
+  CorridorRuntimeState,
   FaultCardItem,
   FaultCategory,
   FaultSummary,
@@ -216,8 +218,130 @@ export function isVerifiedSource(source?: string): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Stateful offline mock fault store (per city, nonce-deduplicated)
+// Sparse ?sparse=1 hydration helpers & per-city benchmark_rows cache
 // ---------------------------------------------------------------------------
+
+export const DEFAULT_ACTIVE_CORRIDOR_STATE: CorridorRuntimeState = {
+  status: "active",
+  load_ratio: 0,
+  on_active_route: false,
+  on_naive_route: false,
+  quorum_count: 0,
+  quorum_status: "CLEAR",
+};
+
+export function getCorridorState(
+  simulation: SimulateResponse | null | undefined,
+  corridorId: string
+): CorridorRuntimeState {
+  const existing = simulation?.corridor_states?.[corridorId];
+  return existing ?? DEFAULT_ACTIVE_CORRIDOR_STATE;
+}
+
+const benchmarkRowsCache = new Map<string, BenchmarkRow[]>();
+
+function benchmarkCacheKey(cleanBase: string, cityId: string): string {
+  return `${cleanBase}::${cityId}`;
+}
+
+function hydrateSparseSimulation(
+  data: SimulateResponse,
+  cleanBase: string,
+  cityId: string
+): SimulateResponse {
+  const key = benchmarkCacheKey(cleanBase, cityId);
+  const incomingRows = Array.isArray(data.benchmark_rows) ? data.benchmark_rows : [];
+  if (incomingRows.length > 0) {
+    benchmarkRowsCache.set(key, incomingRows);
+  }
+  const cachedRows = benchmarkRowsCache.get(key);
+  const hydratedRows =
+    incomingRows.length > 0 ? incomingRows : (cachedRows ?? []);
+  const disrupted =
+    data.disrupted_geojson && typeof data.disrupted_geojson === "object"
+      ? data.disrupted_geojson
+      : { type: "FeatureCollection", features: [] };
+  const corridorStates =
+    data.corridor_states && typeof data.corridor_states === "object"
+      ? data.corridor_states
+      : {};
+
+  return {
+    ...data,
+    corridor_states: corridorStates,
+    disrupted_geojson: disrupted,
+    benchmark_rows: hydratedRows,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Stateful offline mock fault store (aligned 1:1 with app/backend/quorum_guard.py)
+// ---------------------------------------------------------------------------
+
+const DOT_TOKEN = String.raw`(?:\[dot\]|\(dot\)|\{dot\}|\.)`;
+const AT_TOKEN = String.raw`(?:\[at\]|\(at\)|\{at\})`;
+const TLD_LIST = String.raw`(?:com|org|net|in|edu|gov|io|co|ai|tech)`;
+const KNOWN_MAIL_DOMAINS = String.raw`(?:gmail|yahoo|outlook|hotmail|proton|protonmail|icloud|rediffmail|live|msn|ymail|gmx|aol|zoho)`;
+const DIGIT_WORD = String.raw`(?:zero|one|two|three|four|five|six|seven|eight|nine|oh)`;
+
+const MOCK_FORMAT_CHARS_RE = /\p{Cf}/gu;
+const MOCK_EMAIL_RE = /[\w.+-]+\s*@\s*[\w-]+(?:\s*\.\s*[\w-]+)+/i;
+const MOCK_OBFUSCATED_EMAIL_RE = new RegExp(
+  String.raw`\b[\w.+-]+(?:\s*${DOT_TOKEN}\s*[\w-]+)*\s*${AT_TOKEN}\s*[\w-]+(?:\s*${DOT_TOKEN}\s*[\w-]+)+\b`,
+  "i"
+);
+const MOCK_BARE_EMAIL_DOTTED_RE = new RegExp(
+  String.raw`\b[\w.+-]+\s*${DOT_TOKEN}\s*[\w.+-]+\s+at\s+[\w-]+(?:\s*${DOT_TOKEN}\s*${TLD_LIST})\b`,
+  "i"
+);
+const MOCK_BARE_EMAIL_DOMAIN_RE = new RegExp(
+  String.raw`\b[\w.+-]+\s+at\s+${KNOWN_MAIL_DOMAINS}\s*${DOT_TOKEN}\s*${TLD_LIST}\b`,
+  "i"
+);
+const MOCK_PHONE_CANDIDATE_RE = /(?:\+?[\d(][\d\s()./_,:+-]{7,}\d)/g;
+const MOCK_SPELLED_PHONE_RE = new RegExp(
+  String.raw`\b${DIGIT_WORD}(?:[\s,./_-]+${DIGIT_WORD}){6,}\b`,
+  "i"
+);
+
+function replaceControlChars(input: string): string {
+  let out = "";
+  for (let i = 0; i < input.length; i += 1) {
+    const code = input.charCodeAt(i);
+    out += code <= 0x1f || code === 0x7f ? " " : input[i];
+  }
+  return out;
+}
+
+function scrubOrRejectMockPii(note: string | null | undefined): string | null {
+  if (note == null) return null;
+  const normalized = note.normalize("NFKC");
+  const compact = normalized.replace(MOCK_FORMAT_CHARS_RE, "");
+  if (!replaceControlChars(compact).trim()) return null;
+
+  if (
+    MOCK_EMAIL_RE.test(compact) ||
+    MOCK_OBFUSCATED_EMAIL_RE.test(compact) ||
+    MOCK_BARE_EMAIL_DOTTED_RE.test(compact) ||
+    MOCK_BARE_EMAIL_DOMAIN_RE.test(compact)
+  ) {
+    throw new ApiHttpError(400, "PII rejected: email address detected in note");
+  }
+
+  for (const match of compact.matchAll(MOCK_PHONE_CANDIDATE_RE)) {
+    const digitCount = (match[0].match(/\d/g) ?? []).length;
+    if (digitCount >= 10) {
+      throw new ApiHttpError(400, "PII rejected: phone number detected in note");
+    }
+  }
+
+  if (MOCK_SPELLED_PHONE_RE.test(compact)) {
+    throw new ApiHttpError(400, "PII rejected: spelled-out phone number detected in note");
+  }
+
+  const cleaned = replaceControlChars(compact).replace(/\s+/g, " ").trim().slice(0, 80).trimEnd();
+  return cleaned || null;
+}
 
 interface MockFaultEntry {
   corridor_id: string;
@@ -228,6 +352,7 @@ interface MockFaultEntry {
   quorum_threshold: number;
   updated_at: number;
   notes: string[];
+  burst_seq: number;
 }
 
 interface MockCityFaultStore {
@@ -245,32 +370,18 @@ function computeQuorumStatus(count: number, threshold: number): QuorumStatus {
   return "EDGE_BLOCK";
 }
 
-function createInitialMockStore(cityId: string): MockCityFaultStore {
-  const isBlr = cityId === "bengaluru";
-  const gateId = isBlr ? "C_770_Kanakapura_Road" : "S8_South_Underpass";
-  const gateName = isBlr ? "Kanakapura Rd Corridor" : "South Underpass";
-  const entries = new Map<string, MockFaultEntry>();
-  entries.set(gateId, {
-    corridor_id: gateId,
-    display_name: gateName,
-    category: "waterlogging",
-    nonces: new Set(["seed_1", "seed_2", "seed_3"]),
-    raw_confirmations: 3,
-    quorum_threshold: 5,
-    updated_at: Math.floor(Date.now() / 1000),
-    notes: ["Pre-seeded caution corridor"],
-  });
+function createInitialMockStore(): MockCityFaultStore {
   return {
-    faultVersion: 1,
+    faultVersion: 0,
     gateOverridden: false,
-    entries,
+    entries: new Map<string, MockFaultEntry>(),
   };
 }
 
 function getOrCreateMockStore(cityId: string): MockCityFaultStore {
   let store = mockStores.get(cityId);
   if (!store) {
-    store = createInitialMockStore(cityId);
+    store = createInitialMockStore();
     mockStores.set(cityId, store);
   }
   return store;
@@ -289,7 +400,11 @@ function serializeMockFaults(store: MockCityFaultStore): FaultCardItem[] {
       updated_at: e.updated_at,
       notes: [...e.notes],
     }))
-    .sort((a, b) => b.updated_at - a.updated_at);
+    .sort((a, b) =>
+      b.unique_ephemeral_sessions !== a.unique_ephemeral_sessions
+        ? b.unique_ephemeral_sessions - a.unique_ephemeral_sessions
+        : b.updated_at - a.updated_at
+    );
 }
 
 function buildMockSummary(store: MockCityFaultStore, faults: FaultCardItem[]): FaultSummary {
@@ -305,9 +420,11 @@ function buildMockSummary(store: MockCityFaultStore, faults: FaultCardItem[]): F
 }
 
 function applyMockReportFault(req: ReportFaultRequest): ReportFaultResponse {
+  // Match backend quorum_guard.py: reject PII with HTTP 400 before mutating state
+  const cleanedNote = scrubOrRejectMockPii(req.note);
   const cityId = req.city_id ?? "synthetic_pilot";
   const store = getOrCreateMockStore(cityId);
-  const threshold = req.quorum_threshold ?? 5;
+  const requestedThreshold = req.quorum_threshold ?? 5;
   const burst = Math.max(1, req.session_burst ?? 1);
   const existing = store.entries.get(req.corridor_id);
 
@@ -317,13 +434,14 @@ function applyMockReportFault(req: ReportFaultRequest): ReportFaultResponse {
     category: req.category,
     nonces: new Set<string>(),
     raw_confirmations: 0,
-    quorum_threshold: threshold,
+    quorum_threshold: requestedThreshold,
     updated_at: Math.floor(Date.now() / 1000),
     notes: [],
+    burst_seq: 0,
   };
 
   entry.category = req.category;
-  entry.quorum_threshold = threshold;
+  // Lock quorum_threshold at creation (prevents downgrade attacks, matching quorum_guard.py)
   entry.raw_confirmations += burst;
   entry.updated_at = Math.floor(Date.now() / 1000);
 
@@ -331,22 +449,18 @@ function applyMockReportFault(req: ReportFaultRequest): ReportFaultResponse {
     entry.nonces.add(req.ephemeral_nonce);
   } else {
     for (let i = 0; i < burst; i += 1) {
-      entry.nonces.add(`${req.ephemeral_nonce}_b${i}_${Date.now()}`);
+      entry.nonces.add(`${req.ephemeral_nonce}:b:${entry.burst_seq}`);
+      entry.burst_seq += 1;
     }
   }
 
-  if (req.note && req.note.trim()) {
-    entry.notes = [req.note.trim().slice(0, 80), ...entry.notes].slice(0, 3);
+  if (cleanedNote !== null && !entry.notes.includes(cleanedNote)) {
+    entry.notes = [...entry.notes, cleanedNote].slice(-3);
   }
 
   store.entries.set(req.corridor_id, entry);
   store.faultVersion += 1;
-
-  const isBlr = cityId === "bengaluru";
-  const gateId = isBlr ? "C_770_Kanakapura_Road" : "S8_South_Underpass";
-  if (req.corridor_id === gateId) {
-    store.gateOverridden = true;
-  }
+  // Do NOT flip gateOverridden on report submission (matches quorum_guard.py).
 
   const allFaults = serializeMockFaults(store);
   const summary = buildMockSummary(store, allFaults);
@@ -368,16 +482,12 @@ function applyMockReportFault(req: ReportFaultRequest): ReportFaultResponse {
 }
 
 function applyMockResetFaults(cityId: CityId, restoreAutoGate: boolean): ResetFaultsResponse {
-  const next = restoreAutoGate
-    ? createInitialMockStore(cityId)
-    : {
-        faultVersion: (mockStores.get(cityId)?.faultVersion ?? 1) + 1,
-        gateOverridden: true,
-        entries: new Map<string, MockFaultEntry>(),
-      };
-  if (restoreAutoGate) {
-    next.faultVersion = (mockStores.get(cityId)?.faultVersion ?? 1) + 1;
-  }
+  const prevVersion = mockStores.get(cityId)?.faultVersion ?? 0;
+  const next: MockCityFaultStore = {
+    faultVersion: prevVersion + 1,
+    gateOverridden: !restoreAutoGate,
+    entries: new Map<string, MockFaultEntry>(),
+  };
   mockStores.set(cityId, next);
   const allFaults = serializeMockFaults(next);
   return {
@@ -517,22 +627,83 @@ export const apiClient = {
     req: SimulateRequest,
     baseUrl = DEFAULT_BASE_URL,
     forceMock = false,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    options?: { sparse?: boolean }
   ): Promise<{ data: SimulateResponse; isMock: boolean }> {
+    const cityId = req.city_id ?? "synthetic_pilot";
     if (forceMock) return { data: buildMockSimWithStore(req), isMock: true };
     const cleanBase = normalizeBaseUrl(baseUrl);
+    const sparse = options?.sparse ?? true;
+    const query = sparse ? "?sparse=1" : "?sparse=0";
     try {
-      const data = await fetchWithTimeout<SimulateResponse>(
-        `${cleanBase}/api/simulate`,
+      const raw = await fetchWithTimeout<SimulateResponse>(
+        `${cleanBase}/api/simulate${query}`,
         { method: "POST", body: JSON.stringify(req) },
         12000,
         signal
       );
-      return { data, isMock: false };
+      return { data: hydrateSparseSimulation(raw, cleanBase, cityId), isMock: false };
     } catch (err) {
       if (err instanceof ApiHttpError) throw err;
       if (err instanceof DOMException && err.name === "AbortError") throw err;
       return { data: buildMockSimWithStore(req), isMock: true };
+    }
+  },
+
+  async fetchFullBenchmarks(
+    cityId: CityId,
+    baseUrl = DEFAULT_BASE_URL,
+    forceMock = false,
+    signal?: AbortSignal
+  ): Promise<{ rows: BenchmarkRow[]; isMock: boolean }> {
+    if (forceMock) {
+      const mockSim = buildMockSimWithStore({
+        city_id: cityId,
+        mode: "combined",
+        gtfs_mode: "full_gtfs",
+        severity_pct: 44.8,
+        compare_naive_gps: false,
+      });
+      return { rows: mockSim.benchmark_rows, isMock: true };
+    }
+    const cleanBase = normalizeBaseUrl(baseUrl);
+    const key = benchmarkCacheKey(cleanBase, cityId);
+    const cached = benchmarkRowsCache.get(key);
+    if (cached && cached.length > 0) {
+      return { rows: cached, isMock: false };
+    }
+    try {
+      const raw = await fetchWithTimeout<SimulateResponse>(
+        `${cleanBase}/api/simulate?sparse=0`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            city_id: cityId,
+            mode: "combined",
+            gtfs_mode: "full_gtfs",
+            severity_pct: 44.8,
+            compare_naive_gps: false,
+          }),
+        },
+        15000,
+        signal
+      );
+      const rows = Array.isArray(raw.benchmark_rows) ? raw.benchmark_rows : [];
+      if (rows.length > 0) {
+        benchmarkRowsCache.set(key, rows);
+      }
+      return { rows, isMock: false };
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") throw err;
+      if (err instanceof ApiHttpError) throw err;
+      const mockSim = buildMockSimWithStore({
+        city_id: cityId,
+        mode: "combined",
+        gtfs_mode: "full_gtfs",
+        severity_pct: 44.8,
+        compare_naive_gps: false,
+      });
+      return { rows: mockSim.benchmark_rows, isMock: true };
     }
   },
 

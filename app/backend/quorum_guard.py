@@ -110,7 +110,26 @@ class QuorumGuard:
         self._lock = threading.Lock()
         self._faults: dict[tuple[str, str], FaultRecord] = {}
         self._fault_version: dict[str, int] = {}
+        self._topology_version: dict[str, int] = {}
+        self._last_topology: dict[str, tuple[frozenset[int], frozenset[int], bool]] = {}
         self._gate_overridden: dict[str, bool] = {}
+
+    def get_topology_version(self, city_id: str) -> int:
+        with self._lock:
+            return self._topology_version.get(city_id, 0)
+
+    def _bump_topology_if_changed_unlocked(
+        self,
+        city_id: str,
+        blocked: frozenset[int],
+        caution: frozenset[int],
+        gate_overridden: bool,
+    ) -> None:
+        topo = (blocked, caution, gate_overridden)
+        prev = self._last_topology.get(city_id, (frozenset(), frozenset(), False))
+        if topo != prev:
+            self._last_topology[city_id] = topo
+            self._topology_version[city_id] = self._topology_version.get(city_id, 0) + 1
 
     @staticmethod
     def status_for_count(unique_count: int, threshold: int = DEFAULT_QUORUM_THRESHOLD) -> str:
@@ -263,7 +282,10 @@ class QuorumGuard:
             # the severity-driven dynamic gate. Use reset_city(restore_auto_gate=False)
             # to explicitly override the auto gate.
 
-            _, _, cards, summary, _ = self._build_city_snapshot_unlocked(city_id, threshold=None)
+            blocked, caution, cards, summary, gate_overridden = self._build_city_snapshot_unlocked(
+                city_id, threshold=None
+            )
+            self._bump_topology_if_changed_unlocked(city_id, blocked, caution, gate_overridden)
             unique_count = len(rec.nonces)
             status = self.status_for_count(unique_count, threshold=eff_threshold)
 
@@ -295,7 +317,8 @@ class QuorumGuard:
             self._gate_overridden[city_id] = not restore_auto_gate
             new_version = self._fault_version.get(city_id, 0) + 1
             self._fault_version[city_id] = new_version
-            _, _, cards, summary, _ = self._build_city_snapshot_unlocked(city_id)
+            blocked, caution, cards, summary, gate_overridden = self._build_city_snapshot_unlocked(city_id)
+            self._bump_topology_if_changed_unlocked(city_id, blocked, caution, gate_overridden)
             return {
                 "status": "ok",
                 "city_id": city_id,

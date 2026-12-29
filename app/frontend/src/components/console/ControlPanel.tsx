@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   ArrowLeftRight,
@@ -106,6 +106,27 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
   const corridorsTotal = simulation?.scenario.corridors_total ?? baseMap?.corridors_total ?? "—";
   const wards = baseMap?.wards ?? [];
   const pois = baseMap?.pois ?? [];
+  const hasFullGtfs = baseMap ? baseMap.has_full_gtfs : true;
+
+  // P0 fix: auto-pick a valid destination when switching into custom_od so we never send null -> HTTP 404
+  useEffect(() => {
+    if (queryKind !== "custom_od" || !baseMap) return;
+    const isValid =
+      destinationId !== null &&
+      (baseMap.pois.some((p) => p.poi_id === destinationId) ||
+        baseMap.wards.some((w) => w.ward_id === destinationId));
+    if (!isValid) {
+      const fallback = baseMap.pois[0]?.poi_id ?? baseMap.wards[0]?.ward_id ?? null;
+      if (fallback) {
+        setDestinationId(fallback);
+      }
+    }
+  }, [queryKind, destinationId, baseMap, setDestinationId]);
+
+  const realizedCutPct =
+    simulation && simulation.scenario.corridors_total > 0
+      ? (simulation.scenario.corridors_cut / simulation.scenario.corridors_total) * 100
+      : null;
 
   const topRoi = simulation?.overlays.simulated_planning_roi.top3[0] ?? null;
   const fallbackRepair = baseMap?.repairs[0] ?? null;
@@ -199,10 +220,16 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
         />
         <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
           Closed roads: {simulation?.scenario.corridors_cut ?? "—"} of {corridorsTotal}
+          {realizedCutPct != null ? ` (${realizedCutPct.toFixed(1)}% realized)` : ""}
           {engineerView && simulation
             ? ` · Quorum blocks: ${simulation.scenario.corridors_blocked_quorum}`
             : ""}
         </div>
+        {cityId === "bengaluru" && severityPct >= 10 && (
+          <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
+            Elevated flyovers &amp; bridges stay shielded from surface flooding.
+          </div>
+        )}
       </div>
 
       <div>
@@ -220,21 +247,32 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
           {GTFS_ORDER.map((slug) => {
             const g = GTFS_LABELS[slug];
             const active = gtfsMode === slug;
+            const unavailable = slug === "full_gtfs" && !hasFullGtfs;
             return (
               <button
                 key={slug}
                 type="button"
+                disabled={unavailable}
                 className={active ? "glass-tile-active" : "glass-tile"}
                 style={{
                   minHeight: 36,
                   padding: "6px 6px",
                   fontSize: 12,
                   fontWeight: 600,
-                  cursor: "pointer",
+                  cursor: unavailable ? "not-allowed" : "pointer",
+                  opacity: unavailable ? 0.5 : 1,
                 }}
-                onClick={() => setGtfsMode(slug)}
+                onClick={() => {
+                  if (!unavailable) setGtfsMode(slug);
+                }}
                 aria-pressed={active}
-                title={engineerView ? g.engineerLabel : g.label}
+                title={
+                  unavailable
+                    ? "Full GTFS feed is not available for this city"
+                    : engineerView
+                      ? g.engineerLabel
+                      : g.label
+                }
               >
                 {g.label}
                 {engineerView && (
@@ -440,6 +478,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
                       fontSize: 13,
                     }}
                   >
+                    <option value="">Select destination…</option>
                     {pois.length > 0 && (
                       <optgroup label="Hospitals, Schools & Markets">
                         {pois.map((p) => (

@@ -35,6 +35,7 @@ export const AppShell: React.FC = () => {
     baseMap,
     openFaultModal,
     refreshAll,
+    runSimulation,
   } = useApp();
   const navigate = useNavigate();
   const location = useLocation();
@@ -243,7 +244,10 @@ export const AppShell: React.FC = () => {
               type="button"
               className="btn"
               style={{ minHeight: 36, padding: "5px 12px", fontSize: 13 }}
-              onClick={() => void refreshAll()}
+              onClick={() => {
+                void refreshAll();
+                void runSimulation();
+              }}
             >
               Retry Live Server
             </button>

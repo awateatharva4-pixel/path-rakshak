@@ -240,6 +240,7 @@ export const MapCanvas: React.FC = () => {
     baseGeoJson,
     simulation,
     policyMode,
+    gtfsMode,
     policePing,
     showNaiveOverlay,
     previewRepairId,
@@ -773,7 +774,7 @@ export const MapCanvas: React.FC = () => {
 
     if (map.getSource("corridors")) {
       map.removeFeatureState({ source: "corridors" });
-      for (const [id, st] of Object.entries(simulation.corridor_states)) {
+      for (const [id, st] of Object.entries(simulation.corridor_states ?? {})) {
         map.setFeatureState(
           { source: "corridors", id },
           {
@@ -805,8 +806,10 @@ export const MapCanvas: React.FC = () => {
       );
     }
     const disruptedSrc = map.getSource("disrupted-edges") as maplibregl.GeoJSONSource | undefined;
-    if (disruptedSrc && simulation.disrupted_geojson) {
-      disruptedSrc.setData(simulation.disrupted_geojson as unknown as GeoJSON.FeatureCollection);
+    if (disruptedSrc) {
+      disruptedSrc.setData(
+        (simulation.disrupted_geojson ?? EMPTY_FC) as unknown as GeoJSON.FeatureCollection
+      );
     }
   }, [mapLoaded, baseMap, baseGeoJson, simulation, showNaiveOverlay]);
 
@@ -867,7 +870,7 @@ export const MapCanvas: React.FC = () => {
     }
   }, [mapLoaded, loadingSim]);
 
-  // Wire all Map Layer visibility toggles live in WebGL
+  // Wire all Map Layer visibility toggles & gently dim bus corridors on road_only
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapLoaded) return;
@@ -879,7 +882,24 @@ export const MapCanvas: React.FC = () => {
     toggle("corridors-transit", layers.transit);
     toggle("disrupted-line", layers.disrupted);
     toggle("naive-route-line", layers.naive && showNaiveOverlay);
-  }, [mapLoaded, layers, showNaiveOverlay]);
+
+    if (map.getLayer("corridors-transit")) {
+      map.setPaintProperty(
+        "corridors-transit",
+        "line-opacity",
+        gtfsMode === "road_only" ? 0.08 : 0.35
+      );
+    }
+    if (map.getLayer("corridors-line")) {
+      map.setPaintProperty(
+        "corridors-line",
+        "line-opacity",
+        gtfsMode === "road_only"
+          ? ["case", ["==", ["get", "mode"], "bus"], 0.22, 0.88]
+          : 0.88
+      );
+    }
+  }, [mapLoaded, layers, showNaiveOverlay, gtfsMode]);
 
   const topRoi = simulation?.overlays.simulated_planning_roi.top3?.[0];
   const erOverlay = simulation?.overlays.simulated_er_pre_alert;
@@ -1155,7 +1175,7 @@ export const MapCanvas: React.FC = () => {
           </div>
         </div>
 
-        {topRoi && (
+        {topRoi ? (
           <div className="frosted-panel desktop-only-card" style={{ borderRadius: 16, padding: 12, fontSize: 13 }}>
             <span className="badge-simulated">Simulated #1 Repair ROI</span>
             <div style={{ marginTop: 6, fontWeight: 700 }}>
@@ -1173,7 +1193,22 @@ export const MapCanvas: React.FC = () => {
               {previewRepairId === topRoi.repair_id ? "Exit Preview" : "Preview Repair"}
             </button>
           </div>
-        )}
+        ) : previewRepairId !== null ? (
+          <div className="frosted-panel desktop-only-card" style={{ borderRadius: 16, padding: 12, fontSize: 13 }}>
+            <span className="badge-simulated">Repair Preview Active</span>
+            <div style={{ marginTop: 6, fontWeight: 700 }}>
+              Previewing repair: {activeRepairName}
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ width: "100%", marginTop: 8, padding: "6px 10px", fontSize: 12.5, borderRadius: 10 }}
+              onClick={() => setPreviewRepairId(null)}
+            >
+              Previewing repair · Exit Preview
+            </button>
+          </div>
+        ) : null}
       </div>
 
       <EdgeClickPopover />

@@ -1,10 +1,11 @@
 import React, { useEffect } from "react";
 import { AlertTriangle, X } from "lucide-react";
 import { useApp } from "../../state/AppContext";
+import { getCorridorState } from "../../api/client";
 import { quorumPlainLabel, sourcePlainInfo, uiModePlain } from "../../utils/plainLabels";
 
 export const EdgeClickPopover: React.FC = () => {
-  const { selectedEdge, setSelectedEdge, simulation, openFaultModal, engineerView } = useApp();
+  const { selectedEdge, setSelectedEdge, simulation, baseMap, openFaultModal, engineerView } = useApp();
 
   useEffect(() => {
     if (!selectedEdge) return;
@@ -19,12 +20,28 @@ export const EdgeClickPopover: React.FC = () => {
 
   if (!selectedEdge) return null;
 
-  const state = simulation?.corridor_states[selectedEdge.id];
+  const rawState = simulation?.corridor_states?.[selectedEdge.id];
+  const state = getCorridorState(simulation, selectedEdge.id);
   const litInfo = sourcePlainInfo(selectedEdge.lit_source);
   const stepInfo = sourcePlainInfo(selectedEdge.step_source);
-  const quorumCount = state?.quorum_count ?? 0;
-  const quorumStatus = state?.quorum_status ?? "CLEAR";
+  const quorumCount = state.quorum_count;
+  const quorumStatus = state.quorum_status;
   const quorumLabel = quorumPlainLabel(quorumStatus);
+  const faultCard = baseMap?.active_faults.find((f) => f.corridor_id === selectedEdge.id);
+  const quorumThreshold =
+    faultCard?.quorum_threshold ?? simulation?.solver_config.quorum_threshold ?? 5;
+  const statusBadgeText =
+    state.status === "repaired"
+      ? "Restored (Preview)"
+      : state.status === "quorum_blocked"
+        ? `Closed (${quorumThreshold}+ reports)`
+        : state.status === "disrupted"
+          ? "Closed (Flood)"
+          : "Open";
+  const statusBadgeCls =
+    state.status === "disrupted" || state.status === "quorum_blocked"
+      ? "badge-proxy"
+      : "badge-verified";
 
   return (
     <div
@@ -55,6 +72,14 @@ export const EdgeClickPopover: React.FC = () => {
 
       <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 12, fontSize: 13 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+          <span>Status</span>
+          <span className={statusBadgeCls}>
+            {statusBadgeText}
+            {engineerView ? ` (${state.status})` : ""}
+          </span>
+        </div>
+
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
           <span>
             Streetlights: <strong>{selectedEdge.lit ? "Yes" : "No"}</strong>
           </span>
@@ -77,15 +102,16 @@ export const EdgeClickPopover: React.FC = () => {
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <span>How crowded</span>
           <strong className="mono">
-            {(state?.load_ratio ?? 0.85).toFixed(2)}×
-            {engineerView ? " MSA" : ""}
+            {rawState?.load_ratio != null
+              ? `${rawState.load_ratio.toFixed(2)}×${engineerView ? " MSA" : ""}`
+              : "—"}
           </strong>
         </div>
 
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
           <span>Confirmed by</span>
           <strong className="tabular" style={{ textAlign: "right" }}>
-            {quorumCount}/5 · {quorumLabel}
+            {quorumCount}/{quorumThreshold} · {quorumLabel}
             {engineerView ? ` (${quorumStatus})` : ""}
           </strong>
         </div>
