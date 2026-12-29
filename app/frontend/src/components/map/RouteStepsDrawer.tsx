@@ -12,8 +12,15 @@ const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export const RouteStepsDrawer: React.FC<Props> = ({ open, onClose }) => {
-  const { simulation, engineerView, queryKind, originWard, destinationId, setSelectedEdge } =
-    useApp();
+  const {
+    simulation,
+    simError,
+    engineerView,
+    queryKind,
+    originWard,
+    destinationId,
+    setSelectedEdge,
+  } = useApp();
   const titleId = useId();
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -79,13 +86,15 @@ export const RouteStepsDrawer: React.FC<Props> = ({ open, onClose }) => {
   const totalMin = steps.reduce((acc, s) => acc + s.minutes, 0);
   const isSameWard =
     queryKind === "custom_od" && destinationId !== null && destinationId === originWard;
-  const emptyStepsMessage = !simulation
-    ? "Calculating route steps…"
-    : isSameWard
-      ? "You are already in the destination neighborhood — 0 travel steps needed."
-      : queryKind === "custom_od" || queryKind === "nearest_er"
-        ? "No open path found under the current flood and safety settings. Try Balanced mode, lower flood severity, or preview a repair."
-        : "Choose a destination or Hospital mode to see step-by-step directions.";
+  const emptyStepsMessage = simError
+    ? "Couldn't load route steps. Close this drawer and tap Retry to try again."
+    : !simulation
+      ? "Calculating route steps…"
+      : isSameWard
+        ? "You are already in the destination neighborhood — 0 travel steps needed."
+        : queryKind === "custom_od" || queryKind === "nearest_er"
+          ? "No open path found under the current flood and safety settings. Try Balanced mode, lower flood severity, or preview a repair."
+          : "Choose a destination or Hospital mode to see step-by-step directions.";
 
   return (
     <div
@@ -226,7 +235,9 @@ export const RouteStepsDrawer: React.FC<Props> = ({ open, onClose }) => {
           }}
         >
           <span>Total Trip Time</span>
-          <span className="mono tabular">{totalMin.toFixed(1)} min</span>
+          <span className="mono tabular">
+            {steps.length === 0 && !simulation ? "—" : `${totalMin.toFixed(1)} min`}
+          </span>
         </div>
       </div>
     </div>

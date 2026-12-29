@@ -11,6 +11,9 @@ APP_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = Path(os.getenv("PR_DATA_DIR", str(APP_ROOT / "data"))).resolve()
 MANIFEST_PATH = DATA_DIR / "cities_manifest.json"
 FRONTEND_DIST_DIR = Path(os.getenv("PR_FRONTEND_DIST", str(APP_ROOT / "frontend" / "dist"))).resolve()
+STATIC_PRESETS_DIR = Path(
+    os.getenv("PR_STATIC_PRESETS_DIR", str(Path(__file__).resolve().parent / "static_presets"))
+).resolve()
 
 # Solver invariants synced 1-to-1 with v5 baker/precompute_sweeps.py
 DISCONNECTED_PENALTY_MIN: float = 60.0
@@ -37,9 +40,9 @@ MEMORY_LIMIT_MB: int = 512
 
 # Size-aware LRU cache caps (prevents Render Free Tier 512 MB OOM on Bengaluru)
 SIMULATE_CACHE_MAX_ENTRIES: int = 16
-LARGE_GRAPH_SIM_CACHE_MAX: int = 2
+LARGE_GRAPH_SIM_CACHE_MAX: int = 16
 BASE_EVAL_CACHE_MAX: int = 4
-LARGE_GRAPH_BASE_EVAL_CACHE_MAX: int = 4
+LARGE_GRAPH_BASE_EVAL_CACHE_MAX: int = 16
 
 # Demand trip shares across essential destination types
 TRIP_SHARES: dict[str, float] = {

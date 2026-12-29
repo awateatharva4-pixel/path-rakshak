@@ -60,7 +60,10 @@ function poiColor(poiType: PoiType | string | undefined): string {
   return "#b45309";
 }
 
-export const SvgFallbackMap: React.FC<{ isDusk: boolean }> = ({ isDusk }) => {
+export const SvgFallbackMap: React.FC<{ isDusk: boolean; showBlocked?: boolean }> = ({
+  isDusk,
+  showBlocked = true,
+}) => {
   const { baseGeoJson, baseMap, simulation, showNaiveOverlay, setSelectedEdge } = useApp();
 
   const split = useMemo(() => splitBaseGeoJson(baseGeoJson), [baseGeoJson]);
@@ -87,10 +90,19 @@ export const SvgFallbackMap: React.FC<{ isDusk: boolean }> = ({ isDusk }) => {
         : [],
     [showNaiveOverlay, simulation?.naive_routes_geojson]
   );
-  const disruptedFeatures = useMemo(
-    () => ((simulation?.disrupted_geojson as GeoJsonFeatureCollection | undefined)?.features ?? []),
-    [simulation?.disrupted_geojson]
-  );
+  const disruptedFeatures = useMemo(() => {
+    if (!showBlocked) return [];
+    const explicit =
+      (simulation?.disrupted_geojson as GeoJsonFeatureCollection | undefined)?.features ?? [];
+    if (explicit.length > 0) return explicit;
+    const states = simulation?.corridor_states;
+    if (!states) return [];
+    return split.corridors.features.filter((f) => {
+      const id = String(f.properties.id ?? f.properties.corridor_id ?? f.id);
+      const st = states[id]?.status;
+      return st === "disrupted" || st === "quorum_blocked";
+    });
+  }, [showBlocked, simulation?.disrupted_geojson, simulation?.corridor_states, split.corridors.features]);
 
   const project = useMemo(() => {
     const pts: Array<[number, number]> = [];
@@ -240,17 +252,15 @@ export const SvgFallbackMap: React.FC<{ isDusk: boolean }> = ({ isDusk }) => {
           const id = String(f.properties.id ?? f.properties.corridor_id ?? f.id);
           const d = geometryToPath(f.geometry, project);
           if (!d) return null;
-          const st = simulation?.corridor_states[id];
+          const st = simulation?.corridor_states?.[id];
           const isLarge = sampledCorridors.length > 200;
+          const isBlocked =
+            showBlocked && (st?.status === "disrupted" || st?.status === "quorum_blocked");
           const isFlagged =
-            st?.status === "repaired" ||
-            st?.status === "disrupted" ||
-            st?.status === "quorum_blocked" ||
-            st?.quorum_status === "CAUTION";
+            st?.status === "repaired" || isBlocked || st?.quorum_status === "CAUTION";
           let stroke = isDusk ? (f.properties.lit ? "#f4c95d" : "#546475") : "#b5afa2";
           if (st?.status === "repaired") stroke = isDusk ? "#4ade80" : "#2c5e4f";
-          else if (st?.status === "disrupted" || st?.status === "quorum_blocked")
-            stroke = isDusk ? "#e05a47" : "#9a2c20";
+          else if (isBlocked) stroke = isDusk ? "#e05a47" : "#9a2c20";
           else if (st?.quorum_status === "CAUTION") stroke = isDusk ? "#e08e45" : "#b86b35";
           else if (!isDusk && f.properties.mode === "bus") stroke = "#2c5e4f";
           else if (!isDusk && f.properties.mode === "bridge") stroke = "#1e3a5f";

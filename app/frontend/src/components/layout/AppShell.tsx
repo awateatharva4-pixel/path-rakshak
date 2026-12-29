@@ -245,8 +245,11 @@ export const AppShell: React.FC = () => {
               className="btn"
               style={{ minHeight: 36, padding: "5px 12px", fontSize: 13 }}
               onClick={() => {
-                void refreshAll();
-                void runSimulation();
+                if (isOfflineMock) {
+                  void refreshAll();
+                } else {
+                  void runSimulation();
+                }
               }}
             >
               Retry Live Server

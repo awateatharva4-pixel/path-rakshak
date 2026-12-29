@@ -12,7 +12,7 @@ import sqlite3
 import struct
 import sys
 import threading
-from typing import Any, Callable, Optional
+from typing import Any, Callable, NamedTuple, Optional
 
 from app.backend.config import DATA_DIR, MANIFEST_PATH
 
@@ -653,6 +653,19 @@ def load_manifest(manifest_path: Path = MANIFEST_PATH) -> tuple[str, list[dict[s
     return default_city, enriched
 
 
+class ActiveCityHealthSnapshot(NamedTuple):
+    """Atomic immutable tuple snapshot of active city metadata for lock-free /health reads."""
+
+    city_id: str
+    node_count: int
+    directed_edge_count: int
+    raw_edge_count: int
+    corridor_count: int
+    dead_corridors: int
+    lit_osm_pct: float
+    step_osm_pct: float
+
+
 class CityStoreManager:
     """Thread-safe 1-active-city RAM manager with explicit eviction on city switch."""
 
@@ -670,6 +683,25 @@ class CityStoreManager:
         self._entries = entries
         self._entries_by_id = {entry["city_id"]: entry for entry in entries}
         self._active_ctx: Optional[CityContext] = None
+        self._health_snapshot: Optional[ActiveCityHealthSnapshot] = None
+
+    @staticmethod
+    def _make_health_snapshot(ctx: CityContext) -> ActiveCityHealthSnapshot:
+        meta = ctx.meta
+        return ActiveCityHealthSnapshot(
+            city_id=ctx.city_id,
+            node_count=meta["node_count"],
+            directed_edge_count=meta["directed_edge_count"],
+            raw_edge_count=meta["raw_edge_count"],
+            corridor_count=meta["corridor_count"],
+            dead_corridors=meta["dead_corridors"],
+            lit_osm_pct=meta["lit_osm_pct"],
+            step_osm_pct=meta["step_osm_pct"],
+        )
+
+    def get_health_snapshot(self) -> Optional[ActiveCityHealthSnapshot]:
+        """Return the latest atomic active-city health snapshot without acquiring _lock."""
+        return self._health_snapshot
 
     @property
     def default_city(self) -> str:
@@ -688,24 +720,29 @@ class CityStoreManager:
         target = city_id if city_id is not None else self._default_city
         evicted_city_id: Optional[str] = None
         did_evict = False
-        with self._lock:
-            entry = self._entries_by_id.get(target)
-            if entry is None:
-                raise KeyError(f"Unknown city_id: '{target}'")
-            if self._active_ctx is not None and self._active_ctx.city_id == target:
-                return self._active_ctx
-            if not entry.get("available"):
-                raise FileNotFoundError(f"City '{target}' artifacts are not available on disk")
-            # Enforce at most 1 active CityContext in RAM.
-            if self._active_ctx is not None:
-                evicted_city_id = self._active_ctx.city_id
-                self._active_ctx = None
-                did_evict = True
-            ctx = load_city_context(target, entry, base_dir=self._data_dir)
-            self._active_ctx = ctx
-        # Fire eviction hook and GC outside _lock so external cache locks never deadlock or stall.
-        if evicted_city_id is not None and self._on_city_evict is not None:
-            self._on_city_evict(evicted_city_id)
-        if did_evict:
-            gc.collect()
-        return ctx
+        try:
+            with self._lock:
+                entry = self._entries_by_id.get(target)
+                if entry is None:
+                    raise KeyError(f"Unknown city_id: '{target}'")
+                if self._active_ctx is not None and self._active_ctx.city_id == target:
+                    return self._active_ctx
+                if not entry.get("available"):
+                    raise FileNotFoundError(f"City '{target}' artifacts are not available on disk")
+                # Enforce at most 1 active CityContext in RAM.
+                if self._active_ctx is not None:
+                    evicted_city_id = self._active_ctx.city_id
+                    self._active_ctx = None
+                    self._health_snapshot = None
+                    did_evict = True
+                ctx = load_city_context(target, entry, base_dir=self._data_dir)
+                self._active_ctx = ctx
+                self._health_snapshot = self._make_health_snapshot(ctx)
+                return ctx
+        finally:
+            # Fire eviction hook and GC outside _lock so external cache locks never deadlock or stall,
+            # including when load_city_context raises after clearing _active_ctx.
+            if evicted_city_id is not None and self._on_city_evict is not None:
+                self._on_city_evict(evicted_city_id)
+            if did_evict:
+                gc.collect()

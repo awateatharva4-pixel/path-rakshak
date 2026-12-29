@@ -233,7 +233,13 @@ function applyBasemapPaint(map: maplibregl.Map, dusk: boolean, failed: boolean):
   }
 }
 
-function buildCorridorWidthExpr(large: boolean): maplibregl.ExpressionSpecification {
+function buildCorridorWidthExpr(
+  large: boolean,
+  showBlocked = true
+): maplibregl.ExpressionSpecification {
+  const isBlocked = showBlocked
+    ? (["boolean", ["feature-state", "blocked"], false] as maplibregl.ExpressionSpecification)
+    : false;
   if (large) {
     return [
       "interpolate",
@@ -242,7 +248,7 @@ function buildCorridorWidthExpr(large: boolean): maplibregl.ExpressionSpecificat
       11,
       [
         "case",
-        ["boolean", ["feature-state", "blocked"], false],
+        isBlocked,
         2.6,
         ["boolean", ["feature-state", "repaired"], false],
         2.6,
@@ -253,7 +259,7 @@ function buildCorridorWidthExpr(large: boolean): maplibregl.ExpressionSpecificat
       13,
       [
         "case",
-        ["boolean", ["feature-state", "blocked"], false],
+        isBlocked,
         3.0,
         ["boolean", ["feature-state", "repaired"], false],
         3.0,
@@ -264,7 +270,7 @@ function buildCorridorWidthExpr(large: boolean): maplibregl.ExpressionSpecificat
       15,
       [
         "case",
-        ["boolean", ["feature-state", "blocked"], false],
+        isBlocked,
         3.4,
         ["boolean", ["feature-state", "repaired"], false],
         3.4,
@@ -276,7 +282,7 @@ function buildCorridorWidthExpr(large: boolean): maplibregl.ExpressionSpecificat
   }
   return [
     "case",
-    ["boolean", ["feature-state", "blocked"], false],
+    isBlocked,
     3.2,
     ["boolean", ["feature-state", "repaired"], false],
     3.2,
@@ -289,13 +295,17 @@ function buildCorridorWidthExpr(large: boolean): maplibregl.ExpressionSpecificat
 function buildCorridorOpacityExpr(
   dusk: boolean,
   roadOnly: boolean,
-  large: boolean
+  large: boolean,
+  showBlocked = true
 ): maplibregl.ExpressionSpecification {
   const baseOpacity = large ? (dusk ? 0.36 : 0.26) : 0.85;
   const busOpacity = roadOnly ? (large ? 0.08 : 0.22) : large ? (dusk ? 0.14 : 0.1) : 0.85;
+  const isBlocked = showBlocked
+    ? (["boolean", ["feature-state", "blocked"], false] as maplibregl.ExpressionSpecification)
+    : false;
   return [
     "case",
-    ["boolean", ["feature-state", "blocked"], false],
+    isBlocked,
     0.85,
     ["boolean", ["feature-state", "repaired"], false],
     0.88,
@@ -370,13 +380,19 @@ function annotatePoiLabelImages(
   return { type: "FeatureCollection", features };
 }
 
-function buildCorridorColorExpr(dusk: boolean): maplibregl.ExpressionSpecification {
+function buildCorridorColorExpr(
+  dusk: boolean,
+  showBlocked = true
+): maplibregl.ExpressionSpecification {
+  const isBlocked = showBlocked
+    ? (["boolean", ["feature-state", "blocked"], false] as maplibregl.ExpressionSpecification)
+    : false;
   if (dusk) {
     return [
       "case",
       ["boolean", ["feature-state", "repaired"], false],
       "#4ade80",
-      ["boolean", ["feature-state", "blocked"], false],
+      isBlocked,
       "#e05a47",
       ["boolean", ["feature-state", "caution"], false],
       "#e08e45",
@@ -389,7 +405,7 @@ function buildCorridorColorExpr(dusk: boolean): maplibregl.ExpressionSpecificati
     "case",
     ["boolean", ["feature-state", "repaired"], false],
     "#2c5e4f",
-    ["boolean", ["feature-state", "blocked"], false],
+    isBlocked,
     "#9a2c20",
     ["boolean", ["feature-state", "caution"], false],
     "#b86b35",
@@ -399,6 +415,10 @@ function buildCorridorColorExpr(dusk: boolean): maplibregl.ExpressionSpecificati
     "#1e3a5f",
     "#b5afa2",
   ];
+}
+
+function formatSignedPp(val: number): string {
+  return val > 0 ? `+${val}` : `${val}`;
 }
 
 export const MapCanvas: React.FC = () => {
@@ -436,6 +456,7 @@ export const MapCanvas: React.FC = () => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const loadedCityRef = useRef<string | null>(null);
+  const loadedGeoJsonRef = useRef<GeoJsonFeatureCollection | null>(null);
   const isDuskRef = useRef<boolean>(isDusk);
   const basemapFailedRef = useRef<boolean>(false);
 
@@ -1012,6 +1033,7 @@ export const MapCanvas: React.FC = () => {
       mapRef.current?.remove();
       mapRef.current = null;
       loadedCityRef.current = null;
+      loadedGeoJsonRef.current = null;
       setMapLoaded(false);
     };
   }, [setSelectedEdge, webglFailed]);
@@ -1023,19 +1045,26 @@ export const MapCanvas: React.FC = () => {
     if (loadedCityRef.current && loadedCityRef.current !== cityId) {
       clearAllMapSources(map);
       loadedCityRef.current = null;
+      loadedGeoJsonRef.current = null;
     }
   }, [mapLoaded, cityId]);
 
-  // Only call setData on base sources when the CITY actually changes (single-pass splitBaseGeoJson)
+  // Replace base sources whenever the city OR GeoJSON reference changes (e.g. mock -> live retry)
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapLoaded) return;
     if (!baseMap || !baseGeoJson) {
       clearAllMapSources(map);
       loadedCityRef.current = null;
+      loadedGeoJsonRef.current = null;
       return;
     }
-    if (loadedCityRef.current === baseMap.city_id) return;
+    if (
+      loadedCityRef.current === baseMap.city_id &&
+      loadedGeoJsonRef.current === baseGeoJson
+    ) {
+      return;
+    }
 
     const corridorsSrc = map.getSource("corridors") as maplibregl.GeoJSONSource | undefined;
     const wardsSrc = map.getSource("wards") as maplibregl.GeoJSONSource | undefined;
@@ -1046,6 +1075,7 @@ export const MapCanvas: React.FC = () => {
 
     // Bulk-clear ALL stale sources and feature-states before replacing data
     clearAllMapSources(map);
+    loadedGeoJsonRef.current = null;
 
     const split = splitBaseGeoJson(baseGeoJson);
 
@@ -1056,6 +1086,7 @@ export const MapCanvas: React.FC = () => {
     wardLabelsSrc?.setData(buildWardLabelCollection(map, baseMap, split.wards));
 
     loadedCityRef.current = baseMap.city_id;
+    loadedGeoJsonRef.current = baseGeoJson;
 
     map.flyTo({
       center: [baseMap.center[0], baseMap.center[1]],
@@ -1199,7 +1230,11 @@ export const MapCanvas: React.FC = () => {
       ]);
     }
     if (map.getLayer("corridors-line")) {
-      map.setPaintProperty("corridors-line", "line-color", buildCorridorColorExpr(isDusk));
+      map.setPaintProperty(
+        "corridors-line",
+        "line-color",
+        buildCorridorColorExpr(isDusk, layers.disrupted)
+      );
     }
     if (map.getLayer("active-route-halo")) {
       map.setPaintProperty("active-route-halo", "line-width", isDusk ? 10.5 : 9.5);
@@ -1225,7 +1260,7 @@ export const MapCanvas: React.FC = () => {
       ]);
     }
     map.triggerRepaint();
-  }, [mapLoaded, isDusk, isLargeGraph]);
+  }, [mapLoaded, isDusk, isLargeGraph, layers.disrupted]);
 
   // Keep prior route visible at softer opacity while updating
   useEffect(() => {
@@ -1266,21 +1301,41 @@ export const MapCanvas: React.FC = () => {
       map.setPaintProperty("corridors-stairs", "line-opacity", isLargeGraph ? 0.18 : 0.3);
     }
     if (map.getLayer("corridors-line")) {
-      map.setPaintProperty("corridors-line", "line-width", buildCorridorWidthExpr(isLargeGraph));
+      map.setPaintProperty(
+        "corridors-line",
+        "line-color",
+        buildCorridorColorExpr(isDusk, layers.disrupted)
+      );
+      map.setPaintProperty(
+        "corridors-line",
+        "line-width",
+        buildCorridorWidthExpr(isLargeGraph, layers.disrupted)
+      );
       map.setPaintProperty(
         "corridors-line",
         "line-opacity",
-        buildCorridorOpacityExpr(isDusk, gtfsMode === "road_only", isLargeGraph)
+        buildCorridorOpacityExpr(isDusk, gtfsMode === "road_only", isLargeGraph, layers.disrupted)
       );
     }
   }, [mapLoaded, layers, showNaiveOverlay, gtfsMode, isDusk, isLargeGraph]);
 
   const topRoi = simulation?.overlays.simulated_planning_roi.top3?.[0];
   const policeOverlay = simulation?.overlays.simulated_police_a9f2;
-  const erEtaText =
-    erOverlay?.eta_min != null ? `${erOverlay.eta_min.toFixed(1)} min` : "Unreachable";
-  const erEtaCompact =
-    erOverlay?.eta_min != null ? `${Math.round(erOverlay.eta_min)} min` : "Cut off";
+  const erHospitalLabel = erOverlay?.hospital_name ?? "Hospital";
+  const erEtaText = !simulation
+    ? simError
+      ? "Unavailable"
+      : "Loading…"
+    : erOverlay?.eta_min != null
+      ? `${erOverlay.eta_min.toFixed(1)} min`
+      : "Unreachable";
+  const erEtaCompact = !simulation
+    ? simError
+      ? "Unavailable"
+      : "Loading…"
+    : erOverlay?.eta_min != null
+      ? `${Math.round(erOverlay.eta_min)} min`
+      : "Cut off";
 
   const activeRepair = previewRepairId
     ? (simulation?.overlays.simulated_planning_roi.top3.find((r) => r.repair_id === previewRepairId) ??
@@ -1300,7 +1355,9 @@ export const MapCanvas: React.FC = () => {
   const destPlain = destPoiMeta?.poi_name ?? erOverlay?.hospital_name ?? "Destination";
   const plainRoutePill =
     queryKind === "nearest_er"
-      ? `Nearest Hospital · ${erOverlay?.hospital_name ?? "ER"} · ${erEtaText}`
+      ? !simulation
+        ? `Nearest Hospital · ${simError ? "Unavailable" : "Loading…"}`
+        : `Nearest Hospital · ${erHospitalLabel} · ${erEtaText}`
       : queryKind === "custom_od"
         ? `My Trip: ${originPlain} → ${destPlain}`
         : `Best Safe Route Across City · ${loadingCityLabel} · ${Math.round(severityPct)}% Flood`;
@@ -1310,7 +1367,7 @@ export const MapCanvas: React.FC = () => {
       {!webglFailed ? (
         <div ref={containerRef} style={{ width: "100%", height: "100%" }} />
       ) : (
-        <SvgFallbackMap isDusk={isDusk} />
+        <SvgFallbackMap isDusk={isDusk} showBlocked={layers.disrupted} />
       )}
 
       {/* Non-overlapping top bar for Breadcrumb, Status/Error Pills, Repair Banner & Hint */}
@@ -1327,11 +1384,15 @@ export const MapCanvas: React.FC = () => {
               aria-live="polite"
               style={{ padding: "6px 12px", borderRadius: 999, fontSize: 12, fontWeight: 600 }}
             >
-              {loadingMap ? `Loading ${loadingCityLabel} roads…` : "Updating routes…"}
+              {loadingMap
+                ? `Loading ${loadingCityLabel} roads…`
+                : simError
+                  ? "Retrying routes…"
+                  : "Updating routes…"}
             </div>
           )}
 
-          {simError && (
+          {simError && !loadingMap && !loadingSim && (
             <div
               className="error-alert frosted-pill"
               role="alert"
@@ -1604,7 +1665,7 @@ export const MapCanvas: React.FC = () => {
             <div>
               <span className="badge-simulated">Simulated ER Pre-Alert</span>
               <div style={{ marginTop: 6, fontWeight: 700 }}>
-                {erOverlay?.hospital_name ?? "Central Trauma ER"} · {erEtaText}
+                {erHospitalLabel} · {erEtaText}
               </div>
             </div>
 
@@ -1612,8 +1673,13 @@ export const MapCanvas: React.FC = () => {
               <div style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: 10 }}>
                 <span className="badge-simulated">Simulated #1 Repair ROI</span>
                 <div style={{ marginTop: 6, fontWeight: 700 }}>
-                  {topRoi.display_name} helps +{topRoi.delta_access_pp}% more people
-                  {engineerView ? ` (+${topRoi.delta_access_pp}pp)` : ""}
+                  {topRoi.display_name}{" "}
+                  {topRoi.delta_access_pp > 0
+                    ? `helps +${topRoi.delta_access_pp}% more people`
+                    : topRoi.delta_access_pp < 0
+                      ? `changes access by ${topRoi.delta_access_pp}%`
+                      : "no net access change (0%)"}
+                  {engineerView ? ` (${formatSignedPp(topRoi.delta_access_pp)}pp)` : ""}
                 </div>
                 <button
                   type="button"
@@ -1692,7 +1758,7 @@ export const MapCanvas: React.FC = () => {
           >
             <span>
               ER: {erEtaCompact}
-              {topRoi ? ` · #1 Fix: +${topRoi.delta_access_pp}%` : ""}
+              {topRoi ? ` · #1 Fix: ${formatSignedPp(topRoi.delta_access_pp)}%` : ""}
             </span>
             {opsOpen ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
           </button>

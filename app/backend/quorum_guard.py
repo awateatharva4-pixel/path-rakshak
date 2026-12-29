@@ -23,31 +23,100 @@ class FaultCapacityError(RuntimeError):
 
 _PROCESS_SALT = secrets.token_bytes(16)
 
-_DOT_TOKEN = r"(?:\[dot\]|\(dot\)|\{dot\}|\.)"
-_AT_TOKEN = r"(?:\[at\]|\(at\)|\{at\})"
-_TLD_LIST = r"(?:com|org|net|in|edu|gov|io|co|ai|tech)"
-_KNOWN_MAIL_DOMAINS = r"(?:gmail|yahoo|outlook|hotmail|proton|protonmail|icloud|rediffmail|live|msn|ymail|gmx|aol|zoho)"
+_TLD_SET = frozenset({"com", "org", "net", "in", "edu", "gov", "io", "co", "ai", "tech"})
+_KNOWN_MAIL_DOMAIN_SET = frozenset(
+    {
+        "gmail",
+        "yahoo",
+        "outlook",
+        "hotmail",
+        "proton",
+        "protonmail",
+        "icloud",
+        "rediffmail",
+        "live",
+        "msn",
+        "ymail",
+        "gmx",
+        "aol",
+        "zoho",
+    }
+)
 
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
-_EMAIL_RE = re.compile(r"[\w.+-]+\s*@\s*[\w-]+(?:\s*\.\s*[\w-]+)+", re.IGNORECASE)
-_OBFUSCATED_EMAIL_RE = re.compile(
-    rf"\b[\w.+-]+(?:\s*{_DOT_TOKEN}\s*[\w-]+)*\s*{_AT_TOKEN}\s*[\w-]+(?:\s*{_DOT_TOKEN}\s*[\w-]+)+\b",
+_EMAIL_RE = re.compile(
+    r"[\w+-]+(?:\s*\.\s*[\w+-]+)*\s*@\s*[\w-]+(?:\s*\.\s*[\w-]+)+",
     re.IGNORECASE,
 )
-_BARE_EMAIL_DOTTED_RE = re.compile(
-    rf"\b[\w.+-]+\s*{_DOT_TOKEN}\s*[\w.+-]+\s+at\s+[\w-]+(?:\s*{_DOT_TOKEN}\s*{_TLD_LIST})\b",
+_AT_SPLIT_RE = re.compile(r"(\[at\]|\(at\)|\{at\}|\bat\b)", re.IGNORECASE)
+_DOT_SPLIT_RE = re.compile(r"(\[dot\]|\(dot\)|\{dot\}|\s+dot\s+|\.)", re.IGNORECASE)
+_WS_RE = re.compile(r"\s+")
+_ENDS_IDENT_RE = re.compile(r"[\w+-]$")
+_LEAD_LABEL_RE = re.compile(r"[\w-]+")
+_DOMAIN_LABEL_RE = re.compile(r"[\w-]+")
+_DOTTED_LOCAL_END_RE = re.compile(
+    r"[\w+-]+(?:\s*(?:\[dot\]|\(dot\)|\{dot\}|\.)\s*|\s+dot\s+)[\w+-]+$",
     re.IGNORECASE,
 )
-_BARE_EMAIL_DOMAIN_RE = re.compile(
-    rf"\b[\w.+-]+\s+at\s+{_KNOWN_MAIL_DOMAINS}\s*{_DOT_TOKEN}\s*{_TLD_LIST}\b",
-    re.IGNORECASE,
-)
-_PHONE_CANDIDATE_RE = re.compile(r"(?:\+?[\d(][\d\s()./_,:+-]{7,}\d)")
+_PHONE_CANDIDATE_RE = re.compile(r"(?:\+?[\d(][\d\s()./_,:+\-\u2010-\u2015\u2212]{7,}\d)")
 _DIGIT_WORD = r"(?:zero|one|two|three|four|five|six|seven|eight|nine|oh)"
 _SPELLED_PHONE_RE = re.compile(
-    rf"\b{_DIGIT_WORD}(?:[\s,./_-]+{_DIGIT_WORD}){{6,}}\b",
+    rf"\b{_DIGIT_WORD}(?:[\s,./_\-\u2010-\u2015\u2212]+{_DIGIT_WORD}){{6,}}\b",
     re.IGNORECASE,
 )
+
+
+def _contains_obfuscated_email(text: str) -> bool:
+    """Linear-time detector for obfuscated email patterns without nested-quantifier backtracking."""
+    for match in _AT_SPLIT_RE.finditer(text):
+        token = match.group(1)
+        is_bracketed_at = token[0] in "[({"
+        left = text[: match.start()].rstrip()
+        if not left or not _ENDS_IDENT_RE.search(left):
+            continue
+        right = text[match.end() :].lstrip()
+        dm = _DOT_SPLIT_RE.search(right)
+        if dm is None:
+            continue
+
+        raw_label = right[: dm.start()].strip()
+        if not raw_label:
+            continue
+        dot_tok = dm.group(1)
+        dot_is_obf = dot_tok != "."
+        after_dot = right[dm.end() :].lstrip()
+        nm = _LEAD_LABEL_RE.match(after_dot)
+        if nm is None:
+            continue
+        next_tok = nm.group(0).lower()
+        collapsed_label = _WS_RE.sub("", raw_label).lower()
+        valid_single_label = _DOMAIN_LABEL_RE.fullmatch(raw_label) is not None
+
+        if is_bracketed_at:
+            if valid_single_label or collapsed_label in _KNOWN_MAIL_DOMAIN_SET:
+                return True
+            continue
+
+        if collapsed_label in _KNOWN_MAIL_DOMAIN_SET and next_tok in _TLD_SET:
+            return True
+        if dot_is_obf and valid_single_label and next_tok in _TLD_SET:
+            return True
+        if valid_single_label and _DOTTED_LOCAL_END_RE.search(left):
+            if next_tok in _TLD_SET:
+                return True
+            tail = after_dot[nm.end() :].lstrip()
+            for _ in range(3):
+                tm = _DOT_SPLIT_RE.match(tail)
+                if tm is None:
+                    break
+                tail = tail[tm.end() :].lstrip()
+                lm = _LEAD_LABEL_RE.match(tail)
+                if lm is None:
+                    break
+                if lm.group(0).lower() in _TLD_SET:
+                    return True
+                tail = tail[lm.end() :].lstrip()
+    return False
 
 
 def _hash_nonce(nonce: str) -> str:
@@ -65,12 +134,7 @@ def scrub_or_reject_pii(note: Optional[str]) -> Optional[str]:
     if not _CONTROL_CHARS_RE.sub(" ", compact).strip():
         return None
 
-    if (
-        _EMAIL_RE.search(compact)
-        or _OBFUSCATED_EMAIL_RE.search(compact)
-        or _BARE_EMAIL_DOTTED_RE.search(compact)
-        or _BARE_EMAIL_DOMAIN_RE.search(compact)
-    ):
+    if ("@" in compact and _EMAIL_RE.search(compact)) or _contains_obfuscated_email(compact):
         raise ValueError("PII rejected: email address detected in note")
 
     for match in _PHONE_CANDIDATE_RE.finditer(compact):
@@ -170,7 +234,11 @@ class QuorumGuard:
 
         for rec in city_records:
             unique_count = len(rec.nonces)
-            eff_threshold = rec.quorum_threshold if threshold is None else threshold
+            eff_threshold = (
+                rec.quorum_threshold
+                if threshold is None
+                else max(rec.quorum_threshold, threshold)
+            )
             status = self.status_for_count(unique_count, threshold=eff_threshold)
             if status == "UNVERIFIED_LOGGED":
                 unverified_count += 1

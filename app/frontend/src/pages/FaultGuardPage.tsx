@@ -70,6 +70,8 @@ export const FaultGuardPage: React.FC = () => {
     setConfirmReset(false);
     try {
       let lastResData = null;
+      let sawLive = false;
+      let startedMock = false;
       for (let i = 0; i < 6; i += 1) {
         const res = await apiClient.reportFault(
           {
@@ -82,14 +84,32 @@ export const FaultGuardPage: React.FC = () => {
           apiBaseUrl,
           forceMock
         );
+        if (!forceMock) {
+          if (i === 0) {
+            startedMock = res.isMock;
+            sawLive = !res.isMock;
+          } else if (res.isMock && sawLive) {
+            setErrorMsg(
+              "Live server disconnected or timed out during the spam test. Stopped early to avoid mixing live and offline reports. Please retry."
+            );
+            return;
+          } else if (!res.isMock && startedMock) {
+            setErrorMsg(
+              "Live server reconnected during the spam test. Stopped early to avoid mixing offline and live reports. Please retry."
+            );
+            return;
+          }
+        }
         lastResData = res.data;
       }
       const roadLabel = targetCorridorObj?.display_name ?? targetCorridorId;
+      const mockSuffixEng = startedMock || forceMock ? " (Offline Mock)" : "";
+      const mockSuffixHuman = startedMock || forceMock ? " (Practice Mode)" : "";
       if (lastResData) {
         setSpamLog(
           engineerView
-            ? `6× spam from ${ephemeralNonce} on ${targetCorridorId} → held at ${lastResData.unique_ephemeral_sessions}/${lastResData.quorum_threshold} ${lastResData.status} (0B PII)`
-            : `Spam blocked! 6 taps from 1 device on "${roadLabel}" stayed at ${lastResData.unique_ephemeral_sessions} of ${lastResData.quorum_threshold} (${quorumPlainLabel(lastResData.status)}) · 0 B personal data.`
+            ? `6× spam from ${ephemeralNonce} on ${targetCorridorId} → held at ${lastResData.unique_ephemeral_sessions}/${lastResData.quorum_threshold} ${lastResData.status} (0B PII)${mockSuffixEng}`
+            : `Spam blocked! 6 taps from 1 device on "${roadLabel}" stayed at ${lastResData.unique_ephemeral_sessions} of ${lastResData.quorum_threshold} (${quorumPlainLabel(lastResData.status)}) · 0 B personal data${mockSuffixHuman}.`
         );
       }
       await refreshMetadata();
@@ -126,6 +146,12 @@ export const FaultGuardPage: React.FC = () => {
         apiBaseUrl,
         forceMock
       );
+      if (!forceMock && !isOfflineMock && res.isMock) {
+        setErrorMsg(
+          "Live server disconnected or timed out — report was not saved to the live backend. Please retry."
+        );
+        return;
+      }
       const roadLabel = targetCorridorObj?.display_name ?? targetCorridorId;
       setSpamLog(
         engineerView
@@ -158,15 +184,23 @@ export const FaultGuardPage: React.FC = () => {
         forceMock,
         restoreAutoGate
       );
+      if (!forceMock && !isOfflineMock && res.isMock) {
+        setErrorMsg(
+          "Live server disconnected or timed out — reset was not applied to the live backend. Please retry."
+        );
+        return;
+      }
       setConfirmReset(false);
+      const mockSuffixEng = res.isMock ? " (Offline Mock)" : "";
+      const mockSuffixHuman = res.isMock ? " (Practice Mode)" : "";
       setSpamLog(
         restoreAutoGate
           ? engineerView
-            ? `Faults reset & auto-gate restored (v${res.data.fault_version}).`
-            : "Demo undone and default road status restored."
+            ? `Faults reset & auto-gate restored (v${res.data.fault_version})${mockSuffixEng}.`
+            : `Demo undone and default road status restored${mockSuffixHuman}.`
           : engineerView
-            ? `All fault scenarios cleared (v${res.data.fault_version}).`
-            : "All community road reports cleared."
+            ? `All fault scenarios cleared (v${res.data.fault_version})${mockSuffixEng}.`
+            : `All community road reports cleared${mockSuffixHuman}.`
       );
       await refreshMetadata();
       await runSimulation();

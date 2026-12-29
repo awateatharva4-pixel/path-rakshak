@@ -14,6 +14,12 @@ function formatDeltaMin(
   return "Same time";
 }
 
+function formatSigned(val: number, decimals?: number): string {
+  const num = decimals !== undefined ? Number(val.toFixed(decimals)) : val;
+  const text = decimals !== undefined ? num.toFixed(decimals) : String(num);
+  return num >= 0 ? `+${text}` : text;
+}
+
 function formatWardZoneName(name: string): string {
   return name.replace(/\((\d+)w\)/gi, (_, count: string) => {
     const n = Number(count);
@@ -75,11 +81,33 @@ export const PlannerRoiPage: React.FC = () => {
           Top-3 Repairs by Impact
         </h2>
 
-        {!simulation && loadingSim ? (
+        {simError !== null ? (
+          <div
+            className="error-alert"
+            role="alert"
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: 10,
+            }}
+          >
+            <span>Failed to load repair priorities: {simError}</span>
+            <button
+              type="button"
+              className="btn"
+              disabled={loadingSim}
+              onClick={() => void runSimulation()}
+            >
+              {loadingSim ? "Retrying…" : "Retry"}
+            </button>
+          </div>
+        ) : !simulation ? (
           <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0 }}>
             Loading repair priority simulation...
           </p>
-        ) : topRoi.length === 0 ? (
+        ) : simulation !== null && topRoi.length === 0 ? (
           <div
             style={{
               display: "flex",
@@ -98,7 +126,7 @@ export const PlannerRoiPage: React.FC = () => {
               type="button"
               className="btn btn-primary"
               onClick={() => {
-                setSeverityPct(44.8);
+                setSeverityPct(44.8, true);
                 navigate("/console");
               }}
             >
@@ -158,21 +186,18 @@ export const PlannerRoiPage: React.FC = () => {
                     }}
                   >
                     <div>
-                      Access gain: <strong>+{r.delta_access_pp}%</strong>
+                      Access gain:{" "}
+                      <strong>{formatSigned(r.delta_access_pp)}%</strong>
                       {engineerView ? ` (${r.delta_access_pp}pp)` : ""}
                     </div>
                     <div>
                       Wards reconnected:{" "}
-                      <strong>
-                        {Math.abs(r.delta_isolated_wards) > 0
-                          ? `+${Math.abs(r.delta_isolated_wards)}`
-                          : "0"}
-                      </strong>
+                      <strong>{formatSigned(r.delta_isolated_wards)}</strong>
                     </div>
                     <div>
-                      Time saved:{" "}
+                      {r.delta_effective_time_min < 0 ? "Time added: " : "Time saved: "}
                       <strong>
-                        {Math.abs(r.delta_effective_time_min).toFixed(1)} min
+                        {formatSigned(r.delta_effective_time_min, 1)} min
                       </strong>
                     </div>
                   </div>
@@ -239,7 +264,11 @@ export const PlannerRoiPage: React.FC = () => {
           Hospital Trip Times
         </h2>
 
-        {!simulation && loadingSim ? (
+        {simError !== null ? (
+          <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0 }}>
+            Hospital trip times unavailable until the simulation succeeds.
+          </p>
+        ) : !simulation ? (
           <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0 }}>
             Loading hospital trip table...
           </p>

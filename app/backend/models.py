@@ -220,7 +220,7 @@ class SimulateRequest(BaseModel):
     city_id: str = "synthetic_pilot"
     mode: PolicyMode = "combined"
     gtfs_mode: GtfsMode = "full_gtfs"
-    severity_pct: float = Field(default=44.8, ge=0.0, le=50.0)
+    severity_pct: float = Field(default=44.8, ge=0.0, le=50.0, allow_inf_nan=False)
     query_kind: QueryKind = "city_sweep"
     origin_ward: str = "W1"
     destination_id: Optional[str] = None
@@ -231,7 +231,7 @@ class SimulateRequest(BaseModel):
     preview_repair_id: Optional[str] = None
     msa_iters: int = Field(default=4, ge=1, le=8)
     quorum_threshold: int = Field(default=5, ge=2, le=10)
-    disconnected_penalty_min: float = Field(default=60.0, ge=10.0, le=300.0)
+    disconnected_penalty_min: float = Field(default=60.0, ge=10.0, le=300.0, allow_inf_nan=False)
     ephemeral_nonce: Optional[str] = Field(default=None, max_length=128)
 
 
