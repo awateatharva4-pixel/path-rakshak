@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Shield } from "lucide-react";
 import { useApp } from "../state/AppContext";
 import { sourcePlainInfo } from "../utils/plainLabels";
@@ -59,11 +59,27 @@ export const WomenSafetyPage: React.FC = () => {
     rotateNonce,
     simulation,
     baseMap,
+    loadingSim,
+    simError,
+    healthResolved,
+    forceMock,
+    runSimulation,
     engineerView,
   } = useApp();
 
+  useEffect(() => {
+    if ((healthResolved || forceMock) && !simulation && !loadingSim && !simError) {
+      void runSimulation();
+    }
+  }, [healthResolved, forceMock, simulation, loadingSim, simError, runSimulation]);
+
   const policeOverlay = simulation?.overlays.simulated_police_a9f2;
   const routeAwareDark = policeOverlay?.dark_corridors_in_city ?? [];
+  const activeDarkCorridor =
+    routeAwareDark.find((c) => c.on_active_route) ?? routeAwareDark[0] ?? null;
+  const patrolAlertActive =
+    policePing &&
+    (routeAwareDark.length > 0 || Boolean(policeOverlay?.corridor_segment));
   const allUnlitCorridors =
     routeAwareDark.length > 0
       ? routeAwareDark
@@ -78,9 +94,13 @@ export const WomenSafetyPage: React.FC = () => {
   const unlitCorridors = allUnlitCorridors.slice(0, 8);
   const usingRouteAwareList = routeAwareDark.length > 0;
   const payload = {
+    active: patrolAlertActive,
     label: "SIMULATED",
     patrol_unit: policeOverlay?.patrol_unit ?? "SIMULATED_PATROL_A9F2",
-    corridor_segment: policeOverlay?.corridor_segment ?? null,
+    corridor_segment: patrolAlertActive
+      ? (policeOverlay?.corridor_segment ?? activeDarkCorridor?.corridor_id ?? null)
+      : null,
+    dark_corridors_count: routeAwareDark.length,
     commuter_identity: null,
     persistent_id: null,
     pii_stored_bytes: 0,
@@ -304,12 +324,15 @@ export const WomenSafetyPage: React.FC = () => {
               }}
             >
               <div style={{ fontWeight: 700, color: "var(--accent-sage)", marginBottom: 4 }}>
-                Anonymous alert is ON
+                {patrolAlertActive
+                  ? "Anonymous alert is ON"
+                  : "Anonymous alert is ON (standby)"}
               </div>
               <div>
                 Street shared:{" "}
                 <strong>
                   {policeOverlay?.display_name ??
+                    activeDarkCorridor?.display_name ??
                     policeOverlay?.corridor_segment ??
                     "No dark corridor on current route"}
                 </strong>

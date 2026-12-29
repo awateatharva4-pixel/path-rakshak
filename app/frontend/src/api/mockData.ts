@@ -689,6 +689,7 @@ export function getMockSimulation(
     gateFault?.unique_ephemeral_sessions ??
     (gateOverridden ? 0 : sev >= 27.6 ? 5 : sev >= 10.3 ? 3 : 0);
   const blockedQuorumCount = (activeFaultsOverride ?? []).filter((f) => f.status === "EDGE_BLOCK").length;
+  const floodCut = Math.round((sev / 100) * totalCorridors);
 
   const baseErMin = isSevere ? 24.54 : isMod ? 16.15 : 13.7;
   const erMin = isRoadOnly ? Number((baseErMin + (isSevere ? 3.2 : 1.1)).toFixed(2)) : baseErMin;
@@ -793,7 +794,7 @@ export function getMockSimulation(
     source: "preset_cache",
     scenario: {
       corridors_blocked_quorum: blockedQuorumCount,
-      corridors_cut: Math.round((sev / 100) * totalCorridors),
+      corridors_cut: Math.min(totalCorridors, floodCut + blockedQuorumCount),
       corridors_total: totalCorridors,
       dynamic_gate_status: gateStatus,
       fault_version: faultVersion,
@@ -856,7 +857,7 @@ export function getMockSimulation(
         ward_name: isBlr ? "Jayanagar" : "Ward 6 Outer SE",
         reachable: !isSevere || Boolean(req.preview_repair_id),
         er_eta_min: !isSevere || req.preview_repair_id ? erMin : null,
-        naive_er_eta_min: naiveErMin,
+        naive_er_eta_min: isSevere ? null : naiveErMin,
         isolate_reason: isSevere && !req.preview_repair_id ? "physical_cut" : "none",
       },
     ],

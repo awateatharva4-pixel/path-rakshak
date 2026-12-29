@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { WifiOff } from "lucide-react";
-import { apiClient } from "../api/client";
+import { ApiHttpError, apiClient } from "../api/client";
 import { useApp } from "../state/AppContext";
 import { cityPlainName, GTFS_LABELS, POLICY_LABELS, simSourcePlain } from "../utils/plainLabels";
 import type { BenchmarkRow, GtfsMode, PolicyMode } from "../types/api";
@@ -73,9 +73,14 @@ export const BenchmarksPage: React.FC = () => {
     cityId,
     apiBaseUrl,
     health,
+    baseMap,
     simulation,
     loadingMap,
+    loadingSim,
+    simError,
+    healthResolved,
     refreshAll,
+    runSimulation,
     isOfflineMock,
     forceMock,
     engineerView,
@@ -84,11 +89,23 @@ export const BenchmarksPage: React.FC = () => {
   const [fetchedBench, setFetchedBench] = useState<{
     key: string;
     rows: BenchmarkRow[];
+    isMock: boolean;
   } | null>(null);
+  const [benchError, setBenchError] = useState<{
+    key: string;
+    message: string;
+  } | null>(null);
+  const [benchRetryTick, setBenchRetryTick] = useState<number>(0);
   const [loadingBench, setLoadingBench] = useState<boolean>(false);
 
   const benchKey = `${apiBaseUrl}::${cityId}::${forceMock ? "mock" : "live"}`;
   const simRows = simulation?.benchmark_rows ?? [];
+
+  useEffect(() => {
+    if ((healthResolved || forceMock) && !simulation && !loadingSim && !simError) {
+      void runSimulation();
+    }
+  }, [healthResolved, forceMock, simulation, loadingSim, simError, runSimulation]);
 
   useEffect(() => {
     if (simRows.length > 0) return;
@@ -96,15 +113,28 @@ export const BenchmarksPage: React.FC = () => {
 
     const controller = new AbortController();
     setLoadingBench(true);
+    setBenchError(null);
     void apiClient
       .fetchFullBenchmarks(cityId, apiBaseUrl, forceMock, controller.signal)
       .then((res) => {
         if (!controller.signal.aborted) {
-          setFetchedBench({ key: benchKey, rows: res.rows });
+          setFetchedBench({ key: benchKey, rows: res.rows, isMock: res.isMock });
+          setBenchError(null);
         }
       })
-      .catch(() => {
-        // Ignore abort / network errors; fallback text handles empty rows cleanly
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (!controller.signal.aborted) {
+          setBenchError({
+            key: benchKey,
+            message:
+              err instanceof ApiHttpError
+                ? `HTTP ${err.status}: ${err.detail}`
+                : err instanceof Error
+                  ? err.message
+                  : "Failed to load benchmark sweep rows.",
+          });
+        }
       })
       .finally(() => {
         if (!controller.signal.aborted) {
@@ -113,7 +143,7 @@ export const BenchmarksPage: React.FC = () => {
       });
 
     return () => controller.abort();
-  }, [apiBaseUrl, benchKey, cityId, fetchedBench?.key, forceMock, simRows.length]);
+  }, [apiBaseUrl, benchKey, benchRetryTick, cityId, fetchedBench?.key, forceMock, simRows.length]);
 
   const rows =
     simRows.length > 0
@@ -121,8 +151,10 @@ export const BenchmarksPage: React.FC = () => {
       : fetchedBench?.key === benchKey
         ? fetchedBench.rows
         : [];
+  const activeBenchError = benchError?.key === benchKey ? benchError.message : null;
+  const fetchedIsMock = fetchedBench?.key === benchKey && fetchedBench.isMock;
   const kpis = simulation?.kpis;
-  const offlineActive = isOfflineMock || forceMock;
+  const offlineActive = isOfflineMock || forceMock || fetchedIsMock;
 
   const accessPr = kpis?.essential_access_pct ?? 0;
   const accessNaive = kpis?.naive_access_pct ?? null;
@@ -214,11 +246,11 @@ export const BenchmarksPage: React.FC = () => {
             Road Graph
           </div>
           <div style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }} className="tabular">
-            {health ? health.edges_count.toLocaleString() : "—"}
+            {baseMap ? baseMap.edges_count.toLocaleString() : "—"}
           </div>
           <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
-            {health
-              ? `${health.nodes_count.toLocaleString()} intersections`
+            {baseMap
+              ? `${baseMap.nodes_count.toLocaleString()} intersections`
               : "Loading graph..."}
           </div>
         </div>
@@ -249,6 +281,30 @@ export const BenchmarksPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {simError && !simulation && (
+        <div
+          className="error-alert"
+          role="alert"
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 10,
+          }}
+        >
+          <span>Simulation unavailable: {simError}</span>
+          <button
+            type="button"
+            className="btn"
+            disabled={loadingSim}
+            onClick={() => void runSimulation()}
+          >
+            {loadingSim ? "Retrying…" : "Retry"}
+          </button>
+        </div>
+      )}
 
       {kpis && (
         <div className="card" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -467,14 +523,41 @@ export const BenchmarksPage: React.FC = () => {
               ? engineerView
                 ? `${cityPlainName(simulation.city_id)} (${simulation.city_id})`
                 : cityPlainName(simulation.city_id)
-              : "Loading city..."}
+              : baseMap
+                ? cityPlainName(baseMap.city_id, baseMap.display_name)
+                : "Loading city..."}
           </h2>
           {simulation && (
             <span className="pill">{simSourcePlain(simulation.source)}</span>
           )}
         </div>
 
-        {rows.length === 0 ? (
+        {activeBenchError && rows.length === 0 ? (
+          <div
+            className="error-alert"
+            role="alert"
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: 10,
+            }}
+          >
+            <span>Failed to load scenario sweep rows: {activeBenchError}</span>
+            <button
+              type="button"
+              className="btn"
+              disabled={loadingBench}
+              onClick={() => {
+                setBenchError(null);
+                setBenchRetryTick((t) => t + 1);
+              }}
+            >
+              {loadingBench ? "Retrying…" : "Retry"}
+            </button>
+          </div>
+        ) : rows.length === 0 ? (
           <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0 }}>
             {loadingBench
               ? "Loading full scenario sweep rows..."

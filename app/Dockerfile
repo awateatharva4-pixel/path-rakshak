@@ -13,7 +13,8 @@ RUN npm ci
 
 COPY frontend/ ./
 ENV VITE_API_BASE_URL=""
-RUN npm run build
+RUN npm run build \
+    && for f in /fe/dist/assets/*.js /fe/dist/assets/*.css; do [ -f "$f" ] && gzip -c -6 "$f" > "$f.gz"; done
 
 # --- Stage 2: Pure-Python Backend + Static SPA Runtime ---
 FROM python:3.12-slim
@@ -40,7 +41,7 @@ USER appuser
 
 EXPOSE 8000
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-    CMD python -c "import os, urllib.request; p = os.environ.get('PORT', '8000'); urllib.request.urlopen(f'http://127.0.0.1:{p}/health', timeout=3).read()"
+HEALTHCHECK --interval=30s --timeout=8s --start-period=15s --retries=3 \
+    CMD python -c "import os, urllib.request; p = os.environ.get('PORT', '8000'); urllib.request.urlopen(f'http://127.0.0.1:{p}/health', timeout=6).read()"
 
 CMD ["sh", "-c", "exec uvicorn app.backend.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1 --loop uvloop --http httptools"]

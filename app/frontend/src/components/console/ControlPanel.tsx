@@ -28,22 +28,31 @@ const QUERY_ORDER: QueryKind[] = ["city_sweep", "custom_od", "nearest_er"];
 
 function buildWhyThisRoute(
   simulation: SimulateResponse | null,
+  simError: string | null,
   policyMode: PolicyMode,
   gtfsMode: GtfsMode,
   previewRepairId: string | null,
-  totalWards: number
+  totalWards: number | null
 ): string {
+  if (simError) {
+    return simulation
+      ? "Showing last saved route — couldn't update. Tap Retry."
+      : "Couldn't load routes — tap Retry above to try again.";
+  }
   if (!simulation) return "Calculating safe, lit, and step-free routes…";
   const { scenario, kpis, itinerary_steps: steps } = simulation;
-  const reachedWards = Math.max(0, totalWards - kpis.isolated_wards);
-  const closedCount = scenario.corridors_cut + scenario.corridors_blocked_quorum;
+  const reachedWards =
+    totalWards != null ? Math.max(0, totalWards - kpis.isolated_wards) : null;
+  const closedCount = scenario.corridors_cut;
   const busSteps = steps.filter((s) => s.mode === "bus").length;
   const bridgeSteps = steps.filter((s) => s.mode === "bridge").length;
   const erSavedMin =
     kpis.naive_er_min != null ? Math.round(kpis.naive_er_min - kpis.effective_er_min) : 0;
 
   if (previewRepairId) {
-    return `Previewing repair fix — ${reachedWards} of ${totalWards} neighborhoods can now reach help.`;
+    return totalWards != null && reachedWards != null
+      ? `Previewing repair fix — ${reachedWards} of ${totalWards} neighborhoods can now reach help.`
+      : "Previewing repair fix — neighborhood access updated.";
   }
   if (closedCount === 0) {
     const modePhrase = POLICY_LABELS[policyMode].label.toLowerCase();
@@ -101,8 +110,9 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
   const [sheetExpanded, setSheetExpanded] = useState<boolean>(false);
 
   const kpis = simulation?.kpis;
-  const totalWards = baseMap?.wards.length ?? 6;
-  const reachedWards = kpis ? Math.max(0, totalWards - kpis.isolated_wards) : null;
+  const totalWards = simulation?.ward_states?.length ?? null;
+  const reachedWards =
+    kpis && totalWards != null ? Math.max(0, totalWards - kpis.isolated_wards) : null;
   const corridorsTotal = simulation?.scenario.corridors_total ?? baseMap?.corridors_total ?? "—";
   const wards = baseMap?.wards ?? [];
   const pois = baseMap?.pois ?? [];
@@ -158,11 +168,11 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
   // Barrier callouts for No Stairs / Safe at Night
   const barrierWards =
     policyMode === "step_free"
-      ? (simulation?.ward_states.filter(
+      ? (simulation?.ward_states?.filter(
           (w) => !w.reachable && w.isolate_reason === "accessibility_barrier"
         ) ?? [])
       : policyMode === "safe_lit"
-        ? (simulation?.ward_states.filter(
+        ? (simulation?.ward_states?.filter(
             (w) => !w.reachable && w.isolate_reason === "dark_only"
           ) ?? [])
         : [];
@@ -170,19 +180,25 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
   const barrierReason =
     policyMode === "step_free" ? "accessibility_barrier" : "dark_only";
 
+  const quorumBlockedCount = simulation?.scenario.corridors_blocked_quorum ?? 0;
   const scenarioSummaryText =
     severityPct >= 36
       ? `Example: Major Flood (${Math.round(severityPct)}% closed) — tap Normal to clear.`
       : severityPct >= 5
         ? `Example: ${severityPresetName(severityPct)} (${Math.round(severityPct)}% closed) — tap Normal to clear.`
-        : "Normal conditions — all roads open.";
+        : quorumBlockedCount > 0
+          ? `0% flood — ${quorumBlockedCount} road${quorumBlockedCount === 1 ? "" : "s"} closed by neighbor reports.`
+          : "Normal conditions — all roads open.";
 
-  const peekSummary = kpis
-    ? `${reachedWards} of ${totalWards} reach help · ${Math.round(kpis.effective_er_min)}m ER`
-    : "Loading routes…";
+  const peekSummary = simError
+    ? "Couldn't load routes"
+    : kpis
+      ? `${reachedWards ?? "—"} of ${totalWards ?? "—"} reach help · ${Math.round(kpis.effective_er_min)}m ER`
+      : "Loading routes…";
 
   const whyThisRoute = buildWhyThisRoute(
     simulation,
+    simError,
     policyMode,
     gtfsMode,
     previewRepairId,
@@ -581,6 +597,11 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
                 </button>
               </div>
             )}
+            {queryKind === "custom_od" && !destinationId && (
+              <div style={{ fontSize: 11, color: "var(--accent-amber)", fontWeight: 600 }}>
+                Pick a destination
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -760,7 +781,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
           <div className="glass-tile" style={{ padding: "7px 9px" }}>
             <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>Isolated Wards</div>
             <div className="tabular" style={{ fontSize: 16, fontWeight: 700, lineHeight: 1.2 }}>
-              {kpis ? `${kpis.isolated_wards} / ${totalWards}` : "--"}
+              {kpis ? `${kpis.isolated_wards} / ${totalWards ?? "—"}` : "--"}
             </div>
             <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>
               Peak Load: {kpis ? `${kpis.max_edge_load_ratio.toFixed(2)}×` : "--"}
@@ -794,7 +815,9 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
               Reach help
             </div>
             <div className="tabular" style={{ fontSize: 16, fontWeight: 700, marginTop: 2, lineHeight: 1.2 }}>
-              {kpis ? `${reachedWards} of ${totalWards}` : "--"}
+              {kpis && reachedWards != null && totalWards != null
+                ? `${reachedWards} of ${totalWards}`
+                : "--"}
             </div>
             <div style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 2, lineHeight: 1.2 }}>
               {kpis?.naive_access_pct != null
@@ -837,7 +860,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
             title="Most step-free data is best-guess estimated from road type"
           >
             <Info size={11} aria-hidden="true" />
-            {baseMap ? baseMap.step_osm_pct.toFixed(2) : "0.78"}% mapped
+            {baseMap?.step_osm_pct != null ? `${baseMap.step_osm_pct.toFixed(2)}% mapped` : "—"}
           </span>
         )}
       </div>
@@ -871,10 +894,14 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
 
       <div aria-live="polite" style={{ fontSize: 11, color: "var(--text-muted)", lineHeight: 1.2 }}>
         {loadingSim
-          ? "Updating routes…"
-          : kpis
-            ? `${reachedWards} of ${totalWards} neighborhoods connected · ${Math.round(kpis.effective_er_min)} min hospital trip`
-            : "Ready"}
+          ? simError
+            ? "Retrying routes…"
+            : "Updating routes…"
+          : simError
+            ? "Couldn't update routes"
+            : kpis
+              ? `${reachedWards ?? "—"} of ${totalWards ?? "—"} neighborhoods connected · ${Math.round(kpis.effective_er_min)} min hospital trip`
+              : "Ready"}
       </div>
 
       <div style={{ marginTop: "auto", paddingTop: 2, flexShrink: 0 }}>

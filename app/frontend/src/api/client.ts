@@ -38,13 +38,53 @@ export function normalizeBaseUrl(baseUrl?: string): string {
 export class ApiHttpError extends Error {
   status: number;
   detail: string;
+  retryAfterSec?: number;
 
-  constructor(status: number, detail: string) {
+  constructor(status: number, detail: string, retryAfterSec?: number) {
     super(detail || `HTTP ${status}`);
     this.name = "ApiHttpError";
     this.status = status;
     this.detail = detail || `HTTP ${status}`;
+    this.retryAfterSec = retryAfterSec;
   }
+}
+
+export class ApiTimeoutError extends Error {
+  timeoutMs: number;
+
+  constructor(timeoutMs: number) {
+    super(`Request timed out after ${Math.round(timeoutMs / 1000)}s`);
+    this.name = "TimeoutError";
+    this.timeoutMs = timeoutMs;
+  }
+}
+
+function parseRetryAfterSec(headerValue: string | null): number | undefined {
+  if (!headerValue) return undefined;
+  const trimmed = headerValue.trim();
+  if (!trimmed) return undefined;
+  const asSeconds = Number(trimmed);
+  if (Number.isFinite(asSeconds) && asSeconds >= 0) {
+    return asSeconds;
+  }
+  const asDate = Date.parse(trimmed);
+  if (!Number.isNaN(asDate)) {
+    return Math.max(0, (asDate - Date.now()) / 1000);
+  }
+  return undefined;
+}
+
+function logFallbackWarning(endpoint: string, err: unknown, fallbackLabel: string): void {
+  if (
+    err instanceof ApiHttpError &&
+    (err.status === 429 || err.status === 503 || err.status === 404)
+  ) {
+    console.warn(
+      `[api] ${endpoint} returned HTTP ${err.status} (${err.detail}), falling back to ${fallbackLabel}.`
+    );
+    return;
+  }
+  console.warn(`[api] ${endpoint} unreachable, falling back to ${fallbackLabel}:`, err);
 }
 
 function extractErrorDetail(body: unknown, fallback: string): string {
@@ -109,13 +149,14 @@ async function fetchWithTimeout<T>(
     if (!res.ok) {
       const errBody = await res.json().catch(() => null);
       const detail = extractErrorDetail(errBody, res.statusText || `HTTP ${res.status}`);
-      throw new ApiHttpError(res.status, detail);
+      const retryAfterSec = parseRetryAfterSec(res.headers.get("Retry-After"));
+      throw new ApiHttpError(res.status, detail, retryAfterSec);
     }
 
     return (await res.json()) as T;
   } catch (err) {
     if (timedOut && err instanceof Error && err.name === "AbortError") {
-      throw new Error(`Request timed out after ${timeoutMs}ms`);
+      throw new ApiTimeoutError(timeoutMs);
     }
     throw err;
   } finally {
@@ -240,6 +281,7 @@ export function getCorridorState(
 
 const benchmarkRowsCache = new Map<string, BenchmarkRow[]>();
 const geoJsonCache = new Map<string, GeoJsonFeatureCollection>();
+const hasConnectedLiveBases = new Set<string>();
 const healthInFlight = new Map<string, Promise<{ data: HealthResponse; isMock: boolean }>>();
 const citiesInFlight = new Map<string, Promise<{ data: CitiesResponse; isMock: boolean }>>();
 const baseMapMetaInFlight = new Map<string, Promise<{ data: BaseMapResponse; isMock: boolean }>>();
@@ -552,11 +594,12 @@ export const apiClient = {
         const data = await fetchWithTimeout<HealthResponse>(
           `${cleanBase}/api/health`,
           { method: "GET" },
-          15000
+          35000
         );
+        hasConnectedLiveBases.add(cleanBase);
         return { data, isMock: false };
       } catch (err) {
-        console.warn("[api] /api/health unreachable, falling back to mock data:", err);
+        logFallbackWarning("/api/health", err, "mock data");
         return { data: MOCK_HEALTH, isMock: true };
       } finally {
         healthInFlight.delete(cleanBase);
@@ -583,11 +626,12 @@ export const apiClient = {
         const data = await fetchWithTimeout<CitiesResponse>(
           `${cleanBase}/api/cities`,
           { method: "GET" },
-          15000
+          35000
         );
+        hasConnectedLiveBases.add(cleanBase);
         return { data, isMock: false };
       } catch (err) {
-        console.warn("[api] /api/cities unreachable, falling back to mock data:", err);
+        logFallbackWarning("/api/cities", err, "mock data");
         return { data: { default_city: "synthetic_pilot", cities: MOCK_CITIES }, isMock: true };
       } finally {
         citiesInFlight.delete(cleanBase);
@@ -616,11 +660,12 @@ export const apiClient = {
           const data = await fetchWithTimeout<BaseMapResponse>(
             `${cleanBase}/api/base-map?city_id=${encodeURIComponent(cityId)}&include_geojson=false`,
             { method: "GET" },
-            15000
+            35000
           );
+          hasConnectedLiveBases.add(cleanBase);
           return { data, isMock: false };
         } catch (err) {
-          console.warn("[api] /api/base-map metadata unreachable, falling back to mock data:", err);
+          logFallbackWarning("/api/base-map metadata", err, "mock data");
           return { data: buildMockBaseMapWithStore(cityId), isMock: true };
         } finally {
           baseMapMetaInFlight.delete(key);
@@ -679,10 +724,11 @@ export const apiClient = {
         geoPromise = fetchWithTimeout<GeoJsonFeatureCollection>(
           geoUrl,
           { method: "GET" },
-          15000
+          35000
         )
           .then((rawGeo) => {
             geoJsonCache.set(key, rawGeo);
+            hasConnectedLiveBases.add(cleanBase);
             return rawGeo;
           })
           .finally(() => {
@@ -699,9 +745,9 @@ export const apiClient = {
           isMock: false,
         };
       } catch (err) {
-        console.warn("[api] /api/base-map/geojson unreachable, falling back to mock GeoJSON:", err);
+        logFallbackWarning("/api/base-map/geojson", err, "mock GeoJSON (keeping live metadata)");
         return {
-          data: buildMockBaseMapWithStore(cityId),
+          data: metaRes.data,
           geojson: getMockGeoJson(cityId),
           isMock: true,
         };
@@ -727,13 +773,16 @@ export const apiClient = {
       const raw = await fetchWithTimeout<SimulateResponse>(
         `${cleanBase}/api/simulate${query}`,
         { method: "POST", body: JSON.stringify(req) },
-        12000,
+        30000,
         signal
       );
+      hasConnectedLiveBases.add(cleanBase);
       return { data: hydrateSparseSimulation(raw, cleanBase, cityId), isMock: false };
     } catch (err) {
       if (err instanceof ApiHttpError) throw err;
+      if (err instanceof ApiTimeoutError) throw err;
       if (err instanceof DOMException && err.name === "AbortError") throw err;
+      if (hasConnectedLiveBases.has(cleanBase)) throw err;
       return { data: buildMockSimWithStore(req), isMock: true };
     }
   },
@@ -773,9 +822,10 @@ export const apiClient = {
             compare_naive_gps: false,
           }),
         },
-        15000,
+        30000,
         signal
       );
+      hasConnectedLiveBases.add(cleanBase);
       const rows = Array.isArray(raw.benchmark_rows) ? raw.benchmark_rows : [];
       if (rows.length > 0) {
         benchmarkRowsCache.set(key, rows);
@@ -784,6 +834,8 @@ export const apiClient = {
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") throw err;
       if (err instanceof ApiHttpError) throw err;
+      if (err instanceof ApiTimeoutError) throw err;
+      if (hasConnectedLiveBases.has(cleanBase)) throw err;
       const mockSim = buildMockSimWithStore({
         city_id: cityId,
         mode: "combined",
@@ -808,11 +860,15 @@ export const apiClient = {
       const data = await fetchWithTimeout<ReportFaultResponse>(
         `${cleanBase}/api/report-fault`,
         { method: "POST", body: JSON.stringify(req) },
-        10000
+        20000
       );
+      hasConnectedLiveBases.add(cleanBase);
       return { data, isMock: false };
     } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") throw err;
       if (err instanceof ApiHttpError) throw err;
+      if (err instanceof ApiTimeoutError) throw err;
+      if (hasConnectedLiveBases.has(cleanBase)) throw err;
       return { data: applyMockReportFault(req), isMock: true };
     }
   },
@@ -834,11 +890,15 @@ export const apiClient = {
           method: "POST",
           body: JSON.stringify({ city_id: cityId, restore_auto_gate: restoreAutoGate }),
         },
-        10000
+        20000
       );
+      hasConnectedLiveBases.add(cleanBase);
       return { data, isMock: false };
     } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") throw err;
       if (err instanceof ApiHttpError) throw err;
+      if (err instanceof ApiTimeoutError) throw err;
+      if (hasConnectedLiveBases.has(cleanBase)) throw err;
       return { data: applyMockResetFaults(cityId, restoreAutoGate), isMock: true };
     }
   },

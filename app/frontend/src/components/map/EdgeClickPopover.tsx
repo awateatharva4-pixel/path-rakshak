@@ -5,7 +5,15 @@ import { getCorridorState } from "../../api/client";
 import { quorumPlainLabel, sourcePlainInfo, uiModePlain } from "../../utils/plainLabels";
 
 export const EdgeClickPopover: React.FC = () => {
-  const { selectedEdge, setSelectedEdge, simulation, baseMap, openFaultModal, engineerView } = useApp();
+  const {
+    selectedEdge,
+    setSelectedEdge,
+    simulation,
+    simError,
+    baseMap,
+    openFaultModal,
+    engineerView,
+  } = useApp();
 
   useEffect(() => {
     if (!selectedEdge) return;
@@ -20,28 +28,40 @@ export const EdgeClickPopover: React.FC = () => {
 
   if (!selectedEdge) return null;
 
+  const hasSim = simulation !== null;
   const rawState = simulation?.corridor_states?.[selectedEdge.id];
   const state = getCorridorState(simulation, selectedEdge.id);
   const litInfo = sourcePlainInfo(selectedEdge.lit_source);
   const stepInfo = sourcePlainInfo(selectedEdge.step_source);
-  const quorumCount = state.quorum_count;
-  const quorumStatus = state.quorum_status;
-  const quorumLabel = quorumPlainLabel(quorumStatus);
   const faultCard = baseMap?.active_faults.find((f) => f.corridor_id === selectedEdge.id);
   const quorumThreshold =
     faultCard?.quorum_threshold ?? simulation?.solver_config.quorum_threshold ?? 5;
-  const statusBadgeText =
-    state.status === "repaired"
+  const hasQuorumData = hasSim || Boolean(faultCard);
+  const quorumCount = hasSim ? state.quorum_count : (faultCard?.unique_ephemeral_sessions ?? 0);
+  const quorumStatus = hasSim ? state.quorum_status : (faultCard?.status ?? "CLEAR");
+  const quorumLabel = quorumPlainLabel(quorumStatus);
+  const statusBadgeText = hasSim
+    ? state.status === "repaired"
       ? "Restored (Preview)"
       : state.status === "quorum_blocked"
         ? `Closed (${quorumThreshold}+ reports)`
         : state.status === "disrupted"
           ? "Closed (Flood)"
-          : "Open";
-  const statusBadgeCls =
-    state.status === "disrupted" || state.status === "quorum_blocked"
+          : "Open"
+    : faultCard?.status === "EDGE_BLOCK"
+      ? `Closed (${quorumThreshold}+ reports)`
+      : faultCard?.status === "CAUTION"
+        ? "Caution (reported)"
+        : faultCard?.status === "UNVERIFIED_LOGGED"
+          ? "Reported (unverified)"
+          : simError
+            ? "Unavailable"
+            : "Loading…";
+  const statusBadgeCls = hasSim
+    ? state.status === "disrupted" || state.status === "quorum_blocked"
       ? "badge-proxy"
-      : "badge-verified";
+      : "badge-verified"
+    : "badge-proxy";
 
   return (
     <div
@@ -75,7 +95,7 @@ export const EdgeClickPopover: React.FC = () => {
           <span>Status</span>
           <span className={statusBadgeCls}>
             {statusBadgeText}
-            {engineerView ? ` (${state.status})` : ""}
+            {engineerView && hasSim ? ` (${state.status})` : ""}
           </span>
         </div>
 
@@ -111,8 +131,16 @@ export const EdgeClickPopover: React.FC = () => {
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
           <span>Confirmed by</span>
           <strong className="tabular" style={{ textAlign: "right" }}>
-            {quorumCount}/{quorumThreshold} · {quorumLabel}
-            {engineerView ? ` (${quorumStatus})` : ""}
+            {hasQuorumData ? (
+              <>
+                {quorumCount}/{quorumThreshold} · {quorumLabel}
+                {engineerView ? ` (${quorumStatus})` : ""}
+              </>
+            ) : simError ? (
+              "Unavailable"
+            ) : (
+              "Loading…"
+            )}
           </strong>
         </div>
       </div>

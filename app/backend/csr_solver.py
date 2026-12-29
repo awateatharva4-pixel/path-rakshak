@@ -39,6 +39,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 MAX_BPR_RATIO: float = 2.5  # Exact match to v5 baker/precompute_sweeps.py:14
 _FLOW_CACHE_MAX_ENTRIES: int = 32
+_LARGE_FLOW_CACHE_MAX_ENTRIES: int = 16
 _POI_ORDER: tuple[str, ...] = ("hospital", "school", "market")
 
 
@@ -114,6 +115,7 @@ class FlowCache:
         fault_version: int,
         step_schedule: str,
         quorum_threshold: int = DEFAULT_QUORUM_THRESHOLD,
+        msa_iters: int = DEFAULT_MSA_ITERS,
     ) -> tuple[Any, ...]:
         return (
             city_id,
@@ -125,6 +127,7 @@ class FlowCache:
             int(fault_version),
             step_schedule,
             int(quorum_threshold),
+            int(msa_iters),
         )
 
     def evict_city(self, city_id: str) -> int:
@@ -145,11 +148,16 @@ class FlowCache:
 
     def put(self, key: tuple[Any, ...], flows: Sequence[float] | array) -> None:
         buf = flows if isinstance(flows, array) and flows.typecode == "d" else array("d", flows)
+        cap = (
+            min(self._max_entries, _LARGE_FLOW_CACHE_MAX_ENTRIES)
+            if len(buf) >= LARGE_GRAPH_EDGE_THRESHOLD
+            else self._max_entries
+        )
         with self._lock:
             if key in self._data:
                 self._data.move_to_end(key)
             self._data[key] = buf
-            while len(self._data) > self._max_entries:
+            while len(self._data) > cap:
                 self._data.popitem(last=False)
 
     def clear(self) -> None:
@@ -1081,6 +1089,7 @@ def evaluate_city_msa(
             fault_version=fault_version,
             step_schedule=step_schedule,
             quorum_threshold=quorum_threshold,
+            msa_iters=iters,
         )
         GLOBAL_FLOW_CACHE.put(cache_key, flows)
 
@@ -1137,6 +1146,7 @@ def rank_repair_roi(
     mode: str = "combined",
     gtfs_mode: str = "full_gtfs",
     severity_pct: float = 44.8,
+    use_crowding: bool = True,
     use_caution: bool = True,
     quorum_blocked_idxs: frozenset[int] | set[int] = frozenset(),
     quorum_caution_idxs: frozenset[int] | set[int] = frozenset(),
@@ -1486,20 +1496,22 @@ def rank_repair_roi(
     else:
         shortlist = [item[3] for item in static_survivors]
 
-    use_warm_delta = is_large and not full_roi
-    roi_iters = LIVE_DELTA_MSA_ITERS if use_warm_delta else DEFAULT_MSA_ITERS
+    use_warm_delta = bool(use_crowding and is_large and not full_roi)
+    roi_iters = (LIVE_DELTA_MSA_ITERS if use_warm_delta else DEFAULT_MSA_ITERS) if use_crowding else 1
     warm_flows: Sequence[float] | array | None = None
     if use_warm_delta:
+        base_msa_iters = max(1, int(base_res.get("msa_iters_used", DEFAULT_MSA_ITERS)))
         cache_key = FlowCache.make_key(
             city_id=ctx.city_id,
             mode=norm_mode,
             gtfs_mode=norm_gtfs,
             severity_pct=severity_pct,
-            use_crowding=True,
+            use_crowding=use_crowding,
             use_caution=use_caution,
             fault_version=fault_version,
             step_schedule=step_schedule,
             quorum_threshold=quorum_threshold,
+            msa_iters=base_msa_iters,
         )
         warm_flows = GLOBAL_FLOW_CACHE.get(cache_key)
         if warm_flows is None:
@@ -1515,7 +1527,7 @@ def rank_repair_roi(
             mode=norm_mode,
             gtfs_mode=norm_gtfs,
             severity_pct=severity_pct,
-            use_crowding=True,
+            use_crowding=use_crowding,
             use_caution=use_caution,
             quorum_blocked_idxs=quorum_blocked_idxs,
             quorum_caution_idxs=quorum_caution_idxs,
