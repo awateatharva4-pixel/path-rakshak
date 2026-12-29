@@ -1,8 +1,8 @@
 """Pure-stdlib GeoJSON route stitching, itinerary collapsing, and operational overlays."""
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
 import json
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
