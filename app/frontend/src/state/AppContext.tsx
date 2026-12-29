@@ -103,7 +103,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [queryKind, setQueryKind] = useState<QueryKind>("city_sweep");
   const [originWard, setOriginWard] = useState<string>("W1");
   const [destinationId, setDestinationId] = useState<string | null>(null);
-  const [severityPct, setSeverityPct] = useState<number>(44.8);
+  const [severityPct, setSeverityPctState] = useState<number>(44.8);
   const [debouncedSeverityPct, setDebouncedSeverityPct] = useState<number>(44.8);
   const [showNaiveOverlay, setShowNaiveOverlay] = useState<boolean>(true);
   const [policePing, setPolicePing] = useState<boolean>(false);
@@ -142,6 +142,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const mapAbortRef = useRef<AbortController | null>(null);
   const nonceRef = useRef<string>(ephemeralNonce);
   const mapIsMockRef = useRef<boolean>(false);
+  const wasOfflineMockRef = useRef<boolean>(false);
+  const runSimulationRef = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
     cityIdRef.current = cityId;
@@ -163,13 +165,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setApiBaseUrlState(normalizeBaseUrl(url));
   }, []);
 
+  const setSeverityPct = useCallback((pct: number) => {
+    setSeverityPctState(pct);
+    setPreviewRepairId(null);
+  }, []);
+
   const setCityId = useCallback((id: CityId) => {
     if (cityIdRef.current === id) return;
     cityIdRef.current = id;
     setCityIdState(id);
     setSelectedEdge(null);
     setPreviewRepairId(null);
+    setFaultModalOpen(false);
     setFaultModalCorridorId("");
+    setBaseMap(null);
     setSimulation(null);
     setBaseGeoJson(null);
     setQueryKind("city_sweep");
@@ -223,9 +232,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setCities(citiesRes.data.cities);
       setBaseMap(mapRes.data);
       setBaseGeoJson(mapRes.geojson);
+      if (mapRes.data.wards.length > 0) {
+        setOriginWard((prev) =>
+          mapRes.data.wards.some((w) => w.ward_id === prev)
+            ? prev
+            : mapRes.data.wards[0].ward_id
+        );
+      }
       const offline = healthRes.isMock || citiesRes.isMock || mapRes.isMock;
+      const recoveredFromOffline = wasOfflineMockRef.current && !offline && !forceMock;
+      wasOfflineMockRef.current = offline;
       mapIsMockRef.current = offline;
       setIsOfflineMock(offline);
+      if (recoveredFromOffline) {
+        void runSimulationRef.current();
+      }
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
     } finally {
@@ -251,6 +272,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [apiBaseUrl, forceMock]);
 
   const runSimulation = useCallback(async () => {
+    // Guard against custom_od with null destination_id (prevents HTTP 404 on backend)
+    if (queryKind === "custom_od" && !destinationId) {
+      return;
+    }
+
     simAbortRef.current?.abort();
     const controller = new AbortController();
     simAbortRef.current = controller;
@@ -275,13 +301,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         },
         apiBaseUrl,
         forceMock,
-        controller.signal
+        controller.signal,
+        { sparse: true }
       );
       if (reqId !== simReqIdRef.current) return;
       setSimulation(res.data);
       if (res.isMock) {
+        wasOfflineMockRef.current = true;
         setIsOfflineMock(true);
       } else if (!forceMock && !mapIsMockRef.current) {
+        wasOfflineMockRef.current = false;
         setIsOfflineMock(false);
       }
     } catch (err) {
@@ -310,6 +339,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     previewRepairId,
     queryKind,
   ]);
+
+  useEffect(() => {
+    runSimulationRef.current = runSimulation;
+  }, [runSimulation]);
 
   useEffect(() => {
     void refreshAll();

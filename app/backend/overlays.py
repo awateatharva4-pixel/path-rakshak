@@ -2,10 +2,53 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import json
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from app.backend.data_store import CityContext
+
+
+def _corridor_coords(corridor: Mapping[str, Any]) -> tuple[tuple[float, float], ...]:
+    """Return corridor coordinates, lazily parsing geometry_geojson when needed."""
+    cached = corridor.get("geometry_coords")
+    if cached:
+        return cached
+    raw = corridor.get("geometry_geojson")
+    if not raw:
+        return ()
+    geom = json.loads(raw)
+    coords = geom.get("coordinates")
+    if not coords:
+        return ()
+    if geom.get("type") == "MultiLineString":
+        flat: list[tuple[float, float]] = []
+        for part in coords:
+            for pt in part:
+                flat.append((float(pt[0]), float(pt[1])))
+        return tuple(flat)
+    return tuple((float(pt[0]), float(pt[1])) for pt in coords)
+
+
+def _corridor_geojson_coords(corridor: Mapping[str, Any]) -> list[list[float]]:
+    """Return mutable GeoJSON LineString coordinates without caching parsed tuples in RAM."""
+    cached = corridor.get("geometry_coords")
+    if cached:
+        return [[float(pt[0]), float(pt[1])] for pt in cached]
+    raw = corridor.get("geometry_geojson")
+    if not raw:
+        return []
+    geom = json.loads(raw)
+    coords = geom.get("coordinates")
+    if not coords:
+        return []
+    if geom.get("type") == "MultiLineString":
+        flat: list[list[float]] = []
+        for part in coords:
+            for pt in part:
+                flat.append([float(pt[0]), float(pt[1])])
+        return flat
+    return [[float(pt[0]), float(pt[1])] for pt in coords]
 
 
 def stitch_edge_polyline(ctx: CityContext, edge_idx_list: Sequence[int]) -> list[list[float]]:
@@ -22,7 +65,7 @@ def stitch_edge_polyline(ctx: CityContext, edge_idx_list: Sequence[int]) -> list
     for ei in edge_idx_list:
         ci = corridor_idx_arr[ei]
         corridor = corridors_by_idx[ci] if 0 <= ci < len(corridors_by_idx) else {}
-        coords = corridor.get("geometry_coords")
+        coords = _corridor_coords(corridor)
         if coords:
             is_fwd = edge_u_idx[ei] == corridor.get("start_node_idx")
             seq = coords if is_fwd else reversed(coords)
@@ -165,8 +208,8 @@ def build_disrupted_geojson(
         corridor = corridors_by_idx[ci]
         if not corridor:
             continue
-        coords = corridor.get("geometry_coords")
-        if not coords or len(coords) < 2:
+        coords = _corridor_geojson_coords(corridor)
+        if len(coords) < 2:
             continue
         cid = str(corridor["corridor_id"])
         features.append(
@@ -175,7 +218,7 @@ def build_disrupted_geojson(
                 "id": cid,
                 "geometry": {
                     "type": "LineString",
-                    "coordinates": [[float(pt[0]), float(pt[1])] for pt in coords],
+                    "coordinates": coords,
                 },
                 "properties": {
                     "corridor_id": cid,
@@ -208,11 +251,11 @@ def build_overlays(
             continue
         if ci in active_corridor_idxs:
             dark_on_route.append((float(corridor_loads.get(ci, 0.0)), ci, corridor))
-        else:
+        elif len(dark_other) < 15:
+            # ctx.corridors_by_idx is already in ascending ci order, so no full sort needed.
             dark_other.append((ci, corridor))
 
     dark_on_route.sort(key=lambda x: (-x[0], x[1]))
-    dark_other.sort(key=lambda x: x[0])
 
     dark_summary: list[dict[str, Any]] = []
     for _, _, corridor in dark_on_route[:15]:
@@ -238,8 +281,11 @@ def build_overlays(
     patrol_seg: str | None = None
     patrol_name: str | None = None
     if police_opt_in and dark_summary:
-        patrol_seg = dark_summary[0]["corridor_id"]
-        patrol_name = dark_summary[0]["display_name"]
+        top_dark = dark_summary[0]
+        patrol_seg = top_dark["corridor_id"]
+        patrol_name = top_dark["display_name"]
+        if not top_dark["on_active_route"] and "(off-route watch)" not in patrol_name:
+            patrol_name = f"{patrol_name} (off-route watch)"
 
     simulated_police = {
         "label": "SIMULATED",

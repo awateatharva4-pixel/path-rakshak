@@ -1,8 +1,9 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { WifiOff } from "lucide-react";
+import { apiClient } from "../api/client";
 import { useApp } from "../state/AppContext";
-import { cityPlainName, POLICY_LABELS, simSourcePlain } from "../utils/plainLabels";
-import type { PolicyMode } from "../types/api";
+import { cityPlainName, GTFS_LABELS, POLICY_LABELS, simSourcePlain } from "../utils/plainLabels";
+import type { BenchmarkRow, GtfsMode, PolicyMode } from "../types/api";
 
 const TechnicalNotesDetails: React.FC<{ defaultOpen: boolean }> = ({
   defaultOpen,
@@ -69,6 +70,8 @@ function policyPlainLabel(mode: string, engineerView: boolean): string {
 
 export const BenchmarksPage: React.FC = () => {
   const {
+    cityId,
+    apiBaseUrl,
     health,
     simulation,
     loadingMap,
@@ -78,7 +81,46 @@ export const BenchmarksPage: React.FC = () => {
     engineerView,
   } = useApp();
 
-  const rows = simulation?.benchmark_rows ?? [];
+  const [fetchedBench, setFetchedBench] = useState<{
+    key: string;
+    rows: BenchmarkRow[];
+  } | null>(null);
+  const [loadingBench, setLoadingBench] = useState<boolean>(false);
+
+  const benchKey = `${apiBaseUrl}::${cityId}::${forceMock ? "mock" : "live"}`;
+  const simRows = simulation?.benchmark_rows ?? [];
+
+  useEffect(() => {
+    if (simRows.length > 0) return;
+    if (fetchedBench?.key === benchKey) return;
+
+    const controller = new AbortController();
+    setLoadingBench(true);
+    void apiClient
+      .fetchFullBenchmarks(cityId, apiBaseUrl, forceMock, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setFetchedBench({ key: benchKey, rows: res.rows });
+        }
+      })
+      .catch(() => {
+        // Ignore abort / network errors; fallback text handles empty rows cleanly
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoadingBench(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [apiBaseUrl, benchKey, cityId, fetchedBench?.key, forceMock, simRows.length]);
+
+  const rows =
+    simRows.length > 0
+      ? simRows
+      : fetchedBench?.key === benchKey
+        ? fetchedBench.rows
+        : [];
   const kpis = simulation?.kpis;
   const offlineActive = isOfflineMock || forceMock;
 
@@ -434,9 +476,11 @@ export const BenchmarksPage: React.FC = () => {
 
         {rows.length === 0 ? (
           <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0 }}>
-            {simulation
-              ? "No precomputed sweep rows returned for this scenario yet."
-              : "Connecting to backend to load benchmark rows..."}
+            {loadingBench
+              ? "Loading full scenario sweep rows..."
+              : simulation
+                ? "No precomputed sweep rows returned for this scenario yet."
+                : "Connecting to backend to load benchmark rows..."}
           </p>
         ) : (
           <div style={{ overflowX: "auto" }}>
@@ -455,6 +499,9 @@ export const BenchmarksPage: React.FC = () => {
                   }}
                 >
                   <th style={{ padding: 8 }}>Flood &amp; Mode</th>
+                  <th style={{ padding: 8 }}>Transit Feed</th>
+                  <th style={{ padding: 8 }}>Repair</th>
+                  <th style={{ padding: 8 }}>Crowding Sim</th>
                   <th style={{ padding: 8 }}>Access</th>
                   <th style={{ padding: 8 }}>Cut Off</th>
                   <th style={{ padding: 8 }}>Hospital Time</th>
@@ -466,33 +513,48 @@ export const BenchmarksPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => (
-                  <tr
-                    key={`${r.sweep_key}-${r.mode}-${r.gtfs_mode}-${r.repair_id}`}
-                    style={{ borderBottom: "1px solid var(--border-subtle)" }}
-                  >
-                    <td style={{ padding: 8 }} className="mono">
-                      {r.severity_pct.toFixed(1)}% ·{" "}
-                      {policyPlainLabel(r.mode, engineerView)}
-                    </td>
-                    <td style={{ padding: 8 }}>
-                      <strong>{r.essential_access_pct.toFixed(1)}%</strong>
-                    </td>
-                    <td style={{ padding: 8 }}>{r.isolated_wards}</td>
-                    <td style={{ padding: 8 }} className="mono">
-                      {r.effective_er_min.toFixed(2)}m
-                    </td>
-                    <td style={{ padding: 8 }} className="mono">
-                      {r.max_edge_load_ratio.toFixed(2)}×
-                    </td>
-                    <td style={{ padding: 8 }} className="mono">
-                      {r.safe_lit_share_pct.toFixed(1)}%
-                    </td>
-                    <td style={{ padding: 8 }} className="mono">
-                      {r.step_free_share_pct.toFixed(1)}%
-                    </td>
-                  </tr>
-                ))}
+                {rows.map((r) => {
+                  const gtfsMeta = GTFS_LABELS[r.gtfs_mode as GtfsMode];
+                  const gtfsText = engineerView
+                    ? r.gtfs_mode
+                    : (gtfsMeta?.label ?? r.gtfs_mode);
+                  return (
+                    <tr
+                      key={`${r.sweep_key}-${r.mode}-${r.gtfs_mode}-${r.repair_id}-${r.use_crowding ? "c1" : "c0"}`}
+                      style={{ borderBottom: "1px solid var(--border-subtle)" }}
+                    >
+                      <td style={{ padding: 8 }} className="mono">
+                        {r.severity_pct.toFixed(1)}% ·{" "}
+                        {policyPlainLabel(r.mode, engineerView)}
+                      </td>
+                      <td style={{ padding: 8 }} className={engineerView ? "mono" : undefined}>
+                        {gtfsText}
+                      </td>
+                      <td style={{ padding: 8 }} className="mono">
+                        {r.repair_id && r.repair_id !== "none" ? r.repair_id : "—"}
+                      </td>
+                      <td style={{ padding: 8 }}>
+                        {r.use_crowding ? "On" : "Off"}
+                      </td>
+                      <td style={{ padding: 8 }}>
+                        <strong>{r.essential_access_pct.toFixed(1)}%</strong>
+                      </td>
+                      <td style={{ padding: 8 }}>{r.isolated_wards}</td>
+                      <td style={{ padding: 8 }} className="mono">
+                        {r.effective_er_min.toFixed(2)}m
+                      </td>
+                      <td style={{ padding: 8 }} className="mono">
+                        {r.max_edge_load_ratio.toFixed(2)}×
+                      </td>
+                      <td style={{ padding: 8 }} className="mono">
+                        {r.safe_lit_share_pct.toFixed(1)}%
+                      </td>
+                      <td style={{ padding: 8 }} className="mono">
+                        {r.step_free_share_pct.toFixed(1)}%
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

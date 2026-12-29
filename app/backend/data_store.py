@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from array import array
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import gc
 import gzip
 import hashlib
@@ -226,7 +226,6 @@ class CityContext:
     geojson_gz_etag: Optional[str]
     geojson_raw_etag: Optional[str]
     node_id_to_idx: dict[str, int]
-    idx_to_node_id: list[str]
     node_coords: list[tuple[float, float]]
     intersections: list[dict[str, Any]]
     wards: list[dict[str, Any]]
@@ -245,11 +244,12 @@ class CityContext:
     dynamic_gate_repair_id: Optional[str]
     repairs_by_idx: list[Optional[dict[str, Any]]]
     repair_id_to_idx: dict[str, int]
-    edge_eids: list[str]
     edge_u_idx: array
     edge_solver_modes: list[str]
     benchmark_rows: list[dict[str, Any]]
     repair_edges_by_idx: tuple[tuple[int, ...], ...] = ()
+    idx_to_node_id: list[str] = field(default_factory=list)
+    edge_eids: list[str] = field(default_factory=list)
 
     @property
     def geojson_etag(self) -> Optional[str]:
@@ -339,9 +339,8 @@ def load_city_context(
             "step_osm_pct": float(raw_step_pct) if raw_step_pct is not None else 0.0,
         }
 
-        # Nodes
+        # Nodes (skip unused idx_to_node_id list to save RAM on large graphs)
         node_id_to_idx: dict[str, int] = {}
-        idx_to_node_id: list[str] = [""] * csr.num_nodes
         node_coords: list[tuple[float, float]] = [(0.0, 0.0)] * csr.num_nodes
         intersections: list[dict[str, Any]] = []
         for row in conn.execute("SELECT node_idx, node_id, node_type, lon, lat FROM nodes ORDER BY node_idx"):
@@ -351,8 +350,7 @@ def load_city_context(
             lon = float(row["lon"])
             lat = float(row["lat"])
             node_id_to_idx[nid] = nidx
-            if 0 <= nidx < len(idx_to_node_id):
-                idx_to_node_id[nidx] = nid
+            if 0 <= nidx < len(node_coords):
                 node_coords[nidx] = (lon, lat)
             if ntype != "junction":
                 intersections.append(
@@ -418,19 +416,17 @@ def load_city_context(
             poi_id_to_meta[pid] = item
         poi_node_sets = {ptype: frozenset(nset) for ptype, nset in poi_node_lists.items()}
 
-        # Directed edges (lightweight lookup arrays + fallback start_node_idx inference)
-        edge_eids: list[str] = [""] * csr.num_edges
+        # Directed edges (skip unused edge_eids list to save RAM on large graphs)
         edge_u_idx = array("I", [0]) * csr.num_edges
         edge_solver_modes: list[str] = [""] * csr.num_edges
         first_u_by_corridor_id: dict[str, int] = {}
         for row in conn.execute(
-            "SELECT edge_idx, eid, corridor_id, u_idx, solver_mode FROM directed_edges ORDER BY edge_idx"
+            "SELECT edge_idx, corridor_id, u_idx, solver_mode FROM directed_edges ORDER BY edge_idx"
         ):
             eidx = int(row["edge_idx"])
             u_val = int(row["u_idx"])
             cid = str(row["corridor_id"])
             if 0 <= eidx < csr.num_edges:
-                edge_eids[eidx] = str(row["eid"])
                 edge_u_idx[eidx] = u_val
                 edge_solver_modes[eidx] = str(row["solver_mode"])
             if cid not in first_u_by_corridor_id:
@@ -487,7 +483,8 @@ def load_city_context(
                 "dynamic_gate_tag": dg_tag,
                 "default_fault_type": str(row["default_fault_type"] or "lane_cut"),
                 "start_node_idx": start_node_idx,
-                "geometry_coords": _parse_line_coords(row["geometry_geojson"]),
+                # Retain raw JSON string and parse coordinates lazily in overlays.py.
+                "geometry_geojson": row["geometry_geojson"],
             }
             corridors_by_idx[cidx] = cdict
             corridor_id_to_idx[cid] = cidx
@@ -567,7 +564,6 @@ def load_city_context(
         geojson_gz_etag=geojson_gz_etag,
         geojson_raw_etag=geojson_raw_etag,
         node_id_to_idx=node_id_to_idx,
-        idx_to_node_id=idx_to_node_id,
         node_coords=node_coords,
         intersections=intersections,
         wards=wards,
@@ -586,7 +582,6 @@ def load_city_context(
         dynamic_gate_repair_id=dynamic_gate_repair_id,
         repairs_by_idx=repairs_by_idx,
         repair_id_to_idx=repair_id_to_idx,
-        edge_eids=edge_eids,
         edge_u_idx=edge_u_idx,
         edge_solver_modes=edge_solver_modes,
         benchmark_rows=benchmark_rows,
@@ -692,6 +687,7 @@ class CityStoreManager:
     def get_city(self, city_id: Optional[str] = None) -> CityContext:
         target = city_id if city_id is not None else self._default_city
         evicted_city_id: Optional[str] = None
+        did_evict = False
         with self._lock:
             entry = self._entries_by_id.get(target)
             if entry is None:
@@ -704,10 +700,12 @@ class CityStoreManager:
             if self._active_ctx is not None:
                 evicted_city_id = self._active_ctx.city_id
                 self._active_ctx = None
-                gc.collect()
+                did_evict = True
             ctx = load_city_context(target, entry, base_dir=self._data_dir)
             self._active_ctx = ctx
-        # Fire eviction hook outside _lock so external cache locks never deadlock.
+        # Fire eviction hook and GC outside _lock so external cache locks never deadlock or stall.
         if evicted_city_id is not None and self._on_city_evict is not None:
             self._on_city_evict(evicted_city_id)
+        if did_evict:
+            gc.collect()
         return ctx

@@ -30,6 +30,7 @@ app/frontend/node_modules/
 app/frontend/dist/
 dist/
 .vite/
+.plan3_metrics/
 *.tsbuildinfo
 
 # Large local backups, scratch zips & video exports (keep repo lean)

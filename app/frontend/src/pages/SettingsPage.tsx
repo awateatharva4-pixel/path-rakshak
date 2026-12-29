@@ -274,8 +274,13 @@ export const SettingsPage: React.FC = () => {
             type="button"
             className="btn btn-primary"
             onClick={() => {
-              applyUrl();
-              void refreshAll();
+              const clean = normalizeBaseUrl(urlDraft);
+              if (clean !== apiBaseUrl) {
+                applyUrl();
+              } else {
+                void refreshAll();
+                void runSimulation();
+              }
             }}
           >
             Test Connection

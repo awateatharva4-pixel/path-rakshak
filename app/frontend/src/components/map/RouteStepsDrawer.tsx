@@ -12,7 +12,8 @@ const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export const RouteStepsDrawer: React.FC<Props> = ({ open, onClose }) => {
-  const { simulation, engineerView } = useApp();
+  const { simulation, engineerView, queryKind, originWard, destinationId, setSelectedEdge } =
+    useApp();
   const titleId = useId();
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -26,6 +27,8 @@ export const RouteStepsDrawer: React.FC<Props> = ({ open, onClose }) => {
       }
       return;
     }
+
+    setSelectedEdge(null);
 
     previousFocusRef.current = document.activeElement as HTMLElement | null;
     const focusTimer = window.setTimeout(() => {
@@ -68,12 +71,21 @@ export const RouteStepsDrawer: React.FC<Props> = ({ open, onClose }) => {
       window.clearTimeout(focusTimer);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [open, onClose]);
+  }, [open, onClose, setSelectedEdge]);
 
   if (!open) return null;
 
   const steps = simulation?.itinerary_steps ?? [];
   const totalMin = steps.reduce((acc, s) => acc + s.minutes, 0);
+  const isSameWard =
+    queryKind === "custom_od" && destinationId !== null && destinationId === originWard;
+  const emptyStepsMessage = !simulation
+    ? "Calculating route steps…"
+    : isSameWard
+      ? "You are already in the destination neighborhood — 0 travel steps needed."
+      : queryKind === "custom_od" || queryKind === "nearest_er"
+        ? "No open path found under the current flood and safety settings. Try Balanced mode, lower flood severity, or preview a repair."
+        : "Choose a destination or Hospital mode to see step-by-step directions.";
 
   return (
     <div
@@ -130,11 +142,12 @@ export const RouteStepsDrawer: React.FC<Props> = ({ open, onClose }) => {
         <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: 8 }}>
           {steps.length === 0 ? (
             <div className="glass-tile" style={{ padding: 14, fontSize: 13, color: "var(--text-secondary)" }}>
-              Choose a destination or Hospital mode to see step-by-step directions.
+              {emptyStepsMessage}
             </div>
           ) : (
             steps.map((step, idx) => {
               const srcInfo = sourcePlainInfo(step.lit_source);
+              const stepSrcInfo = step.step_source ? sourcePlainInfo(step.step_source) : null;
               return (
                 <div
                   key={`${step.corridor_id}-${step.step_idx}-${idx}`}
@@ -178,10 +191,16 @@ export const RouteStepsDrawer: React.FC<Props> = ({ open, onClose }) => {
                       )}
                       {step.step_free ? "Step-free" : "Has stairs"}
                     </span>
-                    <span className={srcInfo.cls} title={srcInfo.detail}>
-                      {srcInfo.plain}
+                    <span className={srcInfo.cls} title={`Lighting source: ${srcInfo.detail}`}>
+                      Lit: {srcInfo.plain}
                       {engineerView ? ` (${srcInfo.raw})` : ""}
                     </span>
+                    {stepSrcInfo && (
+                      <span className={stepSrcInfo.cls} title={`Step-free source: ${stepSrcInfo.detail}`}>
+                        Steps: {stepSrcInfo.plain}
+                        {engineerView ? ` (${stepSrcInfo.raw})` : ""}
+                      </span>
+                    )}
                     <span className={engineerView ? "mono" : undefined}>
                       {engineerView
                         ? `${step.load_ratio.toFixed(2)}×`

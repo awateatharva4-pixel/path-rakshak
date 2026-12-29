@@ -145,7 +145,11 @@ export const PlannerRoiPage: React.FC = () => {
                     </div>
                     <div>
                       Wards reconnected:{" "}
-                      <strong>{Math.abs(r.delta_isolated_wards)}</strong>
+                      <strong>
+                        {Math.abs(r.delta_isolated_wards) > 0
+                          ? `+${Math.abs(r.delta_isolated_wards)}`
+                          : "0"}
+                      </strong>
                     </div>
                     <div>
                       Time saved:{" "}

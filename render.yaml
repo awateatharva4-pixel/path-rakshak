@@ -21,6 +21,10 @@ services:
         value: /app/app/frontend/dist
       - key: PR_ALLOW_DEMO_BURST
         value: "1"
+      - key: PR_STARTUP_BENCHMARK
+        value: "0"
+      - key: PR_MAX_CONCURRENT_SOLVES
+        value: "1"
       # Optional: only needed if also serving a separate frontend origin (e.g., Vercel).
       # - key: PR_CORS_ORIGINS
       #   sync: false

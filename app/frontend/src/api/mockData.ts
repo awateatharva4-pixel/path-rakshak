@@ -152,8 +152,8 @@ export function getMockGeoJson(cityId: CityId): GeoJsonFeatureCollection {
           mode: "road",
           ui_mode: "road",
           default_fault_type: "waterlogging",
-          lit: true,
-          lit_source: "official_gis",
+          lit: false,
+          lit_source: "highway_proxy",
           step_free: true,
           step_source: "osm_tag",
           static_caution_tier: 1,
@@ -496,21 +496,7 @@ export function getMockBaseMap(
     (f) => !f.properties.feature_kind || f.properties.feature_kind === "corridor"
   );
 
-  const defaultFaults: FaultCardItem[] = [
-    {
-      corridor_id: isBlr ? "C_770_Kanakapura_Road" : "S8_South_Underpass",
-      display_name: isBlr ? "Kanakapura Rd Corridor" : "South Underpass",
-      category: "waterlogging",
-      status: "CAUTION",
-      raw_confirmations: 3,
-      unique_ephemeral_sessions: 3,
-      quorum_threshold: 5,
-      updated_at: Math.floor(Date.now() / 1000),
-      notes: ["Pre-seeded caution corridor"],
-    },
-  ];
-
-  const activeFaults = activeFaultsOverride ?? defaultFaults;
+  const activeFaults = activeFaultsOverride ?? [];
   const blockedCount = activeFaults.filter((f) => f.status === "EDGE_BLOCK").length;
   const cautionCount = activeFaults.filter((f) => f.status === "CAUTION").length;
   const unverifiedCount = activeFaults.filter((f) => f.status === "UNVERIFIED_LOGGED").length;
@@ -675,21 +661,37 @@ export function getMockSimulation(
   const cityId = (req.city_id ?? "synthetic_pilot") as CityId;
   const isBlr = cityId === "bengaluru";
   const sev = req.severity_pct ?? 44.8;
-  const isSevere = sev >= 40;
-  const isMod = sev >= 20 && sev < 40;
+  const isSevere = sev >= 27.6;
+  const isMod = sev >= 10.3 && sev < 27.6;
+  const isRoadOnly = req.gtfs_mode === "road_only";
   const repairBoost = req.preview_repair_id ? 16.7 : 0;
-  const accessPct = Math.min(100, (isSevere ? 83.3 : 100.0) + repairBoost);
+  const roadOnlyAccessPenalty = isRoadOnly && isSevere ? -8.3 : 0;
+  const accessPct = Math.max(
+    0,
+    Math.min(100, (isSevere ? 83.3 : 100.0) + repairBoost + roadOnlyAccessPenalty)
+  );
   const totalCorridors = isBlr ? BLR_CORRIDORS_TOTAL : PILOT_CORRIDORS_TOTAL;
 
   const gateId = isBlr ? "C_770_Kanakapura_Road" : "S8_South_Underpass";
   const repairCorridorId = isBlr ? "C_770_Kanakapura_Road" : "B4_SouthEast_Culvert";
   const faultMap = new Map((activeFaultsOverride ?? []).map((f) => [f.corridor_id, f]));
   const gateFault = faultMap.get(gateId);
-  const gateStatus = gateFault?.status ?? (gateOverridden ? "CLEAR" : isSevere ? "EDGE_BLOCK" : sev >= 10.3 ? "CAUTION" : "CLEAR");
-  const gateCount = gateFault?.unique_ephemeral_sessions ?? (gateOverridden ? 0 : isSevere ? 5 : sev >= 10.3 ? 3 : 0);
+  const gateStatus =
+    gateFault?.status ??
+    (gateOverridden
+      ? "CLEAR"
+      : sev >= 27.6
+        ? "EDGE_BLOCK"
+        : sev >= 10.3
+          ? "CAUTION"
+          : "CLEAR");
+  const gateCount =
+    gateFault?.unique_ephemeral_sessions ??
+    (gateOverridden ? 0 : sev >= 27.6 ? 5 : sev >= 10.3 ? 3 : 0);
   const blockedQuorumCount = (activeFaultsOverride ?? []).filter((f) => f.status === "EDGE_BLOCK").length;
 
-  const erMin = isSevere ? 24.54 : isMod ? 16.15 : 13.7;
+  const baseErMin = isSevere ? 24.54 : isMod ? 16.15 : 13.7;
+  const erMin = isRoadOnly ? Number((baseErMin + (isSevere ? 3.2 : 1.1)).toFixed(2)) : baseErMin;
   const naiveErMin = isSevere ? 35.61 : isMod ? 26.8 : 14.2;
   const deltaMin = Number((erMin - naiveErMin).toFixed(2));
 
@@ -819,7 +821,13 @@ export function getMockSimulation(
       hospital_access_pct: Number(accessPct.toFixed(1)),
       isolated_wards: req.preview_repair_id ? 0 : isSevere ? 1 : 0,
       market_access_pct: Number(accessPct.toFixed(1)),
-      max_edge_load_ratio: isSevere ? 0.99 : isMod ? 0.95 : 1.04,
+      max_edge_load_ratio: isRoadOnly
+        ? Number(((isSevere ? 0.99 : isMod ? 0.95 : 1.04) + 0.14).toFixed(2))
+        : isSevere
+          ? 0.99
+          : isMod
+            ? 0.95
+            : 1.04,
       naive_access_pct: isSevere ? 50.0 : isMod ? 83.3 : 100.0,
       naive_travel_min: isSevere ? 34.84 : isMod ? 26.2 : 14.2,
       naive_er_min: naiveErMin,
@@ -899,32 +907,47 @@ export function getMockSimulation(
           ],
         }
       : { type: "FeatureCollection", features: [] },
-    itinerary_steps: [
-      {
-        corridor_id: isBlr ? "C_Victoria_Link" : "C_North_Main",
-        display_name: isBlr ? "Victoria Hospital Approach" : "North Arterial Ave",
-        lit: true,
-        lit_source: "official_gis",
-        step_free: true,
-        step_source: "osm_tag",
-        minutes: 4.5,
-        mode: "road",
-        load_ratio: 0.92,
-        step_idx: 0,
-      },
-      {
-        corridor_id: isBlr ? "C_Namma_Green" : "GTFS_Loop",
-        display_name: isBlr ? "Namma Metro Green Line" : "City Bus Rapid Loop",
-        lit: true,
-        lit_source: "assumed_transit",
-        step_free: true,
-        step_source: "assumed_transit",
-        minutes: 9.2,
-        mode: req.gtfs_mode === "road_only" ? "road" : "bus",
-        load_ratio: 0.88,
-        step_idx: 1,
-      },
-    ],
+    itinerary_steps: isRoadOnly
+      ? [
+          {
+            corridor_id: isBlr ? "C_Victoria_Link" : "C_North_Main",
+            display_name: isBlr ? "Victoria Hospital Approach" : "North Arterial Ave",
+            lit: true,
+            lit_source: "official_gis",
+            step_free: true,
+            step_source: "osm_tag",
+            minutes: erMin,
+            mode: "road",
+            load_ratio: 1.06,
+            step_idx: 0,
+          },
+        ]
+      : [
+          {
+            corridor_id: isBlr ? "C_Victoria_Link" : "C_North_Main",
+            display_name: isBlr ? "Victoria Hospital Approach" : "North Arterial Ave",
+            lit: true,
+            lit_source: "official_gis",
+            step_free: true,
+            step_source: "osm_tag",
+            minutes: 4.5,
+            mode: "road",
+            load_ratio: 0.92,
+            step_idx: 0,
+          },
+          {
+            corridor_id: isBlr ? "C_Namma_Green" : "GTFS_Loop",
+            display_name: isBlr ? "Namma Metro Green Line" : "City Bus Rapid Loop",
+            lit: true,
+            lit_source: "assumed_transit",
+            step_free: true,
+            step_source: "assumed_transit",
+            minutes: 9.2,
+            mode: "bus",
+            load_ratio: 0.88,
+            step_idx: 1,
+          },
+        ],
     overlays: {
       simulated_police_a9f2: {
         active: Boolean(req.police_opt_in),
@@ -935,7 +958,14 @@ export function getMockSimulation(
         commuter_identity: null,
         persistent_id: null,
         dark_corridors_in_city: isBlr
-          ? []
+          ? [
+              {
+                corridor_id: "C_770_Kanakapura_Road",
+                display_name: "Kanakapura Rd Corridor",
+                lit_source: "highway_proxy",
+                on_active_route: false,
+              },
+            ]
           : [
               {
                 corridor_id: "S8_South_Underpass",
@@ -1000,6 +1030,6 @@ export function getMockSimulation(
         ],
       },
     },
-    benchmark_rows: MOCK_BENCHMARK_ROWS,
+    benchmark_rows: isBlr ? [] : MOCK_BENCHMARK_ROWS,
   };
 }
