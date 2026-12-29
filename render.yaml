@@ -26,4 +26,4 @@ services:
       - key: PR_MAX_CONCURRENT_SOLVES
         value: "1"
       - key: PR_CORS_ORIGINS
-        value: https://path-rakshak-seven.vercel.app
+        value: https://path-rakshak-seven.vercel.app,https://pathrakshak.vercel.app

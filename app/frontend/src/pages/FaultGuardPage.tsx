@@ -3,6 +3,10 @@ import { ApiHttpError, apiClient } from "../api/client";
 import { useApp } from "../state/AppContext";
 import { FAULT_LABELS, quorumPlainLabel } from "../utils/plainLabels";
 
+function shortCorridorId(id: string): string {
+  return id.length > 24 ? `${id.slice(0, 22)}…` : id;
+}
+
 export const FaultGuardPage: React.FC = () => {
   const {
     baseMap,
@@ -21,9 +25,7 @@ export const FaultGuardPage: React.FC = () => {
   const [spamLog, setSpamLog] = useState<string>("");
   const [errorMsg, setErrorMsg] = useState<string>("");
   const [busy, setBusy] = useState<boolean>(false);
-  const [confirmAction, setConfirmAction] = useState<"clear" | "restore" | null>(
-    null
-  );
+  const [confirmReset, setConfirmReset] = useState<boolean>(false);
 
   const summary = baseMap?.fault_summary;
   const allCorridors = useMemo(() => baseMap?.corridors ?? [], [baseMap?.corridors]);
@@ -65,7 +67,7 @@ export const FaultGuardPage: React.FC = () => {
     setBusy(true);
     setErrorMsg("");
     setSpamLog("");
-    setConfirmAction(null);
+    setConfirmReset(false);
     try {
       let lastResData = null;
       for (let i = 0; i < 6; i += 1) {
@@ -110,7 +112,7 @@ export const FaultGuardPage: React.FC = () => {
     setBusy(true);
     setErrorMsg("");
     setSpamLog("");
-    setConfirmAction(null);
+    setConfirmReset(false);
     try {
       const res = await apiClient.reportFault(
         {
@@ -156,7 +158,7 @@ export const FaultGuardPage: React.FC = () => {
         forceMock,
         restoreAutoGate
       );
-      setConfirmAction(null);
+      setConfirmReset(false);
       setSpamLog(
         restoreAutoGate
           ? engineerView
@@ -407,9 +409,7 @@ export const FaultGuardPage: React.FC = () => {
             >
               {filteredCorridors.map((c) => (
                 <option key={c.corridor_id} value={c.corridor_id}>
-                  {engineerView
-                    ? `${c.display_name} (${c.corridor_id})`
-                    : c.display_name}
+                  {`${c.display_name} · ${engineerView ? c.corridor_id : shortCorridorId(c.corridor_id)}`}
                 </option>
               ))}
             </select>
@@ -429,9 +429,9 @@ export const FaultGuardPage: React.FC = () => {
             <span style={{ color: "var(--accent-sage)" }}>
               {targetCorridorObj?.display_name ?? "Loading road list..."}
             </span>
-            {engineerView && targetCorridorObj && (
+            {targetCorridorObj && (
               <span className="mono" style={{ marginLeft: 8, fontSize: 12, color: "var(--text-muted)" }}>
-                [{targetCorridorObj.corridor_id}]
+                · {engineerView ? targetCorridorObj.corridor_id : shortCorridorId(targetCorridorObj.corridor_id)}
               </span>
             )}
           </div>
@@ -454,28 +454,17 @@ export const FaultGuardPage: React.FC = () => {
             Demo: 5 different neighbors confirm
           </button>
 
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <button
-              type="button"
-              className="btn btn-danger"
-              style={{ flex: "1 1 160px" }}
-              disabled={busy}
-              onClick={() => setConfirmAction("clear")}
-            >
-              Clear All Reports
-            </button>
-            <button
-              type="button"
-              className="btn"
-              style={{ flex: "1 1 160px" }}
-              disabled={busy}
-              onClick={() => setConfirmAction("restore")}
-            >
-              Undo demo &amp; restore roads
-            </button>
-          </div>
+          <button
+            type="button"
+            className="btn btn-danger"
+            style={{ width: "100%" }}
+            disabled={busy}
+            onClick={() => setConfirmReset(true)}
+          >
+            Reset All Reports &amp; Demo
+          </button>
 
-          {confirmAction && (
+          {confirmReset && (
             <div
               role="region"
               aria-label="Confirm reset action"
@@ -490,28 +479,22 @@ export const FaultGuardPage: React.FC = () => {
               }}
             >
               <div style={{ fontSize: 13, fontWeight: 700, color: "#78350f" }}>
-                {confirmAction === "clear"
-                  ? "Clear all active community reports?"
-                  : "Undo demo reports and restore the default road gate?"}
+                Reset all community reports and restore default road status?
               </div>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                 <button
                   type="button"
-                  className={
-                    confirmAction === "clear" ? "btn btn-danger" : "btn btn-primary"
-                  }
+                  className="btn btn-danger"
                   disabled={busy}
-                  onClick={() => void handleReset(confirmAction === "restore")}
+                  onClick={() => void handleReset(true)}
                 >
-                  {confirmAction === "clear"
-                    ? "Yes, clear reports"
-                    : "Yes, restore roads"}
+                  Yes, reset all
                 </button>
                 <button
                   type="button"
                   className="btn"
                   disabled={busy}
-                  onClick={() => setConfirmAction(null)}
+                  onClick={() => setConfirmReset(false)}
                 >
                   Cancel
                 </button>

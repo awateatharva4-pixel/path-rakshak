@@ -239,9 +239,35 @@ export function getCorridorState(
 }
 
 const benchmarkRowsCache = new Map<string, BenchmarkRow[]>();
+const geoJsonCache = new Map<string, GeoJsonFeatureCollection>();
+const healthInFlight = new Map<string, Promise<{ data: HealthResponse; isMock: boolean }>>();
+const citiesInFlight = new Map<string, Promise<{ data: CitiesResponse; isMock: boolean }>>();
+const baseMapMetaInFlight = new Map<string, Promise<{ data: BaseMapResponse; isMock: boolean }>>();
+const geoJsonInFlight = new Map<string, Promise<GeoJsonFeatureCollection>>();
 
 function benchmarkCacheKey(cleanBase: string, cityId: string): string {
   return `${cleanBase}::${cityId}`;
+}
+
+function raceWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(new DOMException("Aborted", "AbortError"));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (val) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(val);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      }
+    );
+  });
 }
 
 function hydrateSparseSimulation(
@@ -518,17 +544,27 @@ export const apiClient = {
   ): Promise<{ data: HealthResponse; isMock: boolean }> {
     if (forceMock) return { data: MOCK_HEALTH, isMock: true };
     const cleanBase = normalizeBaseUrl(baseUrl);
-    try {
-      const data = await fetchWithTimeout<HealthResponse>(
-        `${cleanBase}/api/health`,
-        { method: "GET" },
-        15000
-      );
-      return { data, isMock: false };
-    } catch (err) {
-      console.warn("[api] /api/health unreachable, falling back to mock data:", err);
-      return { data: MOCK_HEALTH, isMock: true };
-    }
+    const existing = healthInFlight.get(cleanBase);
+    if (existing) return existing;
+
+    const promise = (async () => {
+      try {
+        const data = await fetchWithTimeout<HealthResponse>(
+          `${cleanBase}/api/health`,
+          { method: "GET" },
+          15000
+        );
+        return { data, isMock: false };
+      } catch (err) {
+        console.warn("[api] /api/health unreachable, falling back to mock data:", err);
+        return { data: MOCK_HEALTH, isMock: true };
+      } finally {
+        healthInFlight.delete(cleanBase);
+      }
+    })();
+
+    healthInFlight.set(cleanBase, promise);
+    return promise;
   },
 
   async getCities(
@@ -539,17 +575,27 @@ export const apiClient = {
       return { data: { default_city: "synthetic_pilot", cities: MOCK_CITIES }, isMock: true };
     }
     const cleanBase = normalizeBaseUrl(baseUrl);
-    try {
-      const data = await fetchWithTimeout<CitiesResponse>(
-        `${cleanBase}/api/cities`,
-        { method: "GET" },
-        15000
-      );
-      return { data, isMock: false };
-    } catch (err) {
-      console.warn("[api] /api/cities unreachable, falling back to mock data:", err);
-      return { data: { default_city: "synthetic_pilot", cities: MOCK_CITIES }, isMock: true };
-    }
+    const existing = citiesInFlight.get(cleanBase);
+    if (existing) return existing;
+
+    const promise = (async () => {
+      try {
+        const data = await fetchWithTimeout<CitiesResponse>(
+          `${cleanBase}/api/cities`,
+          { method: "GET" },
+          15000
+        );
+        return { data, isMock: false };
+      } catch (err) {
+        console.warn("[api] /api/cities unreachable, falling back to mock data:", err);
+        return { data: { default_city: "synthetic_pilot", cities: MOCK_CITIES }, isMock: true };
+      } finally {
+        citiesInFlight.delete(cleanBase);
+      }
+    })();
+
+    citiesInFlight.set(cleanBase, promise);
+    return promise;
   },
 
   async getBaseMapMetadata(
@@ -562,19 +608,27 @@ export const apiClient = {
       return { data: buildMockBaseMapWithStore(cityId), isMock: true };
     }
     const cleanBase = normalizeBaseUrl(baseUrl);
-    try {
-      const data = await fetchWithTimeout<BaseMapResponse>(
-        `${cleanBase}/api/base-map?city_id=${encodeURIComponent(cityId)}&include_geojson=false`,
-        { method: "GET" },
-        15000,
-        signal
-      );
-      return { data, isMock: false };
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") throw err;
-      console.warn("[api] /api/base-map metadata unreachable, falling back to mock data:", err);
-      return { data: buildMockBaseMapWithStore(cityId), isMock: true };
+    const key = benchmarkCacheKey(cleanBase, cityId);
+    let promise = baseMapMetaInFlight.get(key);
+    if (!promise) {
+      promise = (async () => {
+        try {
+          const data = await fetchWithTimeout<BaseMapResponse>(
+            `${cleanBase}/api/base-map?city_id=${encodeURIComponent(cityId)}&include_geojson=false`,
+            { method: "GET" },
+            15000
+          );
+          return { data, isMock: false };
+        } catch (err) {
+          console.warn("[api] /api/base-map metadata unreachable, falling back to mock data:", err);
+          return { data: buildMockBaseMapWithStore(cityId), isMock: true };
+        } finally {
+          baseMapMetaInFlight.delete(key);
+        }
+      })();
+      baseMapMetaInFlight.set(key, promise);
     }
+    return raceWithSignal(promise, signal);
   },
 
   async getBaseMap(
@@ -591,36 +645,70 @@ export const apiClient = {
       };
     }
     const cleanBase = normalizeBaseUrl(baseUrl);
-    try {
-      const raw = await fetchWithTimeout<BaseMapResponse>(
-        `${cleanBase}/api/base-map?city_id=${encodeURIComponent(cityId)}&include_geojson=false`,
-        { method: "GET" },
-        15000,
-        signal
-      );
-      const geoUrl = raw.geojson_url.startsWith("http")
-        ? raw.geojson_url
-        : `${cleanBase}${raw.geojson_url}`;
-      const rawGeo = await fetchWithTimeout<GeoJsonFeatureCollection>(
-        geoUrl,
-        { method: "GET" },
-        15000,
-        signal
-      );
-      return {
-        data: raw,
-        geojson: rawGeo,
-        isMock: false,
-      };
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") throw err;
-      console.warn("[api] /api/base-map unreachable, falling back to mock GeoJSON:", err);
-      return {
-        data: buildMockBaseMapWithStore(cityId),
-        geojson: getMockGeoJson(cityId),
-        isMock: true,
-      };
-    }
+    const key = benchmarkCacheKey(cleanBase, cityId);
+
+    const promise = (async (): Promise<{
+      data: BaseMapResponse;
+      geojson: GeoJsonFeatureCollection;
+      isMock: boolean;
+    }> => {
+      const metaRes = await this.getBaseMapMetadata(cityId, cleanBase, false);
+      if (metaRes.isMock) {
+        return {
+          data: metaRes.data,
+          geojson: getMockGeoJson(cityId),
+          isMock: true,
+        };
+      }
+
+      const cachedGeo = geoJsonCache.get(key);
+      if (cachedGeo) {
+        return {
+          data: metaRes.data,
+          geojson: cachedGeo,
+          isMock: false,
+        };
+      }
+
+      const geoUrl = metaRes.data.geojson_url.startsWith("http")
+        ? metaRes.data.geojson_url
+        : `${cleanBase}${metaRes.data.geojson_url}`;
+
+      let geoPromise = geoJsonInFlight.get(key);
+      if (!geoPromise) {
+        geoPromise = fetchWithTimeout<GeoJsonFeatureCollection>(
+          geoUrl,
+          { method: "GET" },
+          15000
+        )
+          .then((rawGeo) => {
+            geoJsonCache.set(key, rawGeo);
+            return rawGeo;
+          })
+          .finally(() => {
+            geoJsonInFlight.delete(key);
+          });
+        geoJsonInFlight.set(key, geoPromise);
+      }
+
+      try {
+        const rawGeo = await geoPromise;
+        return {
+          data: metaRes.data,
+          geojson: rawGeo,
+          isMock: false,
+        };
+      } catch (err) {
+        console.warn("[api] /api/base-map/geojson unreachable, falling back to mock GeoJSON:", err);
+        return {
+          data: buildMockBaseMapWithStore(cityId),
+          geojson: getMockGeoJson(cityId),
+          isMock: true,
+        };
+      }
+    })();
+
+    return raceWithSignal(promise, signal);
   },
 
   async simulate(

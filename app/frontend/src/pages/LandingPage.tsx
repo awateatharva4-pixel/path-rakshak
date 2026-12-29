@@ -130,13 +130,12 @@ export const LandingPage: React.FC = () => {
                     type="button"
                     onClick={() => setHookState("naive_gps")}
                     aria-pressed={hookState === "naive_gps"}
-                    className="btn"
+                    className={hookState === "naive_gps" ? "btn btn-primary" : "btn"}
                     style={{
                       borderRadius: 999,
-                      border: "none",
-                      background:
-                        hookState === "naive_gps" ? "var(--accent-terracotta)" : "transparent",
-                      color: hookState === "naive_gps" ? "#ffffff" : "var(--text-primary)",
+                      borderColor: "transparent",
+                      backgroundColor: hookState === "naive_gps" ? undefined : "transparent",
+                      color: hookState === "naive_gps" ? undefined : "var(--text-primary)",
                       fontSize: 13,
                       padding: "6px 14px",
                     }}
@@ -147,13 +146,12 @@ export const LandingPage: React.FC = () => {
                     type="button"
                     onClick={() => setHookState("path_rakshak")}
                     aria-pressed={hookState === "path_rakshak"}
-                    className="btn"
+                    className={hookState === "path_rakshak" ? "btn btn-primary" : "btn"}
                     style={{
                       borderRadius: 999,
-                      border: "none",
-                      background:
-                        hookState === "path_rakshak" ? "var(--accent-sage)" : "transparent",
-                      color: hookState === "path_rakshak" ? "#ffffff" : "var(--text-primary)",
+                      borderColor: "transparent",
+                      backgroundColor: hookState === "path_rakshak" ? undefined : "transparent",
+                      color: hookState === "path_rakshak" ? undefined : "var(--text-primary)",
                       fontSize: 13,
                       padding: "6px 14px",
                     }}
@@ -176,9 +174,7 @@ export const LandingPage: React.FC = () => {
                     fontSize: 13,
                     padding: "6px 14px",
                     borderColor:
-                      hookState === "culvert_repaired"
-                        ? "var(--accent-sage)"
-                        : "var(--border-strong)",
+                      hookState === "culvert_repaired" ? undefined : "var(--border-strong)",
                   }}
                 >
                   <Wrench size={14} aria-hidden="true" />
@@ -255,6 +251,7 @@ export const LandingPage: React.FC = () => {
                       strokeWidth="4.5"
                       strokeLinecap="round"
                       strokeLinejoin="round"
+                      className="route-dash"
                     />
                     <rect x="434" y="176" width="144" height="22" rx="11" fill="#e3ece8" stroke="#2c5e4f" strokeWidth="1.2" />
                     <text x="506" y="191" textAnchor="middle" fontSize="11.5" fontWeight="700" fill="#2c5e4f">
@@ -293,9 +290,9 @@ export const LandingPage: React.FC = () => {
                       fill="none"
                       stroke="#b86b35"
                       strokeWidth="4.5"
-                      strokeDasharray="7 6"
                       strokeLinecap="round"
                       strokeLinejoin="round"
+                      className="route-dash"
                     />
                     <circle cx="298" cy="120" r="10" fill="#9a2c20" stroke="#ffffff" strokeWidth="2.5" />
                     <path d="M 294 116 L 302 124 M 302 116 L 294 124" stroke="#ffffff" strokeWidth="2.2" strokeLinecap="round" />
@@ -319,6 +316,7 @@ export const LandingPage: React.FC = () => {
                       strokeWidth="4.5"
                       strokeLinecap="round"
                       strokeLinejoin="round"
+                      className="route-dash"
                     />
                     <rect x="218" y="20" width="166" height="22" rx="11" fill="#e3ece8" stroke="#2c5e4f" strokeWidth="1.2" />
                     <text x="301" y="35" textAnchor="middle" fontSize="11.5" fontWeight="700" fill="#2c5e4f">

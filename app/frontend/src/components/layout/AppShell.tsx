@@ -11,6 +11,7 @@ import {
   RefreshCw,
   Settings,
   Shield,
+  ShieldCheck,
   Siren,
   SlidersHorizontal,
 } from "lucide-react";
@@ -146,13 +147,18 @@ export const AppShell: React.FC = () => {
             role="status"
             aria-label={`Connection status: ${statusLabel}`}
             title={statusLabel}
-            style={{ minHeight: 36, fontSize: 12 }}
+            style={{
+              minHeight: 30,
+              padding: "3px 9px",
+              fontSize: 12,
+              background: engineerView ? "var(--bg-muted)" : "transparent",
+            }}
           >
             <span
               aria-hidden="true"
               style={{
-                width: 8,
-                height: 8,
+                width: 7,
+                height: 7,
                 borderRadius: "999px",
                 background: statusDotColor,
                 display: "inline-block",
@@ -164,51 +170,45 @@ export const AppShell: React.FC = () => {
         </div>
 
         <div className="topbar-right">
-          <button
-            type="button"
-            onClick={() => setEngineerView(!engineerView)}
-            aria-pressed={engineerView}
-            className="btn topbar-hide-mobile"
-            style={{
-              borderRadius: 999,
-              minHeight: 36,
-              padding: "5px 12px",
-              fontSize: 12,
-              background: engineerView ? "var(--accent-sage-soft)" : "var(--bg-surface)",
-              color: engineerView ? "var(--accent-sage)" : "var(--text-secondary)",
-              borderColor: engineerView ? "var(--accent-sage)" : "var(--border-strong)",
-            }}
-          >
-            <SlidersHorizontal size={13} aria-hidden="true" />
-            Engineer View
-          </button>
-
           {engineerView ? (
             <span
               className="pill mono topbar-hide-mobile"
               title={`Zero-PII Ephemeral Session Token: ${ephemeralNonce}`}
-              style={{ minHeight: 36, padding: "2px 6px 2px 10px", fontSize: 12 }}
+              style={{ minHeight: 32, padding: "2px 4px 2px 10px", fontSize: 11.5 }}
             >
               <span>{ephemeralNonce.slice(0, 10)}… · 0B PII</span>
               <button
                 type="button"
                 className="icon-btn"
+                style={{ minWidth: 28, minHeight: 28, padding: 4 }}
                 onClick={rotateNonce}
                 aria-label="Rotate ephemeral session token"
                 title="Rotate ephemeral session token"
               >
-                <RefreshCw size={14} aria-hidden="true" />
+                <RefreshCw size={13} aria-hidden="true" />
               </button>
             </span>
           ) : (
             <span
-              className="pill topbar-hide-mobile"
-              title="No account, no tracking, zero persistent personal data"
-              style={{ minHeight: 36, fontSize: 12 }}
+              className="topbar-privacy-badge topbar-hide-mobile"
+              title="Zero sign-in, zero tracking, 0B PII stored"
+              aria-label="Private: Zero sign-in, zero tracking, 0B PII stored"
             >
-              Private · No Sign-In
+              <ShieldCheck size={13} color="var(--accent-sage)" aria-hidden="true" />
             </span>
           )}
+
+          <button
+            type="button"
+            onClick={() => setEngineerView(!engineerView)}
+            aria-pressed={engineerView}
+            aria-label={engineerView ? "Switch to Human View" : "Switch to Engineer View"}
+            title={engineerView ? "Engineer View ON — click for Human View" : "Engineer View"}
+            className={`topbar-dev-btn topbar-hide-mobile ${engineerView ? "is-active" : ""}`}
+          >
+            <SlidersHorizontal size={12} aria-hidden="true" />
+            <span>Dev</span>
+          </button>
 
           <button
             type="button"
@@ -288,10 +288,10 @@ export const AppShell: React.FC = () => {
             <span
               className="pill"
               style={{
-                padding: "1px 8px",
-                fontSize: 12,
-                background: policePing ? "var(--accent-sage-soft)" : undefined,
-                color: policePing ? "var(--accent-sage)" : undefined,
+                padding: "1px 7px",
+                fontSize: 11,
+                background: policePing ? "var(--accent-sage-soft)" : "transparent",
+                color: policePing ? "var(--accent-sage)" : "var(--text-muted)",
               }}
             >
               {policePing ? "ON" : "OFF"}

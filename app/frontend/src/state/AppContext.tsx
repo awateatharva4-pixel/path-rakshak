@@ -34,6 +34,26 @@ function readSessionFlag(key: string): boolean {
   }
 }
 
+const INITIAL_VALID_CITIES: ReadonlySet<CityId> = new Set([
+  "synthetic_pilot",
+  "bengaluru",
+  "pune",
+  "kolhapur",
+  "custom_venue",
+]);
+
+function readInitialCityId(): CityId {
+  try {
+    const param = new URLSearchParams(window.location.search).get("city")?.trim() as
+      | CityId
+      | undefined;
+    if (param && INITIAL_VALID_CITIES.has(param)) return param;
+  } catch {
+    // Ignore URL parsing errors
+  }
+  return "synthetic_pilot";
+}
+
 function writeSessionFlag(key: string, value: boolean): void {
   try {
     window.sessionStorage.setItem(key, value ? "true" : "false");
@@ -74,6 +94,7 @@ interface AppContextValue {
   forceMock: boolean;
   setForceMock: (v: boolean) => void;
   isOfflineMock: boolean;
+  healthResolved: boolean;
   health: HealthResponse | null;
   cities: CitySummary[];
   baseMap: BaseMapResponse | null;
@@ -97,7 +118,7 @@ interface AppContextValue {
 const AppContext = createContext<AppContextValue | null>(null);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [cityId, setCityIdState] = useState<CityId>("synthetic_pilot");
+  const [cityId, setCityIdState] = useState<CityId>(readInitialCityId);
   const [policyMode, setPolicyMode] = useState<PolicyMode>("combined");
   const [gtfsMode, setGtfsMode] = useState<GtfsMode>("full_gtfs");
   const [queryKind, setQueryKind] = useState<QueryKind>("city_sweep");
@@ -118,6 +139,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [apiBaseUrl, setApiBaseUrlState] = useState<string>(DEFAULT_BASE_URL);
   const [forceMock, setForceMock] = useState<boolean>(false);
   const [isOfflineMock, setIsOfflineMock] = useState<boolean>(false);
+  const [healthResolved, setHealthResolved] = useState<boolean>(false);
 
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [cities, setCities] = useState<CitySummary[]>([]);
@@ -140,6 +162,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const cityIdRef = useRef<CityId>(cityId);
   const simAbortRef = useRef<AbortController | null>(null);
   const mapAbortRef = useRef<AbortController | null>(null);
+  const lastMapKeyRef = useRef<string | null>(null);
+  const mountedRef = useRef<boolean>(true);
   const nonceRef = useRef<string>(ephemeralNonce);
   const mapIsMockRef = useRef<boolean>(false);
   const wasOfflineMockRef = useRef<boolean>(false);
@@ -215,9 +239,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const refreshAll = useCallback(async () => {
-    mapAbortRef.current?.abort();
+    const mapKey = `${normalizeBaseUrl(apiBaseUrl)}::${cityId}::${forceMock}`;
+    const keyChanged = lastMapKeyRef.current !== null && lastMapKeyRef.current !== mapKey;
+    if (keyChanged) {
+      mapAbortRef.current?.abort();
+    }
+    lastMapKeyRef.current = mapKey;
     const controller = new AbortController();
-    mapAbortRef.current = controller;
+    if (keyChanged || !mapAbortRef.current) {
+      mapAbortRef.current = controller;
+    }
+    const activeSignal = keyChanged ? controller.signal : mapAbortRef.current.signal;
     const reqId = ++mapReqIdRef.current;
 
     setLoadingMap(true);
@@ -225,9 +257,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const [healthRes, citiesRes, mapRes] = await Promise.all([
         apiClient.getHealth(apiBaseUrl, forceMock),
         apiClient.getCities(apiBaseUrl, forceMock),
-        apiClient.getBaseMap(cityId, apiBaseUrl, forceMock, controller.signal),
+        apiClient.getBaseMap(cityId, apiBaseUrl, forceMock, activeSignal),
       ]);
-      if (reqId !== mapReqIdRef.current) return;
+      if (!mountedRef.current || reqId !== mapReqIdRef.current) return;
+      const offline = healthRes.isMock || citiesRes.isMock || mapRes.isMock;
+      const recoveredFromOffline = wasOfflineMockRef.current && !offline && !forceMock;
+      wasOfflineMockRef.current = offline;
+      mapIsMockRef.current = offline;
       setHealth(healthRes.data);
       setCities(citiesRes.data.cities);
       setBaseMap(mapRes.data);
@@ -239,18 +275,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             : mapRes.data.wards[0].ward_id
         );
       }
-      const offline = healthRes.isMock || citiesRes.isMock || mapRes.isMock;
-      const recoveredFromOffline = wasOfflineMockRef.current && !offline && !forceMock;
-      wasOfflineMockRef.current = offline;
-      mapIsMockRef.current = offline;
       setIsOfflineMock(offline);
+      setHealthResolved(true);
       if (recoveredFromOffline) {
         void runSimulationRef.current();
       }
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
     } finally {
-      if (reqId === mapReqIdRef.current) {
+      if (mountedRef.current && reqId === mapReqIdRef.current) {
         setLoadingMap(false);
       }
     }
@@ -345,19 +378,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [runSimulation]);
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
     void refreshAll();
   }, [refreshAll]);
 
   useEffect(() => {
+    // Avoid firing a wasted POST /api/simulate while health is still waking up,
+    // and skip auto-simulating on `/` when the backend is offline/sleeping.
+    if (!healthResolved && !forceMock) return;
+    const onLanding = typeof window !== "undefined" && window.location.pathname === "/";
+    if (onLanding && mapIsMockRef.current) return;
     void runSimulation();
-  }, [runSimulation]);
-
-  useEffect(() => {
-    return () => {
-      simAbortRef.current?.abort();
-      mapAbortRef.current?.abort();
-    };
-  }, []);
+  }, [healthResolved, forceMock, runSimulation]);
 
   return (
     <AppContext.Provider
@@ -393,6 +431,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         forceMock,
         setForceMock,
         isOfflineMock,
+        healthResolved,
         health,
         cities,
         baseMap,
