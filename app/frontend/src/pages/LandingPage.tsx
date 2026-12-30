@@ -1,658 +1,1114 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import {
-  AlertTriangle,
-  ArrowRight,
-  ArrowUpDown,
-  ChevronDown,
-  Database,
-  Shield,
-  Smartphone,
-  X,
-} from "lucide-react";
+import { ArrowRight, ArrowUpDown, Phone, Shield, X } from "lucide-react";
 import { useApp } from "../state/AppContext";
+import { cleanPoiName, cleanWardZoneName } from "../utils/plainLabels";
 
-interface HospitalEntry {
+type TravelModeId = "walk" | "bike" | "scooty" | "car";
+
+const VALID_TRAVEL_MODES: ReadonlySet<TravelModeId> = new Set([
+  "walk",
+  "bike",
+  "scooty",
+  "car",
+]);
+
+const TRAVEL_MODES: Array<{
+  id: TravelModeId;
+  label: string;
+  cta: string;
+  activeBg: string;
+  activeInk: string;
+}> = [
+  {
+    id: "walk",
+    label: "Walk",
+    cta: "Show Walking Routes",
+    activeBg: "#0f5f42",
+    activeInk: "#fffcec",
+  },
+  {
+    id: "bike",
+    label: "Motorbike",
+    cta: "Show Motorbike Routes",
+    activeBg: "#0f5f42",
+    activeInk: "#fffcec",
+  },
+  {
+    id: "scooty",
+    label: "Scooty",
+    cta: "Show Scooty Routes",
+    activeBg: "#0f5f42",
+    activeInk: "#fffcec",
+  },
+  {
+    id: "car",
+    label: "Car",
+    cta: "Show Driving Routes",
+    activeBg: "#eb6a00",
+    activeInk: "#181b1e", // 5.43:1 AA contrast on #eb6a00
+  },
+];
+
+interface SuggestionItem {
   id: string;
-  name: string;
-  erCap: number;
+  label: string;
 }
+
+const FALLBACK_WARDS: SuggestionItem[] = [
+  { id: "W1", label: "Sagayapuram" },
+  { id: "W2", label: "Subbayanapalya" },
+  { id: "W3", label: "Kempegowda Layout" },
+  { id: "W4", label: "Gayathri Nagara" },
+  { id: "W5", label: "Ramaswamy Palya" },
+  { id: "W6", label: "Swatantra Palya" },
+  { id: "W7", label: "Shivajinagar" },
+  { id: "W8", label: "Dr Rajkumar" },
+  { id: "W9", label: "Jogpalya" },
+  { id: "W10", label: "Anubhava Nagara" },
+  { id: "W11", label: "Cheluvadi Palya" },
+  { id: "W12", label: "Bapuji Nagara" },
+  { id: "W13", label: "Ambedkarnagar" },
+  { id: "W14", label: "Venkat Reddy Nagara" },
+  { id: "W15", label: "Thyagarajnagar" },
+  { id: "W16", label: "Jakkasandra" },
+  { id: "W17", label: "Ittamadu" },
+  { id: "W18", label: "Jayanagar" },
+  { id: "W19", label: "BTM Layout" },
+  { id: "W20", label: "Sarakki" },
+];
+
+const FALLBACK_HOSPITALS: SuggestionItem[] = [
+  { id: "H1_Victoria_Hospital", label: "Victoria Hospital" },
+  { id: "H2_St_John_s_Medical_Coll", label: "St. John's Medical College Hospital" },
+  { id: "H3_Sanjay_Gandhi_Accident", label: "Sanjay Gandhi Accident and Trauma Hospital" },
+  { id: "H4_Sri_Jayadeva_Institute", label: "Sri Jayadeva Institute of Cardiology" },
+  { id: "H5_Hosmat_Hospital", label: "Hosmat Hospital" },
+  { id: "H6_Manipal_Hospital_Yeshw", label: "Manipal Hospital Yeshwantpur" },
+  { id: "H10_Sagar_Hospitals", label: "Sagar Hospitals" },
+  { id: "H14_St_Marthas_Hospital", label: "St. Martha's Hospital" },
+];
 
 interface PresetTrip {
   label: string;
-  originLabel: string;
   originId: string;
-  destinationLabel: string;
+  originLabel: string;
   destinationId: string;
+  destinationLabel: string;
 }
 
-const BENGALURU_ENTRY = {
-  label: "Bengaluru",
-  badge: "Central Bengaluru · 20 areas · 14,376 streets · City & OSM data",
-  defaultOriginLabel: "Cheluvadi Palya (City Market)",
-  defaultOriginId: "W11",
-  defaultDestinationLabel: "Victoria Hospital",
-  defaultDestinationId: "H1_Victoria_Hospital",
-  totalWards: 20,
-  totalCorridors: 14376,
-  totalPois: 55,
-  bbox: "[77.515, 12.905, 77.645, 13.015]",
-  litSummary: "12,042 City survey · 1,775 OSM tags · 559 bus/metro rules",
-  stepSummary: "13,440 road-type estimates · 157 OSM tags · 779 bus/metro rules",
-  floodSummary: "195/216 flyovers stay open · 170/170 underpasses flood first",
-  livePreviewTitle: "Kanakapura Road · Practice flood example",
-  presets: [
-    {
-      label: "City Market → Victoria",
-      originLabel: "Cheluvadi Palya (City Market)",
-      originId: "W11",
-      destinationLabel: "Victoria Hospital",
-      destinationId: "H1_Victoria_Hospital",
-    },
-    {
-      label: "Jayanagar → St. John's",
-      originLabel: "Jayanagar Zone",
-      originId: "W18",
-      destinationLabel: "St. John's Medical College Hospital",
-      destinationId: "H2_St_John_s_Medical_Coll",
-    },
-    {
-      label: "Sarakki → Jayadeva",
-      originLabel: "Sarakki Zone",
-      originId: "W20",
-      destinationLabel: "Sri Jayadeva Institute of Cardiology",
-      destinationId: "H4_Sri_Jayadeva_Institute",
-    },
-  ] as PresetTrip[],
-  hospitals: [
-    { id: "H1_Victoria_Hospital", name: "Victoria Hospital", erCap: 217 },
-    { id: "H2_St_John_s_Medical_Coll", name: "St. John's Medical College Hospital", erCap: 217 },
-    { id: "H3_Sanjay_Gandhi_Accident", name: "Sanjay Gandhi Accident and Trauma Hospital", erCap: 217 },
-    { id: "H4_Sri_Jayadeva_Institute", name: "Sri Jayadeva Institute of Cardiology", erCap: 212 },
-    { id: "H5_Hosmat_Hospital", name: "Hosmat Hospital", erCap: 210 },
-    { id: "H6_Manipal_Hospital_Yeshw", name: "Manipal Hospital Yeshwantpur", erCap: 210 },
-    { id: "H10_Sagar_Hospitals", name: "Sagar Hospitals", erCap: 205 },
-    { id: "H14_St_Marthas_Hospital", name: "St. Martha's Hospital", erCap: 140 },
-  ] as HospitalEntry[],
+const PRESET_TRIPS: PresetTrip[] = [
+  {
+    label: "Cheluvadi Palya → Victoria",
+    originId: "W11",
+    originLabel: "Cheluvadi Palya",
+    destinationId: "H1_Victoria_Hospital",
+    destinationLabel: "Victoria Hospital",
+  },
+  {
+    label: "Jayanagar → St. John's",
+    originId: "W18",
+    originLabel: "Jayanagar",
+    destinationId: "H2_St_John_s_Medical_Coll",
+    destinationLabel: "St. John's Medical College Hospital",
+  },
+  {
+    label: "Sarakki → Jayadeva",
+    originId: "W20",
+    originLabel: "Sarakki",
+    destinationId: "H4_Sri_Jayadeva_Institute",
+    destinationLabel: "Sri Jayadeva Institute of Cardiology",
+  },
+];
+
+function readInitialTravelMode(): TravelModeId {
+  try {
+    const saved = window.sessionStorage.getItem("pr_travel_mode") as TravelModeId | null;
+    if (saved && VALID_TRAVEL_MODES.has(saved)) return saved;
+  } catch {
+    // Ignore storage errors
+  }
+  return "walk";
+}
+
+function saveTravelMode(mode: TravelModeId): void {
+  try {
+    window.sessionStorage.setItem("pr_travel_mode", mode);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function normalizeMatch(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/\u2019/g, "'")
+    .replace(/&/g, "and")
+    .replace(/[.,/()'-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const ModeGlyph: React.FC<{ mode: TravelModeId; color: string }> = ({ mode, color }) => {
+  if (mode === "walk") {
+    return (
+      <svg
+        width={16}
+        height={16}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <circle cx="13" cy="4.5" r="2" fill={color} stroke="none" />
+        <path d="M9.5 11.5l2.5-3 3 2.5 2.5 1M12 8.5l-1 5 3.5 2.5 1 4.5M11 13.5l-3 6.5" />
+      </svg>
+    );
+  }
+  if (mode === "bike") {
+    return (
+      <svg
+        width={16}
+        height={16}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke={color}
+        strokeWidth={1.9}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <circle cx="5.5" cy="16.5" r="3" />
+        <circle cx="18.5" cy="16.5" r="3" />
+        <path d="M5.5 16.5l3.5-5.5h5l4.5 5.5M12.5 11l2-4h2.5M7.5 11h3" />
+      </svg>
+    );
+  }
+  if (mode === "scooty") {
+    return (
+      <svg
+        width={16}
+        height={16}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke={color}
+        strokeWidth={1.9}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <circle cx="6.2" cy="16.8" r="2.6" />
+        <circle cx="17.8" cy="16.8" r="2.6" />
+        <path d="M4.2 14.2c1.2-1.8 4.4-2.2 6.8-1.4l2.4 3h2.2l-.8-7.5H12.8M14.8 8.3h2.6M8.8 16.5h6" />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      width={16}
+      height={16}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke={color}
+      strokeWidth={1.9}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M4 14.5l1.6-4.6A2 2 0 0 1 7.5 8.5h9a2 2 0 0 1 1.9 1.4L20 14.5v3a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1v-.5H7v.5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-3zM6.8 12.5h10.4" />
+    </svg>
+  );
 };
 
-const EntryPreviewMap: React.FC<{ liveTitle: string; compact?: boolean }> = ({
-  liveTitle,
-  compact = false,
-}) => (
-  <div className="landing-map-frame" style={compact ? { height: 150 } : undefined}>
-    <svg
-      viewBox="0 0 760 280"
-      preserveAspectRatio="xMidYMid meet"
-      style={{ width: "100%", height: "100%", display: "block", overflow: "visible" }}
-      role="img"
-      aria-label="Sample illustration of a calm well-lit walking route avoiding flooded roads"
-    >
-      <rect x="-600" y="-260" width="1960" height="820" fill="#F4F0E6" />
-      <path d="M 155 72 Q 225 48 295 80 Q 320 116 255 128 Q 175 134 155 72 Z" fill="#DDE6DC" />
-      <path d="M 476 22 Q 586 12 624 54 Q 566 78 492 62 Z" fill="#DDE6DC" />
-      <path d="M 55 136 Q 125 132 140 168 Q 90 186 45 164 Z" fill="#E3EAE1" />
-      <path
-        d="M -600 44 C -240 20, -120 26, 40 56 C 130 22, 250 38, 370 52 C 480 12, 620 34, 700 44 C 790 22, 1020 56, 1360 32"
-        fill="none"
-        stroke="#D2E0E3"
-        strokeWidth="22"
-        strokeLinecap="round"
-        opacity="0.9"
-      />
-      <g fill="#EAE4D7" stroke="#DFD8C8" strokeWidth="1">
-        <rect x="42" y="76" width="52" height="22" rx="3" />
-        <rect x="102" y="82" width="38" height="18" rx="3" />
-        <rect x="330" y="64" width="46" height="18" rx="3" />
-        <rect x="386" y="60" width="54" height="22" rx="3" />
-        <rect x="335" y="90" width="40" height="16" rx="3" />
-        <rect x="180" y="162" width="44" height="18" rx="3" />
-        <rect x="234" y="164" width="52" height="16" rx="3" />
-        <rect x="318" y="165" width="60" height="20" rx="3" />
-        <rect x="458" y="132" width="58" height="22" rx="3" />
-        <rect x="525" y="128" width="44" height="18" rx="3" />
-        <rect x="598" y="156" width="64" height="24" rx="3" />
-      </g>
-      <g stroke="#FFFFFF" strokeWidth="4.5" fill="none" strokeLinecap="round">
-        <path d="M -600 194 L 1360 194" />
-        <path d="M -600 156 L 1360 136" />
-        <path d="M -600 110 L 1360 100" />
-        <path d="M 150 -260 L 150 560" />
-        <path d="M 305 -260 L 305 560" />
-        <path d="M 445 -260 L 445 560" />
-        <path d="M 600 -260 L 600 560" />
-      </g>
-      <g stroke="#DFD8C8" strokeWidth="1" fill="none">
-        <path d="M -600 194 L 1360 194" />
-        <path d="M -600 156 L 1360 136" />
-        <path d="M -600 110 L 1360 100" />
-        <path d="M 150 -260 L 150 560" />
-        <path d="M 305 -260 L 305 560" />
-        <path d="M 445 -260 L 445 560" />
-        <path d="M 600 -260 L 600 560" />
-      </g>
-      <g
-        fontFamily="Plus Jakarta Sans, sans-serif"
-        fontSize="13.5"
-        fill="#4E514D"
-        fontWeight="600"
-        letterSpacing="0.04em"
-      >
-        <text x="182" y="102" fill="#374F41">
-          PARK
-        </text>
-        <text x="502" y="54" fill="#374F41">
-          GARDEN
-        </text>
-        <text x="235" y="188">MAIN STREET</text>
-        <text x="355" y="100">LIT LANE</text>
-        <text x="510" y="178">BUS CORRIDOR</text>
-        <text x="390" y="34" fill="#3A555B" fontStyle="italic" fontWeight="500">
-          Canal
-        </text>
-      </g>
-      {/* Muted alternate routes */}
-      <path
-        d="M 88 194 L 185 176 L 295 130 L 430 116 L 555 90 L 672 74"
-        fill="none"
-        stroke="#B8B0A2"
-        strokeWidth="2.2"
-        strokeDasharray="6 6"
-        opacity="0.7"
-      />
-      <path
-        d="M 88 194 L 220 194 C 310 194, 350 190, 420 176 L 560 144 C 625 124, 645 94, 672 74"
-        fill="none"
-        stroke="#B8B0A2"
-        strokeWidth="2.2"
-        strokeDasharray="3 5"
-        opacity="0.7"
-      />
-      {/* Highlighted calm route */}
-      <path
-        d="M 88 194 C 130 194, 150 154, 210 154 L 310 154 C 360 154, 380 112, 440 112 L 540 112 C 588 112, 608 80, 672 74"
-        fill="none"
-        stroke="#FFFFFF"
-        strokeWidth="7.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        opacity="0.95"
-      />
-      <path
-        d="M 88 194 C 130 194, 150 154, 210 154 L 310 154 C 360 154, 380 112, 440 112 L 540 112 C 588 112, 608 80, 672 74"
-        fill="none"
-        stroke="#2C5E4F"
-        strokeWidth="4.2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        className="route-dash"
-      />
-      <g transform="translate(88, 194)">
-        <circle r="14" fill="#2C5E4F" opacity="0.18" />
-        <circle r="8" fill="#FCFBF8" stroke="#2C5E4F" strokeWidth="3" />
-      </g>
-      <g transform="translate(56, 166)">
-        <rect x="0" y="-14" width="64" height="22" rx="11" fill="#FCFBF8" stroke="#8C8577" strokeWidth="1.2" />
-        <text x="32" y="1.5" textAnchor="middle" fontSize="12.5" fontWeight="700" fill="#252726">
-          Start
-        </text>
-      </g>
-      <g transform="translate(672, 74)">
-        <circle r="14" fill="#252726" opacity="0.14" />
-        <circle r="8.5" fill="#252726" stroke="#FCFBF8" strokeWidth="2.5" />
-      </g>
-      <g transform="translate(612, 46)">
-        <rect x="0" y="-14" width="112" height="22" rx="11" fill="#FCFBF8" stroke="#8C8577" strokeWidth="1.2" />
-        <text x="56" y="1.5" textAnchor="middle" fontSize="12.5" fontWeight="700" fill="#252726">
-          Hospital (B)
-        </text>
-      </g>
-    </svg>
+const EntryPreviewMap: React.FC<{
+  origin: string;
+  destination: string;
+}> = ({ origin, destination }) => {
+  const startLabel =
+    origin.trim().length > 18
+      ? `${origin.trim().slice(0, 17)}…`
+      : origin.trim() || "Start";
+  const destLabel =
+    destination.trim().length > 20
+      ? `${destination.trim().slice(0, 19)}…`
+      : destination.trim() || "Victoria Hospital";
 
-    <div className="landing-map-livebar">
-      <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-        <AlertTriangle
-          size={13}
-          aria-hidden="true"
-          style={{ color: "var(--accent-terracotta-text, #8f4e1f)", flexShrink: 0 }}
+  const startPillW = Math.max(70, Math.min(156, startLabel.length * 6.8 + 22));
+  const startPillX = Math.max(14, 112 - startPillW / 2);
+  const destPillW = Math.max(106, Math.min(170, destLabel.length * 6.8 + 24));
+  const destPillX = Math.min(746 - destPillW, Math.max(14, 628 - destPillW / 2));
+
+  return (
+    <div
+      className="landing-map-frame"
+      style={{
+        height: 214,
+        borderColor: "#dfd8cb",
+        background: "#f5f1ea",
+      }}
+    >
+      <svg
+        viewBox="0 0 760 280"
+        preserveAspectRatio="xMidYMid meet"
+        style={{ width: "100%", height: "100%", display: "block" }}
+        role="img"
+        aria-label="Illustration of a calm well-lit Bengaluru route through Cubbon Park, Avenue Road, and KR Market toward Lalbagh and Victoria Hospital"
+      >
+        <rect width="760" height="280" fill="#f5f1ea" />
+        {/* Parks */}
+        <path
+          d="M 162 60 Q 240 26 320 68 Q 348 118 268 134 Q 182 140 162 60 Z"
+          fill="#d8e6d9"
         />
-        <span
-          style={{
-            fontSize: 12,
-            fontWeight: 500,
-            color: "var(--text-primary)",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-          }}
+        <path
+          d="M 526 28 Q 624 18 666 68 Q 612 102 544 80 Z"
+          fill="#d8e6d9"
+        />
+        <path
+          d="M 42 164 Q 112 154 128 206 Q 76 230 34 202 Z"
+          fill="#e0ebe1"
+        />
+        {/* Water / canal */}
+        <path
+          d="M 0 38 C 130 74, 240 12, 396 46 C 546 76, 650 22, 760 54"
+          fill="none"
+          stroke="#cee1ea"
+          strokeWidth="20"
+          strokeLinecap="round"
+          opacity="0.9"
+        />
+        {/* City blocks */}
+        <g fill="#eae4d7" stroke="#dfd8cb" strokeWidth="1">
+          <rect x="358" y="80" width="52" height="26" rx="3" />
+          <rect x="420" y="74" width="58" height="32" rx="3" />
+          <rect x="212" y="174" width="56" height="28" rx="3" />
+          <rect x="282" y="178" width="62" height="24" rx="3" />
+          <rect x="480" y="144" width="62" height="32" rx="3" />
+          <rect x="556" y="140" width="46" height="28" rx="3" />
+          <rect x="622" y="180" width="62" height="32" rx="3" />
+        </g>
+        {/* Streets */}
+        <g stroke="#ffffff" strokeWidth="4.5" fill="none" strokeLinecap="round">
+          <path d="M 0 206 L 760 206" />
+          <path d="M 0 138 L 760 122" />
+          <path d="M 0 82 L 760 76" />
+          <path d="M 132 0 L 132 280" />
+          <path d="M 336 0 L 336 280" />
+          <path d="M 520 0 L 520 280" />
+        </g>
+        <g stroke="#dfd8cb" strokeWidth="1" fill="none">
+          <path d="M 0 206 L 760 206" />
+          <path d="M 0 138 L 760 122" />
+          <path d="M 0 82 L 760 76" />
+          <path d="M 132 0 L 132 280" />
+          <path d="M 336 0 L 336 280" />
+          <path d="M 520 0 L 520 280" />
+        </g>
+        {/* Bengaluru labels */}
+        <g
+          fontFamily="Plus Jakarta Sans, system-ui, sans-serif"
+          fontSize="12.5"
+          fill="#2f4d39"
+          fontWeight="700"
+          letterSpacing="0.05em"
         >
-          {liveTitle}
-        </span>
-      </div>
-      <span
+          <text x="196" y="92">
+            CUBBON PARK
+          </text>
+          <text x="552" y="56">
+            LALBAGH
+          </text>
+        </g>
+        <g
+          fontFamily="Plus Jakarta Sans, system-ui, sans-serif"
+          fontSize="12"
+          fill="#55595d"
+          fontWeight="700"
+          letterSpacing="0.05em"
+        >
+          <text x="358" y="144">
+            AVENUE RD
+          </text>
+          <text x="164" y="226">
+            KR MARKET
+          </text>
+        </g>
+        {/* Muted alternate route */}
+        <path
+          d="M 112 206 L 266 206 C 358 206, 424 182, 504 148 L 628 84"
+          fill="none"
+          stroke="#6e7175"
+          strokeWidth="2.4"
+          strokeDasharray="6 6"
+          opacity="0.65"
+        />
+        {/* Highlighted calm route */}
+        <path
+          d="M 112 206 C 174 206, 206 148, 276 148 L 372 148 C 430 148, 462 100, 520 100 L 628 84"
+          fill="none"
+          stroke="#ffffff"
+          strokeWidth="7.5"
+          strokeLinecap="round"
+          opacity="0.95"
+        />
+        <path
+          d="M 112 206 C 174 206, 206 148, 276 148 L 372 148 C 430 148, 462 100, 520 100 L 628 84"
+          fill="none"
+          stroke="#0f5f42"
+          strokeWidth="4.2"
+          strokeLinecap="round"
+          className="route-dash"
+        />
+        {/* Start marker + clamped pill */}
+        <g transform="translate(112, 206)">
+          <circle r="14" fill="#0f5f42" opacity="0.18" />
+          <circle r="8" fill="#fcfbf8" stroke="#0f5f42" strokeWidth="3.2" />
+        </g>
+        <g transform={`translate(${startPillX}, 230)`}>
+          <rect
+            x="0"
+            y="0"
+            width={startPillW}
+            height="24"
+            rx="12"
+            fill="#ffffff"
+            stroke="#c9c1b2"
+            strokeWidth="1.2"
+          />
+          <text
+            x={startPillW / 2}
+            y="16"
+            textAnchor="middle"
+            fontSize="12"
+            fontWeight="700"
+            fill="#181b1e"
+          >
+            {startLabel}
+          </text>
+        </g>
+        {/* Destination marker + clamped pill */}
+        <g transform="translate(628, 84)">
+          <circle r="14" fill="#181b1e" opacity="0.14" />
+          <circle r="8.5" fill="#181b1e" stroke="#fcfbf8" strokeWidth="2.5" />
+        </g>
+        <g transform={`translate(${destPillX}, 40)`}>
+          <rect
+            x="0"
+            y="0"
+            width={destPillW}
+            height="24"
+            rx="12"
+            fill="#ffffff"
+            stroke="#c9c1b2"
+            strokeWidth="1.2"
+          />
+          <text
+            x={destPillW / 2}
+            y="16"
+            textAnchor="middle"
+            fontSize="12"
+            fontWeight="700"
+            fill="#181b1e"
+          >
+            {destLabel}
+          </text>
+        </g>
+      </svg>
+
+      {/* Top-left city badge */}
+      <div
         style={{
+          position: "absolute",
+          top: 10,
+          left: 10,
+          padding: "4px 10px",
+          borderRadius: 999,
+          background: "rgba(255,255,255,0.94)",
+          border: "1px solid #dfd8cb",
           fontSize: 12,
-          fontWeight: 600,
-          color: "var(--accent-sage)",
-          flexShrink: 0,
+          fontWeight: 700,
+          color: "#181b1e",
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 6,
         }}
       >
-        Sample style
-      </span>
+        <span
+          aria-hidden="true"
+          style={{ width: 7, height: 7, borderRadius: 999, background: "#0f5f42" }}
+        />
+        Bengaluru
+      </div>
+
+      {/* Top-right honest simulation badge */}
+      <div
+        style={{
+          position: "absolute",
+          top: 10,
+          right: 10,
+          padding: "4px 10px",
+          borderRadius: 999,
+          background: "rgba(255,251,235,0.96)",
+          border: "1px solid #f0cf65",
+          fontSize: 12,
+          fontWeight: 700,
+          color: "#7a3b08",
+          letterSpacing: "0.02em",
+        }}
+      >
+        Simulated Preview
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
 export const LandingPage: React.FC = () => {
   const navigate = useNavigate();
-  const { setCityId } = useApp();
+  const { baseMap, setCityId } = useApp();
 
-  const cfg = BENGALURU_ENTRY;
-
-  const [origin, setOrigin] = useState(cfg.defaultOriginLabel);
-  const [originId, setOriginId] = useState<string | null>(null);
-  const [destination, setDestination] = useState(cfg.defaultDestinationLabel);
-  const [destinationId, setDestinationId] = useState<string | null>(null);
-  const [activeChip, setActiveChip] = useState<string | null>(null);
-  const [snapshotOpen, setSnapshotOpen] = useState(false);
-  const [pickedHospitalMsg, setPickedHospitalMsg] = useState("");
-  const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false);
-
-  const previewOpenerRef = useRef<HTMLButtonElement | null>(null);
-  const previewCloseRef = useRef<HTMLButtonElement | null>(null);
-  const previewDialogRef = useRef<HTMLDivElement | null>(null);
-  const wasOpenRef = useRef(false);
+  const [origin, setOrigin] = useState<string>("Cheluvadi Palya");
+  const [originId, setOriginId] = useState<string | null>("W11");
+  const [destination, setDestination] = useState<string>("Victoria Hospital");
+  const [destinationId, setDestinationId] = useState<string | null>("H1_Victoria_Hospital");
+  const [travelMode, setTravelMode] = useState<TravelModeId>(readInitialTravelMode);
+  const [activePreset, setActivePreset] = useState<string>(PRESET_TRIPS[0].label);
 
   useEffect(() => {
-    if (!mobilePreviewOpen) {
-      if (wasOpenRef.current) {
-        wasOpenRef.current = false;
-        previewOpenerRef.current?.focus();
-      }
-      return;
-    }
-    wasOpenRef.current = true;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    queueMicrotask(() => previewCloseRef.current?.focus());
+    document.title = "Path Rakshak — Safe Bengaluru Routes";
+  }, []);
 
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setMobilePreviewOpen(false);
-        return;
-      }
-      if (e.key === "Tab" && previewDialogRef.current) {
-        const focusable = Array.from(
-          previewDialogRef.current.querySelectorAll<HTMLElement>(
-            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
-          )
-        );
-        if (focusable.length === 0) return;
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
+  const wardSuggestions = useMemo<SuggestionItem[]>(() => {
+    if (baseMap && baseMap.city_id === "bengaluru" && baseMap.wards.length > 0) {
+      return baseMap.wards.map((w) => ({
+        id: w.ward_id,
+        label: cleanWardZoneName(w.ward_name),
+      }));
+    }
+    return FALLBACK_WARDS;
+  }, [baseMap]);
+
+  const destinationSuggestions = useMemo<SuggestionItem[]>(() => {
+    if (baseMap && baseMap.city_id === "bengaluru" && baseMap.pois.length > 0) {
+      const seen = new Set<string>();
+      const out: SuggestionItem[] = [];
+      for (const p of baseMap.pois) {
+        const label = cleanPoiName(p.poi_name);
+        if (label && !seen.has(label.toLowerCase())) {
+          seen.add(label.toLowerCase());
+          out.push({ id: p.poi_id, label });
         }
       }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = prevOverflow;
-    };
-  }, [mobilePreviewOpen]);
+      for (const w of baseMap.wards) {
+        const label = cleanWardZoneName(w.ward_name);
+        if (label && !seen.has(label.toLowerCase())) {
+          seen.add(label.toLowerCase());
+          out.push({ id: w.ward_id, label });
+        }
+      }
+      return out;
+    }
+    return [...FALLBACK_HOSPITALS, ...FALLBACK_WARDS];
+  }, [baseMap]);
 
-  const handleOpenConsole = (e: React.FormEvent) => {
-    e.preventDefault();
-    setCityId("bengaluru");
-    // Only trigger custom_od when the user explicitly picked a preset chip or hospital;
-    // otherwise open the instant pre-baked Bengaluru city_sweep preset!
-    if (originId && destinationId) {
-      navigate(
-        `/console?city=bengaluru&from=${encodeURIComponent(originId)}&to=${encodeURIComponent(
-          destinationId
-        )}`
-      );
-      return;
-    }
-    if (destinationId) {
-      navigate(
-        `/console?city=bengaluru&from=${encodeURIComponent("W1")}&to=${encodeURIComponent(
-          destinationId
-        )}`
-      );
-      return;
-    }
-    navigate("/console?city=bengaluru");
+  const activeModeCfg =
+    TRAVEL_MODES.find((m) => m.id === travelMode) ?? TRAVEL_MODES[0];
+
+  const handleSelectMode = (mode: TravelModeId) => {
+    setTravelMode(mode);
+    saveTravelMode(mode);
   };
 
   const handleSwap = () => {
     setOrigin(destination);
     setDestination(origin);
-    setOriginId(null);
-    setDestinationId(null);
-    setActiveChip(null);
+    setOriginId(destinationId);
+    setDestinationId(originId);
+    setActivePreset("");
   };
 
-  const renderCardBody = (compact = false) => (
-    <section className="landing-card" aria-label="Trip planner">
-      <div
-        className="landing-header"
-        style={compact ? { padding: "14px 12px 10px" } : undefined}
-      >
-        {compact ? (
-          <h2 className="serif-title" style={{ fontSize: "1.45rem", margin: 0, fontWeight: 600 }}>
-            Path Rakshak
-          </h2>
-        ) : (
-          <h1 className="drop-title serif-title">
-            Path <span>Rakshak</span>
-          </h1>
-        )}
-        <p className="landing-subtitle">
-          Calm, safe routes to hospitals, schools, and markets — on everyday walks or during heavy floods.
-        </p>
-        <div className="landing-badges">
-          <span className="landing-city-badge">
-            <span
-              aria-hidden="true"
-              style={{
-                width: 6,
-                height: 6,
-                borderRadius: 999,
-                background: "var(--accent-sage)",
-              }}
-            />
-            {compact ? `${cfg.label} · 14,376 streets` : cfg.badge}
-          </span>
-          {!compact && <span className="landing-sim-badge">Practice Mode · Private</span>}
-        </div>
-      </div>
+  const resolveOriginParam = (raw: string): string => {
+    if (originId) return originId;
+    const norm = normalizeMatch(raw);
+    const match = wardSuggestions.find(
+      (w) => w.id.toLowerCase() === raw.toLowerCase() || normalizeMatch(w.label) === norm
+    );
+    return match ? match.id : raw;
+  };
 
-      <div
-        className="landing-body"
-        style={compact ? { padding: "10px 10px 12px", gap: 8 } : undefined}
-      >
-        <EntryPreviewMap liveTitle={cfg.livePreviewTitle} compact={compact} />
+  const resolveDestinationParam = (raw: string): string => {
+    if (destinationId) return destinationId;
+    const norm = normalizeMatch(raw);
+    const match = destinationSuggestions.find(
+      (d) => d.id.toLowerCase() === raw.toLowerCase() || normalizeMatch(d.label) === norm
+    );
+    return match ? match.id : raw;
+  };
 
-        <form onSubmit={handleOpenConsole}>
-          <div className="landing-input-well">
-            <div className="landing-input-row">
-              <span
-                aria-hidden="true"
-                style={{
-                  width: 10,
-                  height: 10,
-                  borderRadius: 999,
-                  border: "2.5px solid var(--accent-sage)",
-                  background: "var(--bg-ambient)",
-                  flexShrink: 0,
-                }}
-              />
-              <span className="landing-input-tag">From</span>
-              <input
-                type="text"
-                value={origin}
-                onChange={(e) => {
-                  setOrigin(e.target.value);
-                  setOriginId(null);
-                  setActiveChip(null);
-                }}
-                maxLength={80}
-                aria-label="Starting neighborhood"
-                placeholder="Starting neighborhood"
-              />
-            </div>
-            <div className="landing-input-row">
-              <span
-                aria-hidden="true"
-                style={{
-                  width: 10,
-                  height: 10,
-                  borderRadius: 999,
-                  background: "var(--text-primary)",
-                  flexShrink: 0,
-                }}
-              />
-              <span className="landing-input-tag">To</span>
-              <input
-                type="text"
-                value={destination}
-                onChange={(e) => {
-                  setDestination(e.target.value);
-                  setDestinationId(null);
-                  setActiveChip(null);
-                }}
-                maxLength={80}
-                aria-label="Destination"
-                placeholder="Where are you headed?"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={handleSwap}
-              className="landing-swap-btn"
-              aria-label="Swap start and destination"
-              title="Swap start and destination"
-            >
-              <ArrowUpDown size={13} aria-hidden="true" />
-            </button>
-          </div>
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setCityId("bengaluru");
+    saveTravelMode(travelMode);
 
-          <div className="landing-chips" role="group" aria-label="Suggested routes">
-            {cfg.presets.map((p) => (
-              <button
-                key={p.label}
-                type="button"
-                className={`landing-chip${activeChip === p.label ? " is-active" : ""}`}
-                onClick={() => {
-                  setOrigin(p.originLabel);
-                  setOriginId(p.originId);
-                  setDestination(p.destinationLabel);
-                  setDestinationId(p.destinationId);
-                  setActiveChip(p.label);
-                  setPickedHospitalMsg("");
-                }}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
+    const params = new URLSearchParams();
+    params.set("city", "bengaluru");
+    params.set("travel", travelMode);
 
-          <button type="submit" className="landing-cta">
-            <span>Show Routes &amp; Directions</span>
-            <ArrowRight size={15} aria-hidden="true" />
-          </button>
-        </form>
+    const trimmedOrigin = origin.trim();
+    const trimmedDest = destination.trim();
+    if (trimmedOrigin) {
+      params.set("from", resolveOriginParam(trimmedOrigin));
+    }
+    if (trimmedDest) {
+      params.set("to", resolveDestinationParam(trimmedDest));
+    }
 
-        <div className="landing-snapshot">
-          <button
-            type="button"
-            className="landing-snapshot-toggle"
-            aria-expanded={snapshotOpen}
-            aria-controls={compact ? "landing-snap-compact" : "landing-snap-main"}
-            onClick={() => setSnapshotOpen((v) => !v)}
-          >
-            <span>About this Bengaluru map</span>
-            <ChevronDown
-              size={14}
-              aria-hidden="true"
-              className={`landing-chevron${snapshotOpen ? " is-open" : ""}`}
-            />
-          </button>
-
-          {snapshotOpen && (
-            <div
-              id={compact ? "landing-snap-compact" : "landing-snap-main"}
-              className="landing-snapshot-body"
-            >
-              <div className="landing-stat-grid">
-                <div className="landing-stat-cell">
-                  <div style={{ fontWeight: 700, fontSize: 14 }}>{cfg.totalWards}</div>
-                  <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>Areas</div>
-                </div>
-                <div className="landing-stat-cell">
-                  <div style={{ fontWeight: 700, fontSize: 14 }}>
-                    {cfg.totalCorridors.toLocaleString()}
-                  </div>
-                  <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>Streets</div>
-                </div>
-                <div className="landing-stat-cell">
-                  <div style={{ fontWeight: 700, fontSize: 14 }}>{cfg.totalPois}</div>
-                  <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>Key places</div>
-                </div>
-              </div>
-
-              <div className="landing-snapshot-card">
-                <div>
-                  <strong style={{ color: "var(--text-primary)" }}>Lighting data:</strong>{" "}
-                  {cfg.litSummary}
-                </div>
-                <div>
-                  <strong style={{ color: "var(--text-primary)" }}>Step-free data:</strong>{" "}
-                  {cfg.stepSummary}
-                </div>
-                <div>
-                  <strong style={{ color: "var(--text-primary)" }}>Flood model:</strong>{" "}
-                  {cfg.floodSummary}
-                </div>
-                <div style={{ color: "var(--text-muted)", fontSize: 12 }}>
-                  Bounds: <span className="mono">{cfg.bbox}</span> · Most step-free tags are estimated from road type (0.78% mapped on street).
-                </div>
-              </div>
-
-              <div>
-                <div
-                  style={{
-                    fontSize: 12,
-                    fontWeight: 700,
-                    color: "var(--text-secondary)",
-                    marginBottom: 6,
-                  }}
-                >
-                  Major Hospitals (tap to set destination)
-                </div>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                  {cfg.hospitals.map((h) => (
-                    <button
-                      key={h.id}
-                      type="button"
-                      className={`landing-hospital-btn${destinationId === h.id ? " is-active" : ""}`}
-                      onClick={() => {
-                        setDestination(h.name);
-                        setDestinationId(h.id);
-                        setActiveChip(null);
-                        setPickedHospitalMsg(`Destination set to ${h.name}. Tap "Show Routes & Directions" above.`);
-                      }}
-                    >
-                      {h.name}
-                    </button>
-                  ))}
-                </div>
-                {pickedHospitalMsg && (
-                  <div
-                    role="status"
-                    aria-live="polite"
-                    style={{
-                      marginTop: 6,
-                      fontSize: 12,
-                      fontWeight: 600,
-                      color: "var(--accent-sage)",
-                    }}
-                  >
-                    {pickedHospitalMsg}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-    </section>
-  );
+    navigate(`/console?${params.toString()}`);
+  };
 
   return (
-    <div className="landing-shell">
+    <div
+      className="landing-shell"
+      style={{ background: "#fffcec" }}
+    >
+      {/* Scoped responsive rules so topbar & controls never overflow at 390x844 */}
+      <style>{`
+        .lp-topbar-inner {
+          max-width: 1200px;
+          margin: 0 auto;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px 16px;
+          flex-wrap: wrap;
+        }
+        .lp-nav {
+          display: flex;
+          align-items: center;
+          gap: 14px;
+          flex-wrap: wrap;
+        }
+        .lp-nav-link {
+          color: #55595d;
+          text-decoration: none;
+          font-size: 13px;
+          font-weight: 600;
+          padding: 6px 2px;
+          border-bottom: 2px solid transparent;
+          white-space: nowrap;
+        }
+        .lp-nav-link:hover {
+          color: #0f5f42;
+        }
+        .lp-nav-link.is-active {
+          color: #0f5f42;
+          border-bottom-color: #0f5f42;
+        }
+        .lp-sos-pill {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          min-height: 36px;
+          padding: 6px 12px;
+          border-radius: 999px;
+          background: #feecec;
+          border: 1px solid #e5a9ab;
+          color: #b51f24;
+          font-size: 12.5px;
+          font-weight: 700;
+          text-decoration: none;
+          white-space: nowrap;
+        }
+        .lp-info-btn {
+          width: 36px;
+          height: 36px;
+          border-radius: 999px;
+          background: #ffffff;
+          border: 1px solid #dfd8cb;
+          color: #55595d;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          font-size: 13px;
+          font-weight: 700;
+          text-decoration: none;
+          flex-shrink: 0;
+        }
+        .lp-mode-grid {
+          display: grid;
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          gap: 8px;
+        }
+        .lp-icon-btn {
+          border: none;
+          background: transparent;
+          color: #55595d;
+          cursor: pointer;
+          padding: 4px;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          border-radius: 8px;
+          min-width: 32px;
+          min-height: 32px;
+          flex-shrink: 0;
+        }
+        .lp-icon-btn:hover {
+          background: #f1ede4;
+          color: #181b1e;
+        }
+        .lp-swap-inline {
+          width: 38px;
+          height: 38px;
+          border-radius: 999px;
+          background: #ffffff;
+          border: 1px solid #d4ccbc;
+          color: #181b1e;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+          flex-shrink: 0;
+        }
+        .lp-swap-inline:hover {
+          border-color: #0f5f42;
+          color: #0f5f42;
+        }
+        .lp-footer-link {
+          margin-top: 12px;
+          font-size: 12px;
+          font-weight: 600;
+          color: #55595d;
+          text-decoration: none;
+          padding: 6px 10px;
+          border-radius: 999px;
+        }
+        .lp-footer-link:hover {
+          color: #0f5f42;
+          text-decoration: underline;
+        }
+        @media (max-width: 640px) {
+          .lp-topbar-inner {
+            gap: 6px 8px;
+          }
+          .lp-nav {
+            order: 3;
+            width: 100%;
+            gap: 4px 10px;
+            justify-content: space-between;
+            padding-top: 6px;
+            border-top: 1px solid #eae4d7;
+          }
+          .lp-nav-link {
+            font-size: 12px;
+            min-height: 44px;
+            display: inline-flex;
+            align-items: center;
+            padding: 6px 2px;
+          }
+          .lp-sos-pill,
+          .lp-info-btn,
+          .lp-swap-inline,
+          .lp-icon-btn {
+            min-height: 44px;
+          }
+          .lp-info-btn,
+          .lp-swap-inline,
+          .lp-icon-btn {
+            min-width: 44px;
+          }
+          .lp-mode-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+          }
+          .lp-mode-btn {
+            min-height: 44px !important;
+          }
+          .lp-card-pad {
+            padding-left: 14px !important;
+            padding-right: 14px !important;
+          }
+          .lp-footer-link {
+            min-height: 44px;
+            display: inline-flex;
+            align-items: center;
+          }
+        }
+      `}</style>
+
       <a href="#landing-main" className="skip-link">
         Skip to content
       </a>
       <div className="landing-wash" aria-hidden="true" />
 
+      {/* Clean Slim Responsive Top Bar */}
       <header className="landing-topbar">
-        <div className="landing-topbar-inner">
+        <div className="lp-topbar-inner">
           <Link to="/" className="landing-brand" aria-label="Path Rakshak home">
-            <span className="landing-brand-mark" aria-hidden="true">
-              <Shield size={16} />
+            <span
+              className="landing-brand-mark"
+              aria-hidden="true"
+              style={{ background: "#0f5f42" }}
+            >
+              <Shield size={17} />
             </span>
-            <div>
-              <div className="serif-title" style={{ fontWeight: 600, fontSize: 18, lineHeight: 1.15 }}>
-                Path Rakshak
-              </div>
-              <div className="landing-brand-sub">
-                Safe walking &amp; emergency routes · Private
-              </div>
-            </div>
+            <span
+              style={{
+                fontFamily: "'Newsreader', Georgia, serif",
+                fontSize: 19,
+                fontWeight: 600,
+                color: "#181b1e",
+                whiteSpace: "nowrap",
+              }}
+            >
+              Path Rakshak
+            </span>
           </Link>
 
-          <div className="landing-actions">
-            <span className="landing-city-pill" aria-label="City: Bengaluru">
-              Bengaluru
-            </span>
-
-            <Link to="/benchmarks" className="landing-top-btn sage">
-              <Database size={13} aria-hidden="true" />
-              <span>How It Works</span>
+          <nav aria-label="Primary navigation" className="lp-nav">
+            <Link to="/console" className="lp-nav-link">
+              Live Map
             </Link>
+            <Link to="/planner" className="lp-nav-link">
+              Repairs
+            </Link>
+            <Link to="/reports" className="lp-nav-link">
+              Reports
+            </Link>
+            <Link to="/safety" className="lp-nav-link">
+              Safety
+            </Link>
+            <Link to="/benchmarks" className="lp-nav-link">
+              Proof
+            </Link>
+            <Link to="/settings" className="lp-nav-link">
+              Settings
+            </Link>
+          </nav>
 
-            <button
-              ref={previewOpenerRef}
-              type="button"
-              className="landing-top-btn desktop-preview-trigger"
-              onClick={() => setMobilePreviewOpen(true)}
+          <div className="landing-actions">
+            <Link to="/console?sos=1" className="lp-sos-pill" aria-label="Emergency SOS nearest hospital">
+              <Phone size={13} aria-hidden="true" />
+              <span>SOS</span>
+            </Link>
+            <Link
+              to="/benchmarks"
+              className="lp-info-btn"
+              title="Data proof, benchmarks and API"
+              aria-label="Data proof, benchmarks and API"
             >
-              <Smartphone size={14} aria-hidden="true" />
-              <span>Mobile Preview</span>
-            </button>
+              i
+            </Link>
           </div>
         </div>
       </header>
 
+      {/* Single Clean Centered Card */}
       <main id="landing-main" tabIndex={-1} className="landing-main">
-        {renderCardBody(false)}
-      </main>
-
-      {mobilePreviewOpen && (
-        <div
-          ref={previewDialogRef}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Mobile phone preview"
-          className="landing-modal-backdrop"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setMobilePreviewOpen(false);
+        <section
+          className="landing-card"
+          aria-label="Bengaluru route planner"
+          style={{
+            maxWidth: 600,
+            borderRadius: 26,
+            boxShadow: "0 14px 38px rgba(37, 39, 38, 0.09)",
           }}
         >
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 8 }}>
-            <button
-              ref={previewCloseRef}
-              type="button"
-              className="landing-top-btn"
-              onClick={() => setMobilePreviewOpen(false)}
+          <div
+            className="lp-card-pad"
+            style={{ padding: "22px 24px 12px", textAlign: "center" }}
+          >
+            <h1
+              className="drop-title"
+              style={{
+                margin: 0,
+                fontSize: "clamp(1.95rem, 4vw, 2.35rem)",
+                fontWeight: 700,
+                color: "#181b1e",
+              }}
             >
-              <X size={14} aria-hidden="true" />
-              <span>Close Preview</span>
-            </button>
-            <div className="landing-phone-frame">
-              <div className="landing-phone-screen">{renderCardBody(true)}</div>
+              Path <span style={{ color: "#0f5f42" }}>Rakshak</span>
+            </h1>
+            <p
+              style={{
+                margin: "4px 0 8px",
+                fontFamily: "'Newsreader', Georgia, serif",
+                fontSize: 20,
+                color: "#181b1e",
+              }}
+            >
+              Your safe way home in Bengaluru
+            </p>
+            <div className="landing-badges">
+              <span className="landing-sim-badge" style={{ fontSize: 12 }}>
+                Practice Mode · Simulated
+              </span>
+              <span
+                className="landing-city-badge"
+                style={{ color: "#0f5f42", borderColor: "rgba(15, 95, 66, 0.24)" }}
+              >
+                0B PII · Private
+              </span>
             </div>
           </div>
-        </div>
-      )}
+
+          <div className="lp-card-pad" style={{ padding: "0 24px 12px" }}>
+            <EntryPreviewMap origin={origin} destination={destination} />
+          </div>
+
+          <form
+            onSubmit={handleSubmit}
+            className="lp-card-pad"
+            style={{
+              padding: "0 24px 22px",
+              display: "flex",
+              flexDirection: "column",
+              gap: 10,
+            }}
+          >
+            {/* Clean Input Well with Datalist Suggestions, Clear, and Non-Overlapping Swap */}
+            <div
+              style={{
+                background: "#f1ede4",
+                border: "1px solid #dfd8cb",
+                borderRadius: 16,
+                padding: 10,
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+              }}
+            >
+              <div
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 6,
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    background: "#ffffff",
+                    border: "1px solid #dfd8cb",
+                    borderRadius: 12,
+                    padding: "4px 8px 4px 12px",
+                    minHeight: 44,
+                  }}
+                >
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      width: 10,
+                      height: 10,
+                      borderRadius: 999,
+                      border: "2.5px solid #0f5f42",
+                      background: "#fffcec",
+                      flexShrink: 0,
+                    }}
+                  />
+                  <input
+                    type="text"
+                    list="blr-origin-suggestions"
+                    value={origin}
+                    onChange={(e) => {
+                      setOrigin(e.target.value);
+                      setOriginId(null);
+                      setActivePreset("");
+                    }}
+                    maxLength={80}
+                    placeholder="Starting Bengaluru ward"
+                    aria-label="Starting Bengaluru ward"
+                    style={{
+                      width: "100%",
+                      border: "none",
+                      outline: "none",
+                      background: "transparent",
+                      fontSize: 13.5,
+                      fontWeight: 500,
+                      color: "#181b1e",
+                      minWidth: 0,
+                    }}
+                  />
+                  {origin && (
+                    <button
+                      type="button"
+                      className="lp-icon-btn"
+                      onClick={() => {
+                        setOrigin("");
+                        setOriginId(null);
+                        setActivePreset("");
+                      }}
+                      aria-label="Clear starting ward"
+                    >
+                      <X size={14} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    background: "#ffffff",
+                    border: "1px solid #dfd8cb",
+                    borderRadius: 12,
+                    padding: "4px 8px 4px 12px",
+                    minHeight: 44,
+                  }}
+                >
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      width: 10,
+                      height: 10,
+                      borderRadius: 999,
+                      background: "#181b1e",
+                      flexShrink: 0,
+                    }}
+                  />
+                  <input
+                    type="text"
+                    list="blr-dest-suggestions"
+                    value={destination}
+                    onChange={(e) => {
+                      setDestination(e.target.value);
+                      setDestinationId(null);
+                      setActivePreset("");
+                    }}
+                    maxLength={80}
+                    placeholder="Hospital, school, market, or ward"
+                    aria-label="Destination"
+                    style={{
+                      width: "100%",
+                      border: "none",
+                      outline: "none",
+                      background: "transparent",
+                      fontSize: 13.5,
+                      fontWeight: 500,
+                      color: "#181b1e",
+                      minWidth: 0,
+                    }}
+                  />
+                  {destination && (
+                    <button
+                      type="button"
+                      className="lp-icon-btn"
+                      onClick={() => {
+                        setDestination("");
+                        setDestinationId(null);
+                        setActivePreset("");
+                      }}
+                      aria-label="Clear destination"
+                    >
+                      <X size={14} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                className="lp-swap-inline"
+                onClick={handleSwap}
+                title="Swap start and destination"
+                aria-label="Swap start and destination"
+              >
+                <ArrowUpDown size={15} aria-hidden="true" />
+              </button>
+            </div>
+
+            <datalist id="blr-origin-suggestions">
+              {wardSuggestions.map((w) => (
+                <option key={w.id} value={w.label} />
+              ))}
+            </datalist>
+            <datalist id="blr-dest-suggestions">
+              {destinationSuggestions.map((d) => (
+                <option key={d.id} value={d.label} />
+              ))}
+            </datalist>
+
+            {/* Quick Bengaluru Preset Chips (replaces unsolicited GPS prompt) */}
+            <div
+              className="landing-chips"
+              role="group"
+              aria-label="Suggested Bengaluru routes"
+              style={{ marginTop: 0 }}
+            >
+              {PRESET_TRIPS.map((p) => (
+                <button
+                  key={p.label}
+                  type="button"
+                  className={`landing-chip${activePreset === p.label ? " is-active" : ""}`}
+                  aria-pressed={activePreset === p.label}
+                  onClick={() => {
+                    setOrigin(p.originLabel);
+                    setOriginId(p.originId);
+                    setDestination(p.destinationLabel);
+                    setDestinationId(p.destinationId);
+                    setActivePreset(p.label);
+                  }}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+
+            {/* 4-Mode Travel Selector */}
+            <div role="group" aria-label="Travel mode" className="lp-mode-grid">
+              {TRAVEL_MODES.map((m) => {
+                const active = travelMode === m.id;
+                const ink = active ? m.activeInk : "#181b1e";
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    aria-pressed={active}
+                    className="lp-mode-btn"
+                    onClick={() => handleSelectMode(m.id)}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: 6,
+                      minHeight: 40,
+                      padding: "8px 6px",
+                      borderRadius: 12,
+                      border: `1.5px solid ${active ? m.activeBg : "#dfd8cb"}`,
+                      background: active ? m.activeBg : "#ffffff",
+                      color: ink,
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                      transition: "background 150ms ease, border-color 150ms ease, color 150ms ease",
+                    }}
+                  >
+                    <ModeGlyph mode={m.id} color={ink} />
+                    <span>{m.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Primary CTA */}
+            <button type="submit" className="landing-cta" style={{ marginTop: 2 }}>
+              <span>{activeModeCfg.cta}</span>
+              <ArrowRight size={16} aria-hidden="true" />
+            </button>
+          </form>
+        </section>
+
+        {/* Quiet Judge / Proof Link */}
+        <Link to="/benchmarks" className="lp-footer-link">
+          0B PII · K-GIS Verified · Proof &amp; API
+        </Link>
+      </main>
     </div>
   );
 };

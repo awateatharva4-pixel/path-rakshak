@@ -200,7 +200,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
   const peekSummary = simError
     ? "Couldn't load routes"
     : kpis
-      ? `${reachedWards ?? "—"} of ${totalWards ?? "—"} reach help · ${Math.round(kpis.effective_er_min)}m avg hospital`
+      ? `${reachedWards ?? "—"} of ${totalWards ?? "—"} reach help · ${Math.round(kpis.effective_er_min)}m City Avg ER`
       : "Loading routes…";
 
   const whyThisRoute = buildWhyThisRoute(
@@ -824,7 +824,11 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
               Peak Load: {kpis ? `${kpis.max_edge_load_ratio.toFixed(2)}×` : "--"}
             </div>
           </div>
-          <div className="glass-tile" style={{ padding: "7px 9px" }}>
+          <div
+            className="glass-tile"
+            style={{ padding: "7px 9px" }}
+            title="Demand-weighted city-wide hospital reach average across all Bengaluru areas (not your personal This Trip ETA)."
+          >
             <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>City Avg ER</div>
             <div className="tabular-plain" style={{ fontSize: 16, fontWeight: 700, lineHeight: 1.2 }}>
               {kpis ? `${kpis.effective_er_min.toFixed(1)}m` : "--"}
@@ -865,16 +869,21 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
           <div
             className="glass-tile"
             style={{ padding: "7px 9px" }}
-            title="Demand-weighted city average across all areas (cut-off areas count as 60 min)."
+            title="City-wide hospital reach average across all Bengaluru areas (cut-off areas count as 60 min) — not your personal This Trip ETA."
           >
             <div style={{ fontSize: 12, color: "var(--text-secondary)", fontWeight: 600, lineHeight: 1.2 }}>
-              City avg hospital
+              City Avg ER
             </div>
             <div className="tabular-plain" style={{ fontSize: 16, fontWeight: 700, marginTop: 2, lineHeight: 1.2 }}>
               {kpis ? `${Math.round(kpis.effective_er_min)} min` : "--"}
             </div>
             <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2, lineHeight: 1.2 }}>
-              {kpis ? `${kpis.safe_lit_share_pct}% lit · ${kpis.step_free_share_pct}% flat` : "Lit / flat: --"}
+              {kpis
+                ? `${kpis.safe_lit_share_pct}% lit · ${kpis.step_free_share_pct}% flat`
+                : "Lit / flat: --"}
+            </div>
+            <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2, lineHeight: 1.2 }}>
+              All-area avg (vs This Trip)
             </div>
           </div>
         </div>
@@ -908,7 +917,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
       {/* Collapsible Secondary Options (collapsed by default in Human View) */}
       {engineerView ? (
         <div className="glass-well" style={{ padding: "7px 9px" }}>
-          <div style={{ fontSize: 11.5, fontWeight: 700, color: "var(--text-secondary)" }}>
+          <div style={{ fontSize: 12, fontWeight: 700, color: "var(--text-secondary)" }}>
             Fine-tune, compare &amp; alerts
           </div>
           {fineTuneControls}
@@ -940,11 +949,21 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
           : simError
             ? "Couldn't update routes"
             : kpis
-              ? `${reachedWards ?? "—"} of ${totalWards ?? "—"} neighborhoods connected, ${Math.round(kpis.effective_er_min)} min city average hospital trip`
+              ? `${reachedWards ?? "—"} of ${totalWards ?? "—"} neighborhoods connected, City Avg ER ${Math.round(kpis.effective_er_min)} min`
               : "Ready"}
       </div>
 
-      <div style={{ marginTop: "auto", paddingTop: 2, flexShrink: 0 }}>
+      <div
+        style={{
+          position: "sticky",
+          bottom: -10,
+          marginTop: "auto",
+          padding: "10px 0 4px",
+          background: "linear-gradient(to top, rgba(252,251,248,0.98) 70%, rgba(252,251,248,0))",
+          flexShrink: 0,
+          zIndex: 5,
+        }}
+      >
         <button
           type="button"
           className="btn btn-ink"

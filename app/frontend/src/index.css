@@ -6,23 +6,49 @@
   --bg-surface: #ffffff;
   --bg-muted: #f1ede4;
   --bg-stone-mid: #eae4d7;
-  --border-subtle: #ddd6c7;
+  --border-subtle: #dfd8cb;
   --border-strong: #d4ccbc;
-  --text-primary: #252726;
-  --text-secondary: #4e514d;
-  --text-muted: #5d5f5b;
-  --accent-sage: #2c5e4f;
-  --accent-sage-soft: #e3ece8;
-  --accent-terracotta: #b86b35;
-  --accent-terracotta-text: #8f4e1f;
-  --accent-terracotta-soft: #f6eae0;
-  --accent-amber: #92400e;
+  --text-primary: #181b1e;
+  --text-secondary: #544f47;
+  --text-muted: #55595d;
+  /* Set B CIEDE2000-verified Path Rakshak Color System (WCAG AA tuned) */
+  --accent-sage: #137a55;
+  --accent-sage-text: #0f5f42;
+  --accent-sage-soft: #d8e6d9;
+  --accent-terracotta: #eb6a00;
+  --accent-terracotta-text: #9e4700;
+  --accent-terracotta-soft: #fff1e6;
+  --accent-amber: #7a5200;
   --accent-amber-soft: #fef3c7;
-  --accent-indigo: #1e3a5f;
-  --accent-danger: #9a2c20;
-  --map-ground: #f4f0e6;
-  --map-ground-dusk: #26323e;
+  --accent-indigo: #006fc4;
+  --accent-danger: #b51f24;
+  --map-ground: #f5f1ea;
+  --map-ground-dusk: #1b2028;
   --map-lit-dusk: #f4c95d;
+  --map-canvas: #f5f1ea;
+  --map-road-fill: #ffffff;
+  --map-road-casing: #dfd8cb;
+  --map-park: #d8e6d9;
+  --map-water: #cee1ea;
+  --map-label-park: #3f5d46;
+  --map-label-water: #2f5c70;
+  --map-label-road: #544f47;
+  --map-safe: #137a55;
+  --map-repaired: #137a55;
+  --map-bus: #006fc4;
+  --map-metro: #7c3aed;
+  --map-blocked: #b51f24;
+  --map-caution: #eab308;
+  --map-caution-casing: #7a5200;
+  --map-caution-ink: #181b1e;
+  --map-stairs: #eb6a00;
+  --map-stairs-ink: #181b1e;
+  --map-lit: #f4c95d;
+  --map-isolated-zone: #b51f24;
+  --map-isolated-label: #91181c;
+  --map-bridge: #006fc4;
+  --map-naive-gps: #9e4700;
+  --map-pill-on-dark: #ffffff;
   --ease-calm: cubic-bezier(0.22, 1, 0.36, 1);
   --font-display: "Bricolage Grotesque", "Plus Jakarta Sans", sans-serif;
   --font-serif: "Newsreader", Georgia, serif;
@@ -147,7 +173,7 @@ input[type="checkbox"] {
 
 .pr-input:focus {
   border-color: var(--accent-sage);
-  box-shadow: 0 0 0 3px rgba(44, 94, 79, 0.14);
+  box-shadow: 0 0 0 3px rgba(19, 122, 85, 0.16);
   outline: none;
 }
 
@@ -209,11 +235,11 @@ details[open] > .pr-disclosure-summary .pr-disclosure-chevron {
 }
 
 .glass-tile-active {
-  background: rgba(227, 236, 232, 0.96);
+  background: rgba(216, 230, 217, 0.96);
   border: 1.5px solid var(--accent-sage);
   border-radius: 12px;
-  color: var(--text-primary);
-  box-shadow: 0 4px 14px rgba(37, 39, 38, 0.07), 0 0 0 1px rgba(44, 94, 79, 0.16);
+  color: var(--accent-sage-text);
+  box-shadow: 0 4px 14px rgba(24, 27, 30, 0.07), 0 0 0 1px rgba(19, 122, 85, 0.18);
 }
 
 .error-alert {
@@ -335,7 +361,7 @@ details[open] > .pr-disclosure-summary .pr-disclosure-chevron {
   font-size: 12px;
   font-weight: 600;
   background: var(--accent-sage-soft);
-  color: var(--accent-sage);
+  color: var(--accent-sage-text);
 }
 
 .badge-proxy {
@@ -386,7 +412,7 @@ button:disabled {
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: #224b3f;
+  background: var(--accent-sage-text);
 }
 
 .btn-ink {
@@ -464,10 +490,10 @@ button:disabled {
 .compare-bar-fill.is-naive {
   background: repeating-linear-gradient(
     -45deg,
-    var(--accent-terracotta),
+    var(--accent-terracotta-text),
+    var(--accent-terracotta-text) 5px,
     var(--accent-terracotta) 5px,
-    #d2905c 5px,
-    #d2905c 9px
+    var(--accent-terracotta) 9px
   );
 }
 
@@ -565,9 +591,9 @@ button:disabled {
 }
 
 .topbar-city-badge {
-  background: rgba(227, 236, 232, 0.85);
-  border-color: rgba(44, 94, 79, 0.24);
-  color: var(--accent-sage);
+  background: rgba(216, 230, 217, 0.9);
+  border-color: rgba(19, 122, 85, 0.28);
+  color: var(--accent-sage-text);
   white-space: nowrap;
 }
 
@@ -610,7 +636,7 @@ button:disabled {
 
 .topbar-dev-btn.is-active {
   background: var(--accent-sage-soft);
-  color: var(--accent-sage);
+  color: var(--accent-sage-text);
   border-color: var(--accent-sage);
 }
 
@@ -667,7 +693,7 @@ button:disabled {
 
 .nav-item.active {
   background: var(--accent-sage-soft);
-  color: var(--accent-sage);
+  color: var(--accent-sage-text);
 }
 
 .nav-spacer {
@@ -843,18 +869,25 @@ button:disabled {
   right: 14px;
   display: flex;
   flex-direction: column;
+  align-items: flex-end;
   gap: 8px;
-  width: 276px;
+  width: auto;
+  max-width: min(360px, calc(100vw - 28px));
   z-index: 16;
+  pointer-events: none;
+}
+
+.console-right-stack > * {
+  pointer-events: auto;
 }
 
 .map-legend {
   position: absolute;
   left: 358px;
-  right: 336px;
+  right: 374px;
   bottom: 60px;
   width: fit-content;
-  max-width: calc(100% - 694px);
+  max-width: calc(100% - 732px);
   z-index: 15;
   border-radius: 14px;
   padding: 6px 10px;
@@ -1040,7 +1073,7 @@ button:disabled {
     cursor: pointer;
   }
   .mobile-nav-item.active {
-    color: var(--accent-sage);
+    color: var(--accent-sage-text);
     background: var(--accent-sage-soft);
   }
   .mobile-more-popover {
@@ -1087,7 +1120,8 @@ button:disabled {
     min-width: 44px;
     min-height: 44px;
   }
-  .ops-pill-btn {
+  .ops-pill-btn,
+  .tracker-pill-btn {
     min-height: 44px !important;
   }
   .console-floating-panel select,
@@ -1145,6 +1179,10 @@ button:disabled {
   }
   .console-right-stack #ops-insights-panel {
     max-height: min(240px, 34dvh);
+    overflow-y: auto;
+  }
+  .console-right-stack #travel-tracker-panel {
+    max-height: min(260px, 36dvh);
     overflow-y: auto;
   }
   .map-legend {
@@ -1271,9 +1309,9 @@ button:disabled {
   gap: 6px;
   padding: 5px 12px;
   border-radius: 999px;
-  background: rgba(227, 236, 232, 0.85);
-  border: 1px solid rgba(44, 94, 79, 0.24);
-  color: var(--accent-sage);
+  background: rgba(216, 230, 217, 0.9);
+  border: 1px solid rgba(19, 122, 85, 0.28);
+  color: var(--accent-sage-text);
   font-size: 12px;
   font-weight: 700;
 }
@@ -1302,9 +1340,9 @@ button:disabled {
 }
 
 .landing-top-btn.sage {
-  background: rgba(227, 236, 232, 0.9);
-  border-color: rgba(44, 94, 79, 0.28);
-  color: var(--accent-sage);
+  background: rgba(216, 230, 217, 0.92);
+  border-color: rgba(19, 122, 85, 0.28);
+  color: var(--accent-sage-text);
 }
 
 .landing-top-btn.sage:hover {
@@ -1364,9 +1402,9 @@ button:disabled {
   gap: 6px;
   padding: 4px 12px;
   border-radius: 999px;
-  background: rgba(227, 236, 232, 0.85);
-  border: 1px solid rgba(44, 94, 79, 0.2);
-  color: var(--accent-sage);
+  background: rgba(216, 230, 217, 0.9);
+  border: 1px solid rgba(19, 122, 85, 0.24);
+  color: var(--accent-sage-text);
   font-size: 12px;
   font-weight: 600;
 }
@@ -1378,7 +1416,7 @@ button:disabled {
   border-radius: 999px;
   background: #fffbeb;
   border: 1px solid #fde68a;
-  color: #92400e;
+  color: var(--accent-amber);
   font-size: 11.5px;
   font-weight: 700;
   letter-spacing: 0.03em;
@@ -1447,7 +1485,7 @@ button:disabled {
 
 .landing-input-row:focus-within {
   border-color: var(--accent-sage);
-  box-shadow: 0 0 0 3px rgba(44, 94, 79, 0.14);
+  box-shadow: 0 0 0 3px rgba(19, 122, 85, 0.16);
 }
 
 .landing-input-tag {
@@ -1524,7 +1562,7 @@ button:disabled {
 .landing-chip.is-active {
   background: var(--accent-sage-soft);
   border-color: var(--accent-sage);
-  color: var(--accent-sage);
+  color: var(--accent-sage-text);
 }
 
 .landing-cta {
@@ -1646,7 +1684,7 @@ button:disabled {
 .landing-hospital-btn.is-active {
   background: var(--accent-sage-soft);
   border-color: var(--accent-sage);
-  color: var(--accent-sage);
+  color: var(--accent-sage-text);
 }
 
 .landing-modal-backdrop {
@@ -1698,6 +1736,10 @@ button:disabled {
 @media (max-width: 640px) {
   .landing-topbar {
     padding: 8px 12px;
+  }
+  .landing-nav-links {
+    flex-wrap: wrap;
+    gap: 6px;
   }
   .landing-brand-sub {
     display: none;

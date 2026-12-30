@@ -14,6 +14,13 @@ const VALID_MODES: ReadonlySet<PolicyMode> = new Set([
   "fastest_msa",
 ]);
 
+const VALID_TRAVEL_MODES: ReadonlySet<string> = new Set([
+  "walk",
+  "bike",
+  "scooty",
+  "car",
+]);
+
 const VALID_CITIES: ReadonlySet<CityId> = new Set(["bengaluru", "synthetic_pilot"]);
 
 function normalizeLookup(value: string): string {
@@ -46,6 +53,7 @@ export const RecoveryConsolePage: React.FC = () => {
   useEffect(() => {
     const cityParam = searchParams.get("city");
     const modeParam = searchParams.get("mode");
+    const travelParam = searchParams.get("travel");
     const cutParam = searchParams.get("cut");
     const sosParam = searchParams.get("sos");
     const repairParam = searchParams.get("repair");
@@ -55,6 +63,7 @@ export const RecoveryConsolePage: React.FC = () => {
     if (
       !cityParam &&
       !modeParam &&
+      !travelParam &&
       !cutParam &&
       !sosParam &&
       !repairParam &&
@@ -104,6 +113,21 @@ export const RecoveryConsolePage: React.FC = () => {
         notices.push(`Unknown mode '${modeParam}' ignored`);
       }
       next.delete("mode");
+      changedParams = true;
+    }
+
+    if (travelParam) {
+      const normalizedTravel = travelParam.trim().toLowerCase();
+      if (VALID_TRAVEL_MODES.has(normalizedTravel)) {
+        try {
+          window.sessionStorage.setItem("pr_travel_mode", normalizedTravel);
+        } catch {
+          // Ignore storage access errors in restricted contexts
+        }
+      } else {
+        notices.push(`Unknown travel mode '${travelParam}' ignored`);
+      }
+      next.delete("travel");
       changedParams = true;
     }
 

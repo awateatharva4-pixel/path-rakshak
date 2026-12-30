@@ -1,7 +1,7 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { ChevronDown, ChevronUp, Layers, Navigation, Wrench, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Layers, Navigation, Route, Wrench, X } from "lucide-react";
 import { splitBaseGeoJson } from "../../api/client";
 import { useApp } from "../../state/AppContext";
 import type { BaseMapResponse, GeoJsonCorridorProps, GeoJsonFeatureCollection } from "../../types/api";
@@ -14,6 +14,11 @@ import {
 } from "../../utils/plainLabels";
 import { EdgeClickPopover } from "./EdgeClickPopover";
 import { SvgFallbackMap } from "./SvgFallbackMap";
+import {
+  TravelModeTracker,
+  haversineMeters,
+  type TravelModeId,
+} from "./TravelModeTracker";
 
 const EMPTY_FC: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
 const DEFAULT_CENTER: [number, number] = [77.58, 12.96];
@@ -138,9 +143,9 @@ function makeTextLabelImage(text: string, dusk: boolean, bold = false): ImageDat
   ctx2.textBaseline = "middle";
   ctx2.lineJoin = "round";
   ctx2.lineWidth = 5;
-  ctx2.strokeStyle = dusk ? "rgba(30, 41, 59, 0.92)" : "rgba(252, 251, 248, 0.94)";
+  ctx2.strokeStyle = dusk ? "rgba(27, 32, 40, 0.92)" : "rgba(252, 251, 248, 0.94)";
   ctx2.strokeText(displayText, w / 2, h / 2);
-  ctx2.fillStyle = dusk ? "#e2e8f0" : "#3a3d39";
+  ctx2.fillStyle = dusk ? "#e2e8f0" : "#181b1e";
   ctx2.fillText(displayText, w / 2, h / 2);
   return ctx2.getImageData(0, 0, w, h);
 }
@@ -465,6 +470,154 @@ function annotatePoiLabelImages(
   return { type: "FeatureCollection", features };
 }
 
+function readSavedTravelMode(): TravelModeId {
+  try {
+    const m = sessionStorage.getItem("pr_travel_mode");
+    if (m === "walk" || m === "bike" || m === "scooty" || m === "car") return m;
+  } catch {
+    // ignore storage errors
+  }
+  return "walk";
+}
+
+function polylineLengthMeters(coords: [number, number][]): number {
+  let total = 0;
+  for (let i = 0; i < coords.length - 1; i++) {
+    total += haversineMeters(coords[i], coords[i + 1]);
+  }
+  return total;
+}
+
+/**
+ * Extracts a single continuous [lng, lat] route polyline from GeoJSON.
+ * Stitches segments only when endpoints are within ~50m so the marker
+ * never teleports across disconnected corridors (and returns [] on city_sweep).
+ */
+function extractSingleContinuousRoute(
+  fc: GeoJSON.FeatureCollection | null | undefined,
+  maxGapMeters = 50
+): [number, number][] {
+  if (!fc || !Array.isArray(fc.features) || fc.features.length === 0) return [];
+
+  const segments: [number, number][][] = [];
+  const pushLine = (raw: unknown) => {
+    if (!Array.isArray(raw)) return;
+    const line: [number, number][] = [];
+    for (const pt of raw) {
+      if (
+        Array.isArray(pt) &&
+        pt.length >= 2 &&
+        typeof pt[0] === "number" &&
+        typeof pt[1] === "number" &&
+        Number.isFinite(pt[0]) &&
+        Number.isFinite(pt[1])
+      ) {
+        const prev = line[line.length - 1];
+        if (!prev || prev[0] !== pt[0] || prev[1] !== pt[1]) {
+          line.push([pt[0], pt[1]]);
+        }
+      }
+    }
+    if (line.length >= 2) segments.push(line);
+  };
+
+  for (const f of fc.features) {
+    const geom = f?.geometry;
+    if (!geom) continue;
+    if (geom.type === "LineString") {
+      pushLine(geom.coordinates);
+    } else if (geom.type === "MultiLineString") {
+      for (const line of geom.coordinates) pushLine(line);
+    }
+  }
+
+  if (segments.length === 0) return [];
+  if (segments.length === 1) return segments[0];
+
+  const remaining = segments.slice();
+  const chains: [number, number][][] = [];
+
+  while (remaining.length > 0) {
+    const chain = remaining.shift()!.slice();
+    let extended = true;
+    while (extended) {
+      extended = false;
+      const head = chain[0];
+      const tail = chain[chain.length - 1];
+      let bestIdx = -1;
+      let bestMode: "append" | "append-rev" | "prepend" | "prepend-rev" = "append";
+      let bestGap = maxGapMeters;
+
+      for (let i = 0; i < remaining.length; i++) {
+        const seg = remaining[i];
+        const segStart = seg[0];
+        const segEnd = seg[seg.length - 1];
+
+        const dTailStart = haversineMeters(tail, segStart);
+        if (dTailStart <= bestGap) {
+          bestGap = dTailStart;
+          bestIdx = i;
+          bestMode = "append";
+        }
+        const dTailEnd = haversineMeters(tail, segEnd);
+        if (dTailEnd <= bestGap) {
+          bestGap = dTailEnd;
+          bestIdx = i;
+          bestMode = "append-rev";
+        }
+        const dHeadEnd = haversineMeters(head, segEnd);
+        if (dHeadEnd <= bestGap) {
+          bestGap = dHeadEnd;
+          bestIdx = i;
+          bestMode = "prepend";
+        }
+        const dHeadStart = haversineMeters(head, segStart);
+        if (dHeadStart <= bestGap) {
+          bestGap = dHeadStart;
+          bestIdx = i;
+          bestMode = "prepend-rev";
+        }
+      }
+
+      if (bestIdx >= 0) {
+        const picked = remaining.splice(bestIdx, 1)[0];
+        const oriented =
+          bestMode === "append-rev" || bestMode === "prepend-rev"
+            ? picked.slice().reverse()
+            : picked;
+        if (bestMode === "append" || bestMode === "append-rev") {
+          const skip =
+            chain[chain.length - 1][0] === oriented[0][0] &&
+            chain[chain.length - 1][1] === oriented[0][1]
+              ? 1
+              : 0;
+          chain.push(...oriented.slice(skip));
+        } else {
+          const endIdx =
+            oriented[oriented.length - 1][0] === chain[0][0] &&
+            oriented[oriented.length - 1][1] === chain[0][1]
+              ? oriented.length - 1
+              : oriented.length;
+          chain.unshift(...oriented.slice(0, endIdx));
+        }
+        extended = true;
+      }
+    }
+    chains.push(chain);
+  }
+
+  let longest = chains[0];
+  let longestLen = polylineLengthMeters(longest);
+  for (let i = 1; i < chains.length; i++) {
+    const len = polylineLengthMeters(chains[i]);
+    if (len > longestLen) {
+      longest = chains[i];
+      longestLen = len;
+    }
+  }
+  return longest;
+}
+
 function buildCorridorColorExpr(
   dusk: boolean,
   showBlocked = true
@@ -476,11 +629,11 @@ function buildCorridorColorExpr(
     return [
       "case",
       ["boolean", ["feature-state", "repaired"], false],
-      "#4ade80",
+      "#34d399",
       isBlocked,
-      "#e05a47",
+      "#f46b6e",
       ["boolean", ["feature-state", "caution"], false],
-      "#e08e45",
+      "#f59e0b",
       ["==", ["get", "lit"], true],
       "#f4c95d",
       "#546475",
@@ -489,15 +642,15 @@ function buildCorridorColorExpr(
   return [
     "case",
     ["boolean", ["feature-state", "repaired"], false],
-    "#2c5e4f",
+    "#137a55",
     isBlocked,
-    "#9a2c20",
+    "#b51f24",
     ["boolean", ["feature-state", "caution"], false],
-    "#b86b35",
+    "#eb6a00",
     ["==", ["get", "mode"], "bus"],
-    "#2c5e4f",
+    "#006fc4",
     ["==", ["get", "mode"], "bridge"],
-    "#1e3a5f",
+    "#006fc4",
     "#b5afa2",
   ];
 }
@@ -550,6 +703,7 @@ export const MapCanvas: React.FC = () => {
   const basemapFailCountRef = useRef<number>(0);
   const layersBtnRef = useRef<HTMLButtonElement | null>(null);
   const opsBtnRef = useRef<HTMLButtonElement | null>(null);
+  const trackerBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const initialCenter: [number, number] =
     baseMap?.center && baseMap.center.length >= 2
@@ -565,6 +719,8 @@ export const MapCanvas: React.FC = () => {
   const [reducedMotion, setReducedMotion] = useState<boolean>(prefersReducedMotion);
   const [layersOpen, setLayersOpen] = useState<boolean>(false);
   const [opsOpen, setOpsOpen] = useState<boolean>(false);
+  const [trackerOpen, setTrackerOpen] = useState<boolean>(false);
+  const [travelMode, setTravelMode] = useState<TravelModeId>(readSavedTravelMode);
   const [selectedPoi, setSelectedPoi] = useState<{
     cityId: string;
     id: string;
@@ -593,13 +749,16 @@ export const MapCanvas: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (!visiblePoi && !layersOpen && !opsOpen) return;
+    if (!visiblePoi && !layersOpen && !opsOpen && !trackerOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
       if (e.key === "Escape") {
         if (layersOpen) {
           setLayersOpen(false);
           layersBtnRef.current?.focus();
+        } else if (trackerOpen) {
+          setTrackerOpen(false);
+          trackerBtnRef.current?.focus();
         } else if (opsOpen) {
           setOpsOpen(false);
           opsBtnRef.current?.focus();
@@ -610,7 +769,7 @@ export const MapCanvas: React.FC = () => {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [visiblePoi, layersOpen, opsOpen]);
+  }, [visiblePoi, layersOpen, opsOpen, trackerOpen]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -642,7 +801,7 @@ export const MapCanvas: React.FC = () => {
             {
               id: "background",
               type: "background",
-              paint: { "background-color": isDuskRef.current ? "#26323e" : "#f4f0e6" },
+              paint: { "background-color": isDuskRef.current ? "#1b2028" : "#f5f1ea" },
             },
           ],
         },
@@ -739,7 +898,7 @@ export const MapCanvas: React.FC = () => {
           filter: ["==", ["get", "kind"], "river"],
           layout: { "line-cap": "round", "line-join": "round" },
           paint: {
-            "line-color": isDuskRef.current ? "#243844" : "#d2e0e3",
+            "line-color": isDuskRef.current ? "#243844" : "#cee1ea",
             "line-width": 16,
             "line-opacity": 0.78,
           },
@@ -750,7 +909,7 @@ export const MapCanvas: React.FC = () => {
           source: "pilot-context",
           filter: ["==", ["get", "kind"], "park"],
           paint: {
-            "fill-color": isDuskRef.current ? "#2b3d3b" : "#dde6dc",
+            "fill-color": isDuskRef.current ? "#2b3d3b" : "#d8e6d9",
             "fill-opacity": 0.72,
           },
         });
@@ -770,7 +929,7 @@ export const MapCanvas: React.FC = () => {
             "fill-color": [
               "case",
               ["boolean", ["feature-state", "isolated"], false],
-              isDuskRef.current ? "#e05a47" : "#c2410c",
+              isDuskRef.current ? "#f46b6e" : "#b51f24",
               isDuskRef.current ? "#31404f" : "#e4ddd0",
             ],
             "fill-opacity": [
@@ -790,7 +949,7 @@ export const MapCanvas: React.FC = () => {
             "line-color": [
               "case",
               ["boolean", ["feature-state", "isolated"], false],
-              isDuskRef.current ? "#e05a47" : "#9a2c20",
+              isDuskRef.current ? "#f46b6e" : "#b51f24",
               isDuskRef.current ? "#4b5d70" : "#c4bba8",
             ],
             "line-width": 1.1,
@@ -829,7 +988,7 @@ export const MapCanvas: React.FC = () => {
           layout: { "line-cap": "butt" },
           paint: {
             "line-width": 1.8,
-            "line-color": "#b86b35",
+            "line-color": "#eb6a00",
             "line-dasharray": [1.5, 2.5],
             "line-opacity": 0.15,
           },
@@ -842,7 +1001,7 @@ export const MapCanvas: React.FC = () => {
           filter: ["==", ["get", "mode"], "bus"],
           paint: {
             "line-width": 1.3,
-            "line-color": "#1e3a5f",
+            "line-color": "#006fc4",
             "line-dasharray": [3, 4],
             "line-opacity": 0.16,
           },
@@ -886,7 +1045,7 @@ export const MapCanvas: React.FC = () => {
           layout: { "line-cap": "butt", "line-join": "round" },
           paint: {
             "line-width": 2.6,
-            "line-color": isDuskRef.current ? "#e05a47" : "#9a2c20",
+            "line-color": isDuskRef.current ? "#f46b6e" : "#b51f24",
             "line-dasharray": [2, 2.5],
             "line-opacity": 0.85,
           },
@@ -900,7 +1059,7 @@ export const MapCanvas: React.FC = () => {
           layout: { "line-cap": "butt", "line-join": "round" },
           paint: {
             "line-width": 5.2,
-            "line-color": isDuskRef.current ? "#1e293b" : "#fcfbf8",
+            "line-color": isDuskRef.current ? "#1b2028" : "#fcfbf8",
             "line-opacity": 0.72,
           },
         });
@@ -912,7 +1071,7 @@ export const MapCanvas: React.FC = () => {
           layout: { "line-cap": "butt", "line-join": "round" },
           paint: {
             "line-width": 2.8,
-            "line-color": isDuskRef.current ? "#f59e0b" : "#b86b35",
+            "line-color": isDuskRef.current ? "#f59e0b" : "#9e4700",
             "line-dasharray": [10, 6],
             "line-opacity": 0.92,
           },
@@ -937,7 +1096,7 @@ export const MapCanvas: React.FC = () => {
           layout: { "line-cap": "round", "line-join": "round" },
           paint: {
             "line-width": 5,
-            "line-color": isDuskRef.current ? "#34d399" : "#2c5e4f",
+            "line-color": isDuskRef.current ? "#34d399" : "#137a55",
             "line-opacity": 1,
           },
         });
@@ -986,12 +1145,12 @@ export const MapCanvas: React.FC = () => {
             "match",
             ["get", "poi_type"],
             "hospital",
-            "#9a2c20",
+            "#b51f24",
             "school",
-            "#1e3a5f",
+            "#006fc4",
             "market",
-            "#b45309",
-            "#2c5e4f",
+            "#7a5200",
+            "#137a55",
           ],
           "circle-stroke-width": 2,
           "circle-stroke-color": "#fcfbf8",
@@ -1040,10 +1199,10 @@ export const MapCanvas: React.FC = () => {
           filter: ["==", ["get", "id"], "__none__"],
           paint: {
             "circle-radius": 15,
-            "circle-color": isDuskRef.current ? "#34d399" : "#2c5e4f",
+            "circle-color": isDuskRef.current ? "#34d399" : "#137a55",
             "circle-opacity": 0.24,
             "circle-stroke-width": 2.5,
-            "circle-stroke-color": isDuskRef.current ? "#34d399" : "#2c5e4f",
+            "circle-stroke-color": isDuskRef.current ? "#34d399" : "#137a55",
           },
         });
 
@@ -1106,7 +1265,7 @@ export const MapCanvas: React.FC = () => {
           source: "route-pins",
           paint: {
             "circle-radius": 10.5,
-            "circle-color": ["match", ["get", "role"], "start", "#2c5e4f", "#9a2c20"],
+            "circle-color": ["match", ["get", "role"], "start", "#137a55", "#b51f24"],
             "circle-stroke-width": 2.5,
             "circle-stroke-color": "#fcfbf8",
           },
@@ -1449,19 +1608,19 @@ export const MapCanvas: React.FC = () => {
     applyBasemapPaint(map, isDusk, basemapFailedRef.current);
 
     if (map.getLayer("background")) {
-      map.setPaintProperty("background", "background-color", isDusk ? "#26323e" : "#f4f0e6");
+      map.setPaintProperty("background", "background-color", isDusk ? "#1b2028" : "#f5f1ea");
     }
     if (map.getLayer("pilot-parks")) {
-      map.setPaintProperty("pilot-parks", "fill-color", isDusk ? "#2b3d3b" : "#dde6dc");
+      map.setPaintProperty("pilot-parks", "fill-color", isDusk ? "#2b3d3b" : "#d8e6d9");
     }
     if (map.getLayer("pilot-river")) {
-      map.setPaintProperty("pilot-river", "line-color", isDusk ? "#243844" : "#d2e0e3");
+      map.setPaintProperty("pilot-river", "line-color", isDusk ? "#243844" : "#cee1ea");
     }
     if (map.getLayer("wards-fill")) {
       map.setPaintProperty("wards-fill", "fill-color", [
         "case",
         ["boolean", ["feature-state", "isolated"], false],
-        isDusk ? "#e05a47" : "#c2410c",
+        isDusk ? "#f46b6e" : "#b51f24",
         isDusk ? "#31404f" : "#e4ddd0",
       ]);
       map.setPaintProperty("wards-fill", "fill-opacity", [
@@ -1475,19 +1634,19 @@ export const MapCanvas: React.FC = () => {
       map.setPaintProperty("wards-outline", "line-color", [
         "case",
         ["boolean", ["feature-state", "isolated"], false],
-        isDusk ? "#e05a47" : "#9a2c20",
+        isDusk ? "#f46b6e" : "#b51f24",
         isDusk ? "#4b5d70" : "#c4bba8",
       ]);
     }
     if (map.getLayer("disrupted-line")) {
-      map.setPaintProperty("disrupted-line", "line-color", isDusk ? "#e05a47" : "#9a2c20");
+      map.setPaintProperty("disrupted-line", "line-color", isDusk ? "#f46b6e" : "#b51f24");
       map.setPaintProperty("disrupted-line", "line-width", isLargeGraph ? 2.6 : 3.2);
     }
     if (map.getLayer("naive-route-casing")) {
-      map.setPaintProperty("naive-route-casing", "line-color", isDusk ? "#1e293b" : "#fcfbf8");
+      map.setPaintProperty("naive-route-casing", "line-color", isDusk ? "#1b2028" : "#fcfbf8");
     }
     if (map.getLayer("naive-route-line")) {
-      map.setPaintProperty("naive-route-line", "line-color", isDusk ? "#f59e0b" : "#b86b35");
+      map.setPaintProperty("naive-route-line", "line-color", isDusk ? "#f59e0b" : "#9e4700");
     }
     if (map.getLayer("corridors-line")) {
       map.setPaintProperty(
@@ -1497,8 +1656,8 @@ export const MapCanvas: React.FC = () => {
       );
     }
     if (map.getLayer("pois-active-ring")) {
-      map.setPaintProperty("pois-active-ring", "circle-color", isDusk ? "#34d399" : "#2c5e4f");
-      map.setPaintProperty("pois-active-ring", "circle-stroke-color", isDusk ? "#34d399" : "#2c5e4f");
+      map.setPaintProperty("pois-active-ring", "circle-color", isDusk ? "#34d399" : "#137a55");
+      map.setPaintProperty("pois-active-ring", "circle-stroke-color", isDusk ? "#34d399" : "#137a55");
     }
     if (map.getLayer("active-route-halo")) {
       map.setPaintProperty("active-route-halo", "line-width", isDusk ? 10.5 : 9.5);
@@ -1506,7 +1665,7 @@ export const MapCanvas: React.FC = () => {
       map.setPaintProperty("active-route-halo", "line-opacity", isDusk ? 0.36 : 0.96);
     }
     if (map.getLayer("active-route-line")) {
-      map.setPaintProperty("active-route-line", "line-color", isDusk ? "#34d399" : "#2c5e4f");
+      map.setPaintProperty("active-route-line", "line-color", isDusk ? "#34d399" : "#137a55");
     }
     if (map.getLayer("active-route-flow")) {
       map.setPaintProperty("active-route-flow", "line-color", isDusk ? "#ecfdf5" : "#d1fae5");
@@ -1615,9 +1774,17 @@ export const MapCanvas: React.FC = () => {
   const activeRepairName = formatBusLinkLabel(activeRepair?.display_name ?? previewRepairId ?? "");
 
   const loadingCityLabel = cityShortLabel(cityId);
-  const rawBreadcrumb = (simulation?.route_breadcrumb ?? ["Start", "Bus Stop", "Hospital"]).join(
-    " → "
-  );
+  // Deduplicate consecutive road names & fix known OSM typo ("Lazer Road" -> "Lazar Road")
+  const cleanedSteps = (simulation?.route_breadcrumb ?? ["Start", "Bus Stop", "Hospital"])
+    .map((s) => s.replace(/\bLazer Road\b/gi, "Lazar Road").trim())
+    .filter(
+      (s, idx, arr) => s.length > 0 && (idx === 0 || s.toLowerCase() !== arr[idx - 1].toLowerCase())
+    );
+  const rawBreadcrumb = cleanedSteps.join(" → ");
+  const compactBreadcrumb =
+    cleanedSteps.length > 3
+      ? `${cleanedSteps[0]} → ${cleanedSteps[cleanedSteps.length - 1]} (${cleanedSteps.length} roads)`
+      : rawBreadcrumb;
   const originWardMeta = baseMap?.wards.find((w) => w.ward_id === originWard);
   const originPlain = originWardMeta ? cleanWardZoneName(originWardMeta.ward_name) : originWard;
   const destPoiMeta = destinationId
@@ -1627,20 +1794,30 @@ export const MapCanvas: React.FC = () => {
   const plainRoutePill =
     queryKind === "nearest_er"
       ? !simulation
-        ? `Nearest Hospital · ${simError ? "Unavailable" : "Loading…"}`
-        : `Nearest Hospital · ${erHospitalLabel} · ${erEtaText}`
+        ? `This Trip · ${simError ? "Unavailable" : "Loading…"}`
+        : `This Trip · ${erHospitalLabel} · ${erEtaText}`
       : queryKind === "custom_od"
         ? `My Trip: ${originPlain} → ${destPlain}`
         : `Best Safe Route Across City · ${loadingCityLabel} · ${Math.round(severityPct)}% Flood`;
+
+  const activeRouteCoords = useMemo(
+    () =>
+      queryKind === "city_sweep"
+        ? []
+        : extractSingleContinuousRoute(
+            (simulation?.routes_geojson ?? null) as unknown as GeoJSON.FeatureCollection | null
+          ),
+    [queryKind, simulation?.routes_geojson]
+  );
 
   const tipText =
     severityPct >= 40
       ? "Tip: tap any road to inspect it or report a blockage, or press Reset to clear."
       : "Tip: tap Major Flood to watch roads reroute, or tap any road to inspect it.";
 
-  const safeRouteSwatch = isDusk ? "#34d399" : "#2c5e4f";
-  const naiveRouteSwatch = isDusk ? "#f59e0b" : "#b86b35";
-  const blockedSwatch = isDusk ? "#e05a47" : "#9a2c20";
+  const safeRouteSwatch = isDusk ? "#34d399" : "#137a55";
+  const naiveRouteSwatch = isDusk ? "#f59e0b" : "#9e4700";
+  const blockedSwatch = isDusk ? "#f46b6e" : "#b51f24";
 
   return (
     <div className="map-stage" data-map-theme={isDusk ? "dusk" : "daylight"}>
@@ -1653,8 +1830,8 @@ export const MapCanvas: React.FC = () => {
       {/* Non-overlapping top bar for Breadcrumb, Status/Error Pills, Repair Banner & Hint */}
       <div className="console-top-bar">
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0, maxWidth: "100%" }}>
-          <div className="console-breadcrumb frosted-pill" title={engineerView ? undefined : rawBreadcrumb}>
-            {engineerView ? rawBreadcrumb : plainRoutePill}
+          <div className="console-breadcrumb frosted-pill" title={rawBreadcrumb}>
+            {engineerView ? compactBreadcrumb : plainRoutePill}
           </div>
 
           {(loadingMap || loadingSim) && (
@@ -1711,7 +1888,7 @@ export const MapCanvas: React.FC = () => {
                 fontWeight: 600,
                 background: "var(--accent-sage-soft)",
                 borderColor: "var(--accent-sage)",
-                color: "var(--accent-sage)",
+                color: "var(--accent-sage-text)",
               }}
             >
               <Wrench size={14} />
@@ -1827,7 +2004,7 @@ export const MapCanvas: React.FC = () => {
               width: 17,
               height: 17,
               borderRadius: 999,
-              background: "#9a2c20",
+              background: "#b51f24",
               color: "#fcfbf8",
               fontSize: 11,
               fontWeight: 700,
@@ -1847,7 +2024,7 @@ export const MapCanvas: React.FC = () => {
               width: 17,
               height: 17,
               borderRadius: 999,
-              background: "#1e3a5f",
+              background: "#006fc4",
               color: "#fcfbf8",
               fontSize: 11,
               fontWeight: 700,
@@ -1867,7 +2044,7 @@ export const MapCanvas: React.FC = () => {
               width: 17,
               height: 17,
               borderRadius: 999,
-              background: "#b45309",
+              background: "#7a5200",
               color: "#fcfbf8",
               fontSize: 11,
               fontWeight: 700,
@@ -1901,6 +2078,8 @@ export const MapCanvas: React.FC = () => {
               const next = !layersOpen;
               setLayersOpen(next);
               if (next) {
+                setOpsOpen(false);
+                setTrackerOpen(false);
                 setSelectedEdge(null);
                 setSelectedPoi(null);
               }
@@ -1946,8 +2125,8 @@ export const MapCanvas: React.FC = () => {
               {(
                 [
                   ["unlit", "Dark streets", "#78716c", true],
-                  ["stairs", "Stairs", "#b86b35", true],
-                  ["transit", "Bus & metro", "#1e3a5f", true],
+                  ["stairs", "Stairs", "#eb6a00", true],
+                  ["transit", "Bus & metro", "#006fc4", true],
                   ["disrupted", "Blocked roads", blockedSwatch, true],
                 ] as const
               ).map(([key, label, swatch, dashed]) => (
@@ -2020,11 +2199,38 @@ export const MapCanvas: React.FC = () => {
         </div>
       )}
 
-      {/* Compact Expandable Bottom-Right Operational Pill */}
+      {/* Compact Expandable Bottom-Right Stack (Track Trip + Operational Pill) */}
       <div
         className="console-right-stack"
-        style={{ width: "auto", maxWidth: 320, alignItems: "flex-end" }}
+        style={{ width: "auto", alignItems: "flex-end" }}
       >
+        {!webglFailed && mapLoaded && activeRouteCoords.length >= 2 && (
+          <TravelModeTracker
+            routeCoords={activeRouteCoords}
+            map={mapRef.current}
+            maplibreglRef={maplibregl}
+            destinationLabel={destPlain}
+            initialMode={travelMode}
+            open={trackerOpen}
+            hideToggle
+            onToggle={(next) => {
+              setTrackerOpen(next);
+              if (next) {
+                setOpsOpen(false);
+                setLayersOpen(false);
+              }
+            }}
+            onModeChange={(m) => {
+              setTravelMode(m);
+              try {
+                sessionStorage.setItem("pr_travel_mode", m);
+              } catch {
+                // ignore storage errors
+              }
+            }}
+          />
+        )}
+
         {opsOpen && (
           <div
             id="ops-insights-panel"
@@ -2130,11 +2336,54 @@ export const MapCanvas: React.FC = () => {
               Exit Preview
             </button>
           )}
+          {!webglFailed && mapLoaded && activeRouteCoords.length >= 2 && (
+            <button
+              ref={trackerBtnRef}
+              type="button"
+              className="frosted-pill tracker-pill-btn"
+              onClick={() => {
+                const next = !trackerOpen;
+                setTrackerOpen(next);
+                if (next) {
+                  setOpsOpen(false);
+                  setLayersOpen(false);
+                }
+              }}
+              aria-expanded={trackerOpen}
+              aria-controls="travel-tracker-panel"
+              aria-label="Track trip along route"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                minHeight: 34,
+                padding: "6px 12px",
+                borderRadius: 999,
+                fontSize: 12,
+                fontWeight: 700,
+                color: trackerOpen ? "var(--accent-sage-text)" : "var(--text-primary)",
+                borderColor: trackerOpen ? "var(--accent-sage)" : undefined,
+                background: trackerOpen ? "var(--accent-sage-soft)" : undefined,
+                cursor: "pointer",
+                whiteSpace: "nowrap",
+              }}
+            >
+              <Route size={14} aria-hidden="true" />
+              <span>Track Trip</span>
+            </button>
+          )}
           <button
             ref={opsBtnRef}
             type="button"
             className="frosted-pill ops-pill-btn"
-            onClick={() => setOpsOpen((prev) => !prev)}
+            onClick={() => {
+              const next = !opsOpen;
+              setOpsOpen(next);
+              if (next) {
+                setTrackerOpen(false);
+                setLayersOpen(false);
+              }
+            }}
             aria-expanded={opsOpen}
             aria-controls="ops-insights-panel"
             aria-label="Simulated hospital and top repair insights"
@@ -2157,7 +2406,7 @@ export const MapCanvas: React.FC = () => {
                 ? "Hospital: Unavailable"
                 : queryKind === "custom_od"
                   ? `This ward: ${erEtaCompact}`
-                  : `Hospital: ${erEtaCompact}`}
+                  : `This Trip: ${erEtaCompact}`}
               {topRoi ? ` · Top fix: ${formatSignedPp(topRoi.delta_access_pp)}% reached` : ""}
             </span>
             {opsOpen ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
