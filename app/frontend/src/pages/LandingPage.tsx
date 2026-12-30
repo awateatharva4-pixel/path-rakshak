@@ -1,564 +1,626 @@
-import React, { useState } from "react";
-import { Link } from "react-router-dom";
-import { ArrowRight, Shield, Siren, ShieldCheck, Wrench, Zap } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import {
-  HERO_CUT_PCT,
-  HERO_PILOT_SNAPSHOT,
-  HERO_REPAIR_ID,
-  type HeroHookState,
-} from "../data/heroPilotSnapshot";
+  ArrowRight,
+  ArrowUpDown,
+  ChevronDown,
+  Database,
+  Shield,
+  Smartphone,
+  X,
+} from "lucide-react";
+import { useApp } from "../state/AppContext";
+import type { CityId } from "../types/api";
+
+interface CityEntryData {
+  label: string;
+  badge: string;
+  origin: string;
+  destination: string;
+  totalWards: number;
+  totalCorridors: number;
+  totalPois: number;
+  bbox: string;
+  gzSize: string;
+  litSummary: string;
+  stepSummary: string;
+  floodSummary: string;
+  gateId: string;
+  gateTag: string;
+  livePreviewTitle: string;
+  presets: Array<{ label: string; origin: string; destination: string }>;
+  hospitals: Array<{ name: string; erCap: number }>;
+}
+
+const CITY_ENTRY: Record<"bengaluru" | "synthetic_pilot", CityEntryData> = {
+  bengaluru: {
+    label: "Bengaluru (Option B)",
+    badge: "Central Bengaluru · 20 GBA Wards · 14,376 Corridors · K-GIS Verified",
+    origin: "W11 Cheluvadi Palya / City Market",
+    destination: "Victoria Hospital",
+    totalWards: 20,
+    totalCorridors: 14376,
+    totalPois: 55,
+    bbox: "[77.515, 12.905, 77.645, 13.015]",
+    gzSize: "313.25 KB",
+    litSummary: "12,042 official_gis · 1,775 osm_tag · 559 assumed_transit",
+    stepSummary: "13,440 highway_proxy · 157 osm_tag · 779 assumed_transit",
+    floodSummary: "195/216 flyovers dry · 170/170 underpasses flood Tier 1–2",
+    gateId: "C_770_Kanakapura_Road",
+    gateTag: "DYNAMIC_5OF5_GATE",
+    livePreviewTitle: "C_770_Kanakapura_Road · Waterlogging",
+    presets: [
+      {
+        label: "City Market → Victoria",
+        origin: "W11 Cheluvadi Palya / City Market",
+        destination: "Victoria Hospital",
+      },
+      {
+        label: "Jayanagar → St. John's",
+        origin: "National College Jayanagar (S5)",
+        destination: "St. John's Medical College Hospital",
+      },
+      {
+        label: "Kanakapura → Jayadeva",
+        origin: "Kanakapura Rd (C_770)",
+        destination: "Sri Jayadeva Institute of Cardiology",
+      },
+    ],
+    hospitals: [
+      { name: "Victoria Hospital", erCap: 217 },
+      { name: "St. John's Medical College Hospital", erCap: 217 },
+      { name: "Sanjay Gandhi Accident & Trauma Hospital", erCap: 217 },
+      { name: "Sri Jayadeva Institute of Cardiology", erCap: 212 },
+      { name: "Hosmat Hospital", erCap: 210 },
+      { name: "Manipal Hospital Yeshwantpur", erCap: 210 },
+      { name: "Sagar Hospitals", erCap: 205 },
+      { name: "St. Marthas Hospital", erCap: 140 },
+    ],
+  },
+  synthetic_pilot: {
+    label: "Synthetic Pilot",
+    badge: "Synthetic 6-Ward Pilot · 49 Corridors · 31 Nodes · Exact Parity",
+    origin: "W3 Riverfront Low-Ward",
+    destination: "Central Trauma & 108 ER",
+    totalWards: 6,
+    totalCorridors: 49,
+    totalPois: 6,
+    bbox: "[74.215, 16.684, 74.265, 16.718]",
+    gzSize: "2.13 KB",
+    litSummary: "0 official_gis · 23 osm_tag · 26 assumed_transit",
+    stepSummary: "0 highway_proxy · 23 osm_tag · 26 assumed_transit",
+    floodSummary: "Controlled textbook tiers · S8 gated via 5-of-5 quorum",
+    gateId: "S8_South_Underpass",
+    gateTag: "S8_5OF5_GATE",
+    livePreviewTitle: "S8_South_Underpass · Caution",
+    presets: [
+      {
+        label: "W3 → Central ER",
+        origin: "W3 Riverfront Low-Ward",
+        destination: "Central Trauma & 108 ER",
+      },
+      {
+        label: "W1 → Central ER",
+        origin: "W1 North-West Ward",
+        destination: "Central Trauma & 108 ER",
+      },
+      {
+        label: "W6 → East Clinic",
+        origin: "W6 South-East Outer Ward",
+        destination: "East Riverfront Clinic",
+      },
+    ],
+    hospitals: [
+      { name: "Central Trauma & 108 ER", erCap: 120 },
+      { name: "East Riverfront Clinic", erCap: 60 },
+    ],
+  },
+};
+
+const EntryPreviewMap: React.FC<{ liveTitle: string; compact?: boolean }> = ({
+  liveTitle,
+  compact = false,
+}) => (
+  <div className="landing-map-frame" style={compact ? { height: 185 } : undefined}>
+    <svg
+      viewBox="0 10 760 515"
+      preserveAspectRatio="xMidYMid slice"
+      style={{ width: "100%", height: "100%", display: "block" }}
+      role="img"
+      aria-label="Preview map of calm well-lit route from Start to Metro Gate 1"
+    >
+      <rect x="-420" y="-120" width="1500" height="1220" fill="#F4F0E6" />
+      <path d="M 155 150 Q 225 110 295 165 Q 320 225 255 245 Q 175 255 155 150 Z" fill="#DDE6DC" />
+      <path d="M 480 60 Q 590 45 630 115 Q 570 155 495 125 Z" fill="#DDE6DC" />
+      <path d="M 55 260 Q 125 255 140 315 Q 90 345 45 310 Z" fill="#E3EAE1" />
+      <path
+        d="M -420 65 C -220 135, -140 70, -20 95 C 120 120, 210 35, 360 75 C 500 112, 620 40, 960 110"
+        fill="none"
+        stroke="#D2E0E3"
+        strokeWidth="30"
+        strokeLinecap="round"
+        opacity="0.88"
+      />
+      <path
+        d="M -420 65 C -220 135, -140 70, -20 95 C 120 120, 210 35, 360 75 C 500 112, 620 40, 960 110"
+        fill="none"
+        stroke="#C0D3D8"
+        strokeWidth="1.2"
+        strokeDasharray="10 8"
+        opacity="0.72"
+      />
+      <g fill="#EAE4D7" stroke="#DFD8C8" strokeWidth="1">
+        <rect x="42" y="160" width="52" height="36" rx="3" />
+        <rect x="102" y="168" width="38" height="28" rx="3" />
+        <rect x="330" y="135" width="46" height="30" rx="3" />
+        <rect x="386" y="128" width="54" height="38" rx="3" />
+        <rect x="335" y="182" width="40" height="28" rx="3" />
+        <rect x="180" y="325" width="44" height="30" rx="3" />
+        <rect x="234" y="328" width="52" height="26" rx="3" />
+        <rect x="318" y="330" width="60" height="34" rx="3" />
+        <rect x="458" y="255" width="58" height="36" rx="3" />
+        <rect x="525" y="248" width="44" height="30" rx="3" />
+        <rect x="598" y="305" width="64" height="42" rx="3" />
+        <rect x="420" y="365" width="76" height="32" rx="3" />
+      </g>
+      <g stroke="#FFFFFF" strokeWidth="4.5" fill="none" strokeLinecap="round">
+        <path d="M -420 390 L 980 390" />
+        <path d="M -420 310 L 980 285" />
+        <path d="M -420 225 L 980 215" />
+        <path d="M 150 -120 L 150 1050" />
+        <path d="M 305 -120 L 305 1050" />
+        <path d="M 445 -120 L 445 1050" />
+        <path d="M 600 -120 L 600 1050" />
+      </g>
+      <g stroke="#DFD8C8" strokeWidth="1" fill="none">
+        <path d="M -420 390 L 980 390" />
+        <path d="M -420 310 L 980 285" />
+        <path d="M -420 225 L 980 215" />
+        <path d="M 150 -120 L 150 1050" />
+        <path d="M 305 -120 L 305 1050" />
+        <path d="M 445 -120 L 445 1050" />
+        <path d="M 600 -120 L 600 1050" />
+      </g>
+      <g
+        fontFamily="Plus Jakarta Sans, sans-serif"
+        fontSize="10.5"
+        fill="#7D7B72"
+        fontWeight="600"
+        letterSpacing="0.06em"
+      >
+        <text x="188" y="198" fill="#5D7466">
+          WILLOW PARK
+        </text>
+        <text x="515" y="102" fill="#5D7466">
+          NORTH GARDEN
+        </text>
+        <text x="235" y="408">MAPLE LANE</text>
+        <text x="360" y="208">OAK LANE</text>
+        <text x="515" y="375">CENTRAL AVENUE</text>
+        <text x="615" y="75" fill="#6D868B" fontStyle="italic" fontWeight="500">
+          Quiet River
+        </text>
+      </g>
+      <path
+        d="M 80 390 L 180 360 L 290 265 L 430 235 L 555 180 L 680 140"
+        fill="none"
+        stroke="#B86B35"
+        strokeWidth="2.2"
+        opacity="0.32"
+      />
+      <path
+        d="M 80 390 C 145 390, 175 340, 245 330 L 385 305 C 455 290, 485 235, 555 205 L 680 140"
+        fill="none"
+        stroke="#0F766E"
+        strokeWidth="2.2"
+        opacity="0.32"
+      />
+      <path
+        d="M 80 390 L 220 390 C 310 390, 350 385, 420 355 L 560 285 C 630 245, 650 185, 680 140"
+        fill="none"
+        stroke="#1E3A5F"
+        strokeWidth="2.2"
+        opacity="0.32"
+      />
+      <path
+        d="M 80 390 C 130 390, 150 310, 210 310 L 310 310 C 360 310, 380 220, 440 220 L 540 220 C 590 220, 610 150, 680 140"
+        fill="none"
+        stroke="#FFFFFF"
+        strokeWidth="7"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        opacity="0.92"
+      />
+      <path
+        d="M 80 390 C 130 390, 150 310, 210 310 L 310 310 C 360 310, 380 220, 440 220 L 540 220 C 590 220, 610 150, 680 140"
+        fill="none"
+        stroke="#2C5E4F"
+        strokeWidth="4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className="route-dash"
+      />
+      <g transform="translate(80, 390)">
+        <circle r="13" fill="#2C5E4F" opacity="0.18" />
+        <circle r="7.5" fill="#FCFBF8" stroke="#2C5E4F" strokeWidth="3" />
+      </g>
+      <g transform="translate(46, 356)">
+        <rect x="4" y="-12" width="54" height="19" rx="9.5" fill="#FCFBF8" stroke="#D4CCBC" strokeWidth="1" />
+        <text x="31" y="1" textAnchor="middle" fontSize="10" fontWeight="600" fill="#252726">
+          Start
+        </text>
+      </g>
+      <g transform="translate(680, 140)">
+        <circle r="14" fill="#252726" opacity="0.14" />
+        <circle r="8.5" fill="#252726" stroke="#FCFBF8" strokeWidth="2.5" />
+      </g>
+      <g transform="translate(636, 114)">
+        <rect x="0" y="-12" width="88" height="19" rx="9.5" fill="#FCFBF8" stroke="#D4CCBC" strokeWidth="1" />
+        <text x="44" y="1" textAnchor="middle" fontSize="10" fontWeight="600" fill="#252726">
+          Metro Gate 1
+        </text>
+      </g>
+    </svg>
+
+    <div className="landing-map-livebar">
+      <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+        <span
+          style={{
+            width: 8,
+            height: 8,
+            borderRadius: 999,
+            background: "var(--accent-terracotta)",
+            flexShrink: 0,
+          }}
+        />
+        <span
+          style={{
+            fontSize: 11,
+            fontWeight: 500,
+            color: "var(--text-primary)",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+          }}
+        >
+          {liveTitle}
+        </span>
+      </div>
+      <span style={{ fontSize: 10.5, fontWeight: 600, color: "var(--accent-sage)", flexShrink: 0 }}>
+        Live preview
+      </span>
+    </div>
+  </div>
+);
 
 export const LandingPage: React.FC = () => {
-  const [hookState, setHookState] = useState<HeroHookState>("path_rakshak");
-  const hero = HERO_PILOT_SNAPSHOT[hookState];
+  const navigate = useNavigate();
+  const { setCityId } = useApp();
 
-  const liveMapHref =
-    hookState === "culvert_repaired"
-      ? `/console?mode=combined&cut=${HERO_CUT_PCT}&repair=${HERO_REPAIR_ID}`
-      : `/console?mode=combined&cut=${HERO_CUT_PCT}`;
+  const selectedCity = "bengaluru" as const;
+  const cfg = CITY_ENTRY[selectedCity];
 
-  const svgAriaLabel =
-    hookState === "naive_gps"
-      ? "Interactive flood map showing Normal GPS routing into a flooded underpass, leaving 3 of 6 neighborhoods cut off and a 36 minute hospital trip."
-      : hookState === "path_rakshak"
-        ? "Interactive flood map showing Path Rakshak routing over a lit, step-free high-ground bridge and bus link, reaching 5 of 6 neighborhoods in 25 minutes."
-        : "Interactive flood map showing 1 reopened culvert connecting all 6 of 6 neighborhoods to the hospital in 19 minutes.";
+  const [origin, setOrigin] = useState(cfg.origin);
+  const [destination, setDestination] = useState(cfg.destination);
+  const [snapshotOpen, setSnapshotOpen] = useState(false);
+  const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobilePreviewOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const handleOpenConsole = (e: React.FormEvent) => {
+    e.preventDefault();
+    setCityId(selectedCity as CityId);
+    navigate(
+      `/console?city=bengaluru&from=${encodeURIComponent(origin.trim() || cfg.origin)}&to=${encodeURIComponent(
+        destination.trim() || cfg.destination
+      )}`
+    );
+  };
+
+  const handleSwap = () => {
+    setOrigin(destination);
+    setDestination(origin);
+  };
+
+  const renderCardBody = (compact = false) => (
+    <section className="landing-card" aria-label="Trip planner">
+      <div
+        className="landing-header"
+        style={compact ? { padding: "18px 14px 12px" } : undefined}
+      >
+        <h1
+          className="drop-title"
+          style={compact ? { fontSize: "1.75rem" } : undefined}
+        >
+          Path <span>Rakshak</span>
+        </h1>
+        <h2
+          className="serif-title"
+          style={{
+            fontSize: compact ? "1.25rem" : "clamp(1.5rem, 3vw, 1.9rem)",
+            fontWeight: 500,
+            letterSpacing: "-0.02em",
+            margin: "2px 0 0",
+            color: "var(--text-primary)",
+          }}
+        >
+          Your safe way home
+        </h2>
+        <p className="landing-subtitle">
+          A calm, uncluttered planner built for everyday walks and evening commutes.
+        </p>
+        <div className="landing-badges">
+          <span className="landing-city-badge">
+            <span
+              style={{
+                width: 6,
+                height: 6,
+                borderRadius: 999,
+                background: "var(--accent-sage)",
+              }}
+            />
+            {compact
+              ? `${cfg.label} · ${cfg.totalCorridors.toLocaleString()} corridors`
+              : cfg.badge}
+          </span>
+          {!compact && <span className="landing-sim-badge">SIMULATED Overlays · 0B PII</span>}
+        </div>
+      </div>
+
+      <div
+        className="landing-body"
+        style={compact ? { padding: "12px 12px 14px", gap: 10 } : undefined}
+      >
+        <EntryPreviewMap liveTitle={cfg.livePreviewTitle} compact={compact} />
+
+        <form onSubmit={handleOpenConsole}>
+          <div className="landing-input-well">
+            <div className="landing-input-row">
+              <span
+                aria-hidden="true"
+                style={{
+                  width: 10,
+                  height: 10,
+                  borderRadius: 999,
+                  border: "2.5px solid var(--accent-sage)",
+                  background: "var(--bg-ambient)",
+                  flexShrink: 0,
+                }}
+              />
+              <input
+                type="text"
+                value={origin}
+                onChange={(e) => setOrigin(e.target.value)}
+                maxLength={80}
+                aria-label="Starting spot"
+                placeholder="Starting spot"
+              />
+            </div>
+            <div className="landing-input-row">
+              <span
+                aria-hidden="true"
+                style={{
+                  width: 10,
+                  height: 10,
+                  borderRadius: 999,
+                  background: "var(--text-primary)",
+                  flexShrink: 0,
+                }}
+              />
+              <input
+                type="text"
+                value={destination}
+                onChange={(e) => setDestination(e.target.value)}
+                maxLength={80}
+                aria-label="Destination"
+                placeholder="Where are you headed?"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={handleSwap}
+              className="landing-swap-btn"
+              aria-label="Swap start and destination"
+              title="Swap start and destination"
+            >
+              <ArrowUpDown size={13} />
+            </button>
+          </div>
+
+          <div className="landing-chips" aria-label="Suggested routes">
+            {cfg.presets.map((p) => (
+              <button
+                key={p.label}
+                type="button"
+                className="landing-chip"
+                onClick={() => {
+                  setOrigin(p.origin);
+                  setDestination(p.destination);
+                }}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+
+          <button type="submit" className="landing-cta">
+            <span>Show Routes &amp; Directions</span>
+            <ArrowRight size={15} />
+          </button>
+        </form>
+
+        <div className="landing-snapshot">
+          <button
+            type="button"
+            className="landing-snapshot-toggle"
+            aria-expanded={snapshotOpen}
+            onClick={() => setSnapshotOpen((v) => !v)}
+          >
+            <span>Verified Dataset Snapshot · {cfg.label}</span>
+            <ChevronDown
+              size={14}
+              style={{
+                color: "var(--text-secondary)",
+                transform: snapshotOpen ? "rotate(180deg)" : "none",
+                transition: "transform 150ms ease",
+              }}
+            />
+          </button>
+
+          {snapshotOpen && (
+            <div className="landing-snapshot-body">
+              <div className="landing-stat-grid">
+                <div className="landing-stat-cell">
+                  <div style={{ fontWeight: 700, fontSize: 13 }}>{cfg.totalWards}</div>
+                  <div style={{ fontSize: 9.5, color: "var(--text-secondary)" }}>Wards</div>
+                </div>
+                <div className="landing-stat-cell">
+                  <div style={{ fontWeight: 700, fontSize: 13 }}>
+                    {cfg.totalCorridors.toLocaleString()}
+                  </div>
+                  <div style={{ fontSize: 9.5, color: "var(--text-secondary)" }}>Corridors</div>
+                </div>
+                <div className="landing-stat-cell">
+                  <div style={{ fontWeight: 700, fontSize: 13 }}>{cfg.totalPois}</div>
+                  <div style={{ fontSize: 9.5, color: "var(--text-secondary)" }}>POIs</div>
+                </div>
+              </div>
+
+              <div className="landing-snapshot-card">
+                <div>
+                  <strong style={{ color: "var(--text-primary)" }}>BBox:</strong>{" "}
+                  <span className="mono">{cfg.bbox}</span> ·{" "}
+                  <strong style={{ color: "var(--text-primary)" }}>gz:</strong> {cfg.gzSize}
+                </div>
+                <div>
+                  <strong style={{ color: "var(--text-primary)" }}>Lit source:</strong>{" "}
+                  {cfg.litSummary}
+                </div>
+                <div>
+                  <strong style={{ color: "var(--text-primary)" }}>Step source:</strong>{" "}
+                  {cfg.stepSummary}
+                </div>
+                <div>
+                  <strong style={{ color: "var(--text-primary)" }}>Flood physics:</strong>{" "}
+                  {cfg.floodSummary}
+                </div>
+                <div>
+                  <strong style={{ color: "var(--text-primary)" }}>5-of-5 Gate:</strong>{" "}
+                  <span className="mono" style={{ color: "var(--accent-terracotta)" }}>
+                    {cfg.gateId}
+                  </span>{" "}
+                  ({cfg.gateTag})
+                </div>
+              </div>
+
+              <div>
+                <div
+                  style={{
+                    fontSize: 9.5,
+                    fontWeight: 700,
+                    textTransform: "uppercase",
+                    letterSpacing: "0.05em",
+                    color: "var(--text-secondary)",
+                    marginBottom: 6,
+                  }}
+                >
+                  Verified ER Hospitals (tap to set destination)
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                  {cfg.hospitals.map((h) => (
+                    <button
+                      key={h.name}
+                      type="button"
+                      className="landing-hospital-btn"
+                      onClick={() => setDestination(h.name)}
+                    >
+                      {h.name} · ER {h.erCap}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
 
   return (
-    <div
-      style={{
-        minHeight: "100vh",
-        background:
-          "radial-gradient(circle at 50% 0%, #fffcec 0%, var(--bg-canvas) 62%)",
-      }}
-    >
-      <header className="topbar">
-        <div className="topbar-left">
-          <div
-            style={{
-              width: 30,
-              height: 30,
-              borderRadius: 8,
-              background: "var(--accent-sage)",
-              display: "grid",
-              placeItems: "center",
-              color: "#fff",
-            }}
-            aria-hidden="true"
-          >
-            <Shield size={16} />
+    <div className="landing-shell">
+      <div className="landing-wash" aria-hidden="true" />
+
+      <header className="landing-topbar">
+        <div className="landing-topbar-inner">
+          <Link to="/" className="landing-brand" aria-label="Path Rakshak home">
+            <span className="landing-brand-mark" aria-hidden="true">
+              <Shield size={16} />
+            </span>
+            <div>
+              <div className="serif-title" style={{ fontWeight: 500, fontSize: 18, lineHeight: 1.15 }}>
+                Path Rakshak
+              </div>
+              <div className="landing-brand-sub">
+                Everyday safe walking &amp; resilience · 0B PII
+              </div>
+            </div>
+          </Link>
+
+          <div className="landing-actions">
+            <div className="landing-city-toggle" role="status" aria-label="Active city">
+              <span className="landing-city-btn active">Bengaluru</span>
+            </div>
+
+            <Link to="/benchmarks" className="landing-top-btn sage">
+              <Database size={13} />
+              <span>Data &amp; API</span>
+            </Link>
+
+            <button
+              type="button"
+              className="landing-top-btn"
+              onClick={() => setMobilePreviewOpen(true)}
+            >
+              <Smartphone size={14} />
+              <span>Mobile Preview</span>
+            </button>
           </div>
-          <span className="serif-title" style={{ fontWeight: 600, fontSize: 17 }}>
-            Path Rakshak
-          </span>
-        </div>
-        <div className="topbar-right">
-          <Link
-            to="/benchmarks"
-            className="btn"
-            style={{ textDecoration: "none", borderRadius: 999 }}
-          >
-            Proof
-          </Link>
-          <Link
-            to="/console"
-            className="btn btn-ink"
-            style={{ textDecoration: "none", borderRadius: 999 }}
-          >
-            Open Map <ArrowRight size={14} />
-          </Link>
         </div>
       </header>
 
-      <main style={{ maxWidth: 960, margin: "0 auto", padding: "28px 18px 48px" }}>
-        <section
-          className="card"
-          aria-label="5-second flood routing comparison"
-          style={{
-            maxWidth: 720,
-            margin: "0 auto",
-            padding: 0,
-            borderRadius: 28,
-            overflow: "hidden",
-            boxShadow: "0 14px 40px rgba(37, 39, 38, 0.08)",
-          }}
-        >
-          <div
-            style={{
-              padding: "24px 24px 16px",
-              textAlign: "center",
-              borderBottom: "1px solid var(--border-subtle)",
-              overflow: "hidden",
-            }}
-          >
-            <h1 className="drop-title">
-              Path <span>Rakshak</span>
-            </h1>
-            <h2 className="serif-title" style={{ fontSize: 26, fontWeight: 500, margin: "2px 0 6px" }}>
-              Your safe way home
-            </h2>
-            <p style={{ fontSize: 14, color: "var(--text-secondary)", margin: 0 }}>
-              Warm, offline-first routes around floods, dark lanes, and stairs — with zero sign-in.
-            </p>
-          </div>
+      <main className="landing-main">{renderCardBody(false)}</main>
 
-          <div style={{ padding: "16px 22px 22px", display: "flex", flexDirection: "column", gap: 14 }}>
-            {/* Tactile Hook Switch + Payoff Chip */}
-            <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 8 }}>
-              <div
-                style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  justifyContent: "center",
-                  gap: 8,
-                  width: "100%",
-                }}
-              >
-                <div
-                  role="group"
-                  aria-label="Compare routing options"
-                  style={{
-                    display: "inline-flex",
-                    padding: 4,
-                    borderRadius: 999,
-                    background: "var(--bg-muted)",
-                    border: "1px solid var(--border-strong)",
-                    gap: 4,
-                  }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => setHookState("naive_gps")}
-                    aria-pressed={hookState === "naive_gps"}
-                    className={hookState === "naive_gps" ? "btn btn-primary" : "btn"}
-                    style={{
-                      borderRadius: 999,
-                      borderColor: "transparent",
-                      backgroundColor: hookState === "naive_gps" ? undefined : "transparent",
-                      color: hookState === "naive_gps" ? undefined : "var(--text-primary)",
-                      fontSize: 13,
-                      padding: "6px 14px",
-                    }}
-                  >
-                    Normal GPS
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setHookState("path_rakshak")}
-                    aria-pressed={hookState === "path_rakshak"}
-                    className={hookState === "path_rakshak" ? "btn btn-primary" : "btn"}
-                    style={{
-                      borderRadius: 999,
-                      borderColor: "transparent",
-                      backgroundColor: hookState === "path_rakshak" ? undefined : "transparent",
-                      color: hookState === "path_rakshak" ? undefined : "var(--text-primary)",
-                      fontSize: 13,
-                      padding: "6px 14px",
-                    }}
-                  >
-                    Path Rakshak
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    setHookState(
-                      hookState === "culvert_repaired" ? "path_rakshak" : "culvert_repaired"
-                    )
-                  }
-                  aria-pressed={hookState === "culvert_repaired"}
-                  className={hookState === "culvert_repaired" ? "btn btn-primary" : "btn"}
-                  style={{
-                    borderRadius: 999,
-                    fontSize: 13,
-                    padding: "6px 14px",
-                    borderColor:
-                      hookState === "culvert_repaired" ? undefined : "var(--border-strong)",
-                  }}
-                >
-                  <Wrench size={14} aria-hidden="true" />
-                  Fix 1 culvert → 6 of 6 (100%)
-                </button>
-              </div>
-
-              <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                Example: 6-ward flood · 45% roads closed · simulated
-              </div>
-            </div>
-
-            {/* Interactive SVG Map */}
-            <div
-              style={{
-                borderRadius: 18,
-                overflow: "hidden",
-                border: "1px solid var(--border-strong)",
-                background: "#f4f0e6",
-                position: "relative",
-              }}
-            >
-              <svg
-                viewBox="0 0 640 220"
-                preserveAspectRatio="xMidYMid slice"
-                role="img"
-                aria-label={svgAriaLabel}
-                style={{ width: "100%", height: "auto", minHeight: 200, display: "block" }}
-              >
-                {/* Warm Map Ground + Park + Flood River */}
-                <rect width="640" height="220" fill="#f4f0e6" />
-                <path d="M 110 42 Q 190 12 250 64 Q 230 118 145 110 Z" fill="#dde6dc" />
-                <path d="M 435 16 Q 520 8 560 66 Q 500 100 442 74 Z" fill="#dde6dc" />
-                <path
-                  d="M -20 96 C 120 118, 225 66, 365 98 C 485 124, 570 76, 670 98"
-                  fill="none"
-                  stroke="#cfe0e4"
-                  strokeWidth="24"
-                  opacity="0.92"
-                />
-
-                {/* Base Street Grid */}
-                <g stroke="#ffffff" strokeWidth="4" fill="none" opacity="0.92">
-                  <path d="M 20 168 L 620 168" />
-                  <path d="M 20 52 L 620 52" />
-                  <path d="M 120 14 L 120 206" />
-                  <path d="M 300 14 L 300 206" />
-                  <path d="M 475 14 L 475 206" />
-                </g>
-
-                {/* Washed-out Flooded Underpass */}
-                <ellipse cx="300" cy="112" rx="44" ry="20" fill="#f6d8d4" stroke="#9a2c20" strokeWidth="1.5" strokeDasharray="4 3" />
-                <path d="M 300 84 L 300 142" stroke="#9a2c20" strokeWidth="3.5" strokeDasharray="5 4" />
-                <rect x="236" y="133" width="128" height="20" rx="10" fill="#ffffff" fillOpacity="0.94" stroke="#9a2c20" strokeWidth="1" />
-                <text x="300" y="147" textAnchor="middle" fontSize="11.5" fontWeight="700" fill="#9a2c20">
-                  Flooded Underpass
-                </text>
-
-                {/* South-East Culvert Corridor (B4) */}
-                {hookState === "culvert_repaired" ? (
-                  <g>
-                    <path
-                      d="M 475 168 L 548 168 L 548 56"
-                      fill="none"
-                      stroke="#ffffff"
-                      strokeWidth="8.5"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                    <path
-                      d="M 475 168 L 548 168 L 548 56"
-                      fill="none"
-                      stroke="#2c5e4f"
-                      strokeWidth="4.5"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      className="route-dash"
-                    />
-                    <rect x="434" y="176" width="144" height="22" rx="11" fill="#e3ece8" stroke="#2c5e4f" strokeWidth="1.2" />
-                    <text x="506" y="191" textAnchor="middle" fontSize="11.5" fontWeight="700" fill="#2c5e4f">
-                      Culvert Fixed (6/6)
-                    </text>
-                  </g>
-                ) : (
-                  <g>
-                    <path
-                      d="M 475 168 L 548 168"
-                      fill="none"
-                      stroke="#9a2c20"
-                      strokeWidth="3.5"
-                      strokeDasharray="5 4"
-                    />
-                    <text x="514" y="191" textAnchor="middle" fontSize="11.5" fontWeight="600" fill="#9a2c20">
-                      Culvert Blocked
-                    </text>
-                  </g>
-                )}
-
-                {/* Active Route Layer */}
-                {hookState === "naive_gps" ? (
-                  <g>
-                    {/* Normal GPS hits flooded underpass & stalls */}
-                    <path
-                      d="M 96 168 L 285 168 L 296 128"
-                      fill="none"
-                      stroke="#ffffff"
-                      strokeWidth="8"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                    <path
-                      d="M 96 168 L 285 168 L 296 128"
-                      fill="none"
-                      stroke="#b86b35"
-                      strokeWidth="4.5"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      className="route-dash"
-                    />
-                    <circle cx="298" cy="120" r="10" fill="#9a2c20" stroke="#ffffff" strokeWidth="2.5" />
-                    <path d="M 294 116 L 302 124 M 302 116 L 294 124" stroke="#ffffff" strokeWidth="2.2" strokeLinecap="round" />
-                  </g>
-                ) : (
-                  <g>
-                    {/* High-ground Bridge + Bus Link (Lit · Step-Free) */}
-                    <path
-                      d="M 96 168 L 120 168 L 120 52 L 385 52 L 548 52"
-                      fill="none"
-                      stroke="#ffffff"
-                      strokeWidth="8.5"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      opacity="0.96"
-                    />
-                    <path
-                      d="M 96 168 L 120 168 L 120 52 L 385 52 L 548 52"
-                      fill="none"
-                      stroke="#2c5e4f"
-                      strokeWidth="4.5"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      className="route-dash"
-                    />
-                    <rect x="218" y="20" width="166" height="22" rx="11" fill="#e3ece8" stroke="#2c5e4f" strokeWidth="1.2" />
-                    <text x="301" y="35" textAnchor="middle" fontSize="11.5" fontWeight="700" fill="#2c5e4f">
-                      Bridge + Bus · Lit · Step-Free
-                    </text>
-                  </g>
-                )}
-
-                {/* 6 Neighborhood Nodes */}
-                {[
-                  { id: "W1", x: 96, y: 168, cutInNaive: false, cutInPr: false },
-                  { id: "W2", x: 120, y: 52, cutInNaive: false, cutInPr: false },
-                  { id: "W3", x: 300, y: 52, cutInNaive: false, cutInPr: false },
-                  { id: "W5", x: 420, y: 52, cutInNaive: true, cutInPr: false },
-                  { id: "W6", x: 420, y: 168, cutInNaive: true, cutInPr: false },
-                  { id: "W4", x: 548, y: 168, cutInNaive: true, cutInPr: true },
-                ].map((w) => {
-                  const isCut =
-                    hookState === "naive_gps"
-                      ? w.cutInNaive
-                      : hookState === "path_rakshak"
-                        ? w.cutInPr
-                        : false;
-                  return (
-                    <g key={w.id}>
-                      <circle
-                        cx={w.x}
-                        cy={w.y}
-                        r="11"
-                        fill={isCut ? "#f6eae0" : "#fcfbf8"}
-                        stroke={isCut ? "#b86b35" : "#2c5e4f"}
-                        strokeWidth="2.5"
-                      />
-                      <text
-                        x={w.x}
-                        y={w.y + 4}
-                        textAnchor="middle"
-                        fontSize="11"
-                        fontWeight="700"
-                        fill={isCut ? "#9a2c20" : "#252726"}
-                      >
-                        {w.id}
-                      </text>
-                    </g>
-                  );
-                })}
-
-                {/* Hospital ER Marker */}
-                <g>
-                  <circle cx="548" cy="52" r="14" fill="#9a2c20" stroke="#ffffff" strokeWidth="2.5" />
-                  <text x="548" y="57" textAnchor="middle" fontSize="13" fontWeight="800" fill="#ffffff">
-                    H
-                  </text>
-                  <rect x="502" y="14" width="92" height="20" rx="10" fill="#ffffff" fillOpacity="0.94" stroke="#d4ccbc" strokeWidth="1" />
-                  <text x="548" y="28" textAnchor="middle" fontSize="11.5" fontWeight="700" fill="#252726">
-                    Hospital ER
-                  </text>
-                </g>
-              </svg>
-
-              <div
-                style={{
-                  padding: "8px 12px",
-                  borderTop: "1px solid var(--border-subtle)",
-                  background: "rgba(255, 255, 255, 0.94)",
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  flexWrap: "wrap",
-                  gap: 8,
-                  fontSize: 12,
-                }}
-              >
-                <span style={{ fontWeight: 700, color: hookState === "naive_gps" ? "var(--accent-danger)" : "var(--accent-sage)" }}>
-                  {hero.routeBadge}
-                </span>
-                <span className="mono" style={{ color: "var(--text-secondary)" }}>
-                  {hero.accessibleWards} of {hero.totalWards} reach help
-                </span>
-              </div>
-            </div>
-
-            {/* Plain Headline + Exact Subline */}
-            <div style={{ textAlign: "center", padding: "2px 6px" }}>
-              <div
-                aria-live="polite"
-                className="serif-title"
-                style={{
-                  fontSize: 21,
-                  fontWeight: 500,
-                  color: "var(--text-primary)",
-                  lineHeight: 1.25,
-                }}
-              >
-                {hero.headline}
-              </div>
-              <div
-                className="mono tabular"
-                style={{
-                  fontSize: 12,
-                  color: "var(--text-muted)",
-                  marginTop: 4,
-                }}
-              >
-                {hero.exactSubline}
-              </div>
-            </div>
-
-            {/* Zero Fake Inputs — Direct Action Row */}
-            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              <Link
-                to={liveMapHref}
-                className="btn btn-ink"
-                style={{
-                  width: "100%",
-                  textDecoration: "none",
-                  padding: "12px 18px",
-                  borderRadius: 12,
-                  fontSize: 15,
-                }}
-              >
-                Open Live Map <ArrowRight size={16} />
-              </Link>
-
-              <div
-                style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  gap: 8,
-                  justifyContent: "center",
-                }}
-              >
-                <Link
-                  to="/console?city=bengaluru&cut=44.8"
-                  className="btn"
-                  style={{ textDecoration: "none", borderRadius: 999, fontSize: 13 }}
-                >
-                  Try Bengaluru (14,376 roads) <ArrowRight size={13} />
-                </Link>
-                <Link
-                  to="/console?sos=1"
-                  className="btn"
-                  style={{
-                    textDecoration: "none",
-                    borderRadius: 999,
-                    fontSize: 13,
-                    color: "var(--accent-danger)",
-                    borderColor: "#9a2c2044",
-                  }}
-                >
-                  <Siren size={14} /> Nearest Hospital
-                </Link>
-                <Link
-                  to="/reports"
-                  className="btn"
-                  style={{ textDecoration: "none", borderRadius: 999, fontSize: 13 }}
-                >
-                  <ShieldCheck size={14} /> How Fake Reports Are Blocked
-                </Link>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* 4-Card Proof Strip */}
+      {mobilePreviewOpen && (
         <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(195px, 1fr))",
-            gap: 12,
-            marginTop: 26,
+          role="dialog"
+          aria-modal="true"
+          aria-label="Mobile phone preview"
+          className="landing-modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMobilePreviewOpen(false);
           }}
         >
-          <div className="card">
-            <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-muted)" }}>
-              Reach help in flood
-            </div>
-            <div className="tabular" style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>
-              50.0% → 83.3%
-            </div>
-            <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
-              3 of 6 → 5 of 6 (100% with 1 fix)
-            </div>
-          </div>
-          <div className="card">
-            <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-muted)" }}>
-              Bright &amp; step-free
-            </div>
-            <div className="tabular" style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>
-              100% / 100%
-            </div>
-            <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
-              Avoids dark lanes &amp; stairs
-            </div>
-          </div>
-          <div className="card">
-            <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-muted)" }}>
-              Hospital trip
-            </div>
-            <div className="tabular" style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>
-              35.6m → 24.5m
-            </div>
-            <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
-              36 min GPS vs 25 min safe route
-            </div>
-          </div>
-          <div className="card">
-            <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-muted)" }}>
-              Crowd balance
-            </div>
-            <div className="tabular" style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>
-              1.63× → 0.99×
-            </div>
-            <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
-              Bus links keep bridges uncrowded
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
+            <button
+              type="button"
+              className="landing-top-btn"
+              onClick={() => setMobilePreviewOpen(false)}
+            >
+              <X size={14} />
+              <span>Close Phone Preview</span>
+            </button>
+            <div className="landing-phone-frame">
+              <div className="landing-phone-screen">{renderCardBody(true)}</div>
             </div>
           </div>
         </div>
-
-        {/* Active Trust Footer */}
-        <footer style={{ marginTop: 18 }} className="card">
-          <div style={{ fontSize: 14, fontWeight: 700, color: "var(--accent-sage)" }}>
-            No sign-in. No tracking. Never remembers where you walked. · Zero fake certainty.
-          </div>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 8,
-              fontWeight: 700,
-              fontSize: 13,
-              marginTop: 10,
-            }}
-          >
-            <Zap size={15} color="#2c5e4f" aria-hidden="true" />
-            Team Shadow — KIT&apos;s College of Engineering, Kolhapur
-          </div>
-          <p style={{ fontSize: 12, color: "var(--text-secondary)", margin: "6px 0 0" }}>
-            Atharva Awate · Venkatesh Pai · Maahi Kabra · Tanishka Jadhav · INCURSION 2027 · Track 5 · SC-1 · MIT License · 0B PII · SIMULATED overlays labeled explicitly
-          </p>
-        </footer>
-      </main>
+      )}
     </div>
   );
 };
