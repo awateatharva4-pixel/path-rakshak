@@ -42,9 +42,17 @@ BUS_MAX_ENDPOINT_DIST_M = 500.0
 METRO_MAX_ENDPOINT_DIST_M = 250.0
 SHAPE_STUB_BRIDGE_MIN_M = 30.0
 ACCESS_SNAP_MIN_LEN_M = 150.0
+ACCESS_SNAP_MAX_EP_M = 120.0
+ACCESS_SNAP_MAX_DETOUR = 3.0
+RIDE_FALLBACK_MAX_EP_M = 120.0
+RIDE_FALLBACK_MAX_DETOUR = 2.5
 DETOUR_RATIO_MIN = 0.85
 DETOUR_RATIO_MAX = 2.5
-DP_EPS_DEG = 0.00012  # ~13 m tolerance, matching crisp road curves without payload bloat
+DP_EPS_DEG = 0.00012  # ~13 m tolerance on already-curved links without payload bloat
+DP_EPS_FINE_DEG = 0.000072  # ~8 m tolerance for previously-2pt spans & >150 m OSM access chords
+
+OSM_NON_WALK_HIGHWAYS = frozenset({"motorway", "motorway_link"})
+OSM_NON_DRIVE_HIGHWAYS = frozenset({"footway", "steps", "path", "pedestrian"})
 
 
 def sha256_file(path: Path) -> str:
@@ -272,6 +280,147 @@ def find_nearest_road_node(
     return best_n
 
 
+def build_osm_tile_graph(
+    raw_dir: Path,
+) -> tuple[
+    dict[int, tuple[float, float]],
+    dict[tuple[int, int], list[int]],
+    dict[int, list[tuple[int, float, bool]]],
+] | None:
+    """Build a deduplicated walkable+drivable graph from cached osm_roads_*.json tiles."""
+    tile_files = sorted(raw_dir.glob("osm_roads_*.json"))
+    if not tile_files:
+        return None
+    osm_nodes: dict[int, tuple[float, float]] = {}
+    seen_ways: set[int] = set()
+    adj: dict[int, list[tuple[int, float, bool]]] = defaultdict(list)
+    seen_edges: dict[tuple[int, int], bool] = {}
+
+    for tf in tile_files:
+        data = json.loads(tf.read_text(encoding="utf-8"))
+        elems = data.get("elements") or []
+        for el in elems:
+            if el.get("type") == "node":
+                nid = int(el["id"])
+                if nid not in osm_nodes:
+                    osm_nodes[nid] = (float(el["lon"]), float(el["lat"]))
+        for el in elems:
+            if el.get("type") != "way":
+                continue
+            wid = int(el["id"])
+            if wid in seen_ways:
+                continue
+            seen_ways.add(wid)
+            hw = str((el.get("tags") or {}).get("highway") or "")
+            if not hw:
+                continue
+            walk_ok = hw not in OSM_NON_WALK_HIGHWAYS
+            drive_ok = hw not in OSM_NON_DRIVE_HIGHWAYS
+            if not walk_ok and not drive_ok:
+                continue
+            nds = el.get("nodes") or []
+            for i in range(len(nds) - 1):
+                a, b = int(nds[i]), int(nds[i + 1])
+                if a == b or a not in osm_nodes or b not in osm_nodes:
+                    continue
+                key = (a, b) if a < b else (b, a)
+                if key in seen_edges:
+                    if drive_ok and not seen_edges[key]:
+                        seen_edges[key] = True
+                    continue
+                seen_edges[key] = drive_ok
+                w = max(dist_m(osm_nodes[a], osm_nodes[b]), 0.1)
+                adj[a].append((b, w, drive_ok))
+                adj[b].append((a, w, drive_ok))
+
+    grid: dict[tuple[int, int], list[int]] = defaultdict(list)
+    for nid in adj:
+        lon, lat = osm_nodes[nid]
+        grid[(int(math.floor(lon * 1000)), int(math.floor(lat * 1000)))].append(nid)
+    return osm_nodes, grid, adj
+
+
+def find_nearest_osm_node(
+    pt: tuple[float, float],
+    osm_nodes: dict[int, tuple[float, float]],
+    grid: dict[tuple[int, int], list[int]],
+    max_dist_m: float,
+) -> tuple[int, float] | None:
+    gx, gy = int(math.floor(pt[0] * 1000)), int(math.floor(pt[1] * 1000))
+    cell_span = max(1, int(math.ceil(max_dist_m / 100.0)))
+    best_nid = -1
+    best_d = max_dist_m + 1e-6
+    for dx in range(-cell_span, cell_span + 1):
+        for dy in range(-cell_span, cell_span + 1):
+            for nid in grid.get((gx + dx, gy + dy), ()):
+                d = dist_m(osm_nodes[nid], pt)
+                if d < best_d:
+                    best_d = d
+                    best_nid = nid
+    if best_nid == -1 or best_d > max_dist_m:
+        return None
+    return best_nid, best_d
+
+
+def astar_osm_coords(
+    p_start: tuple[float, float],
+    p_end: tuple[float, float],
+    osm_nodes: dict[int, tuple[float, float]],
+    grid: dict[tuple[int, int], list[int]],
+    adj: dict[int, list[tuple[int, float, bool]]],
+    max_ep_m: float,
+    max_detour: float,
+    drive_only: bool = False,
+) -> tuple[list[tuple[float, float]], float, float, float] | None:
+    """Return (coords, snap_u_m, snap_v_m, detour_ratio) or None if gates fail."""
+    straight = max(dist_m(p_start, p_end), 1.0)
+    max_total = straight * max_detour
+    su = find_nearest_osm_node(p_start, osm_nodes, grid, max_ep_m)
+    sv = find_nearest_osm_node(p_end, osm_nodes, grid, max_ep_m)
+    if su is None or sv is None:
+        return None
+    src, du = su
+    dst, dv = sv
+    if src == dst or du + dv > max_total:
+        return None
+    max_path_budget = max_total - du - dv
+    dst_pt = osm_nodes[dst]
+    g_score: dict[int, float] = {src: 0.0}
+    prev: dict[int, int] = {}
+    pq: list[tuple[float, float, int]] = [(dist_m(osm_nodes[src], dst_pt), 0.0, src)]
+    found = False
+    while pq:
+        f, g, u = heapq.heappop(pq)
+        if u == dst:
+            found = True
+            break
+        if g > g_score.get(u, math.inf) or f > max_path_budget:
+            continue
+        for v, w, drive_ok in adj.get(u, ()):
+            if drive_only and not drive_ok:
+                continue
+            ng = g + w
+            if ng <= max_path_budget and ng < g_score.get(v, math.inf):
+                g_score[v] = ng
+                prev[v] = u
+                heapq.heappush(pq, (ng + dist_m(osm_nodes[v], dst_pt), ng, v))
+    if not found:
+        return None
+    seq: list[int] = []
+    cur = dst
+    while cur != src:
+        seq.append(cur)
+        cur = prev[cur]
+    seq.append(src)
+    seq.reverse()
+    coords = [p_start] + [osm_nodes[n] for n in seq] + [p_end]
+    path_len = g_score[dst]
+    ratio = (path_len + du + dv) / straight
+    if ratio > max_detour:
+        return None
+    return coords, du, dv, ratio
+
+
 def snap_city(city_dir: Path, raw_dir: Path, dry_run: bool = False) -> dict[str, Any]:
     csr_path = city_dir / "city_csr.bin"
     db_path = city_dir / "city_graph.sqlite"
@@ -330,6 +479,13 @@ def snap_city(city_dir: Path, raw_dir: Path, dry_run: bool = False) -> dict[str,
     bmtc_l2s, bmtc_shapes = load_gtfs_shapes(raw_dir / "bmtc_bus.zip", needed_bus_labels)
     metro_l2s, metro_shapes = load_gtfs_shapes(raw_dir / "namma_metro.zip", needed_metro_labels)
     print(f"Loaded {len(bmtc_shapes)} BMTC shapes, {len(metro_shapes)} Metro shapes.")
+    osm_graph = build_osm_tile_graph(raw_dir)
+    if osm_graph is not None:
+        osm_nodes, osm_grid, osm_adj = osm_graph
+        print(f"Loaded OSM tile graph: {len(osm_adj)} nodes.")
+    else:
+        osm_nodes, osm_grid, osm_adj = {}, {}, {}
+        print("No osm_roads_*.json tiles found; using SQLite road fallback only.")
 
     def road_node_for(nidx: int, pt: tuple[float, float]) -> int:
         if nidx in node_to_road:
@@ -409,7 +565,27 @@ def snap_city(city_dir: Path, raw_dir: Path, dry_run: bool = False) -> dict[str,
                 rn_u = road_node_for(sn, p_start)
                 rn_v = road_node_for(vn, p_end)
                 rpath = dijkstra_road_coords(rn_u, rn_v, road_adj, cor_geom)
-                if rpath:
+                if rpath and len(rpath) > 2 and cid != "GTFS_RIDE_51":
+                    snapped = [p_start] + rpath + [p_end]
+                    src_tag = "bus_road_fallback"
+                elif osm_adj:
+                    ores = astar_osm_coords(
+                        p_start,
+                        p_end,
+                        osm_nodes,
+                        osm_grid,
+                        osm_adj,
+                        max_ep_m=RIDE_FALLBACK_MAX_EP_M,
+                        max_detour=RIDE_FALLBACK_MAX_DETOUR,
+                        drive_only=True,
+                    )
+                    if ores is not None:
+                        snapped = ores[0]
+                        src_tag = "bus_osm_fallback"
+                    elif rpath:
+                        snapped = [p_start] + rpath + [p_end]
+                        src_tag = "bus_road_fallback"
+                elif rpath:
                     snapped = [p_start] + rpath + [p_end]
                     src_tag = "bus_road_fallback"
 
@@ -443,19 +619,43 @@ def snap_city(city_dir: Path, raw_dir: Path, dry_run: bool = False) -> dict[str,
             and straight > ACCESS_SNAP_MIN_LEN_M
             and vn is not None
         ):
-            rn_u = road_node_for(sn, p_start)
-            rn_v = road_node_for(vn, p_end)
-            rpath = dijkstra_road_coords(rn_u, rn_v, road_adj, cor_geom)
-            if rpath and polyline_len_m(rpath) <= straight * 3.0:
-                snapped = [p_start] + rpath + [p_end]
-                src_tag = "access_road_snapped"
+            if osm_adj:
+                ores = astar_osm_coords(
+                    p_start,
+                    p_end,
+                    osm_nodes,
+                    osm_grid,
+                    osm_adj,
+                    max_ep_m=ACCESS_SNAP_MAX_EP_M,
+                    max_detour=ACCESS_SNAP_MAX_DETOUR,
+                    drive_only=False,
+                )
+                if ores is not None:
+                    snapped = ores[0]
+                    src_tag = "access_osm_snapped"
+                else:
+                    src_tag = "access_kept_straight_barrier"
+            else:
+                rn_u = road_node_for(sn, p_start)
+                rn_v = road_node_for(vn, p_end)
+                rpath = dijkstra_road_coords(rn_u, rn_v, road_adj, cor_geom)
+                if rpath and polyline_len_m(rpath) <= straight * ACCESS_SNAP_MAX_DETOUR:
+                    snapped = [p_start] + rpath + [p_end]
+                    src_tag = "access_road_snapped"
+                else:
+                    src_tag = "access_kept_straight_barrier"
 
         if snapped is not None:
             dedup_raw: list[tuple[float, float]] = []
             for pt in snapped:
                 if not dedup_raw or dist_m(dedup_raw[-1], pt) > 0.5:
                     dedup_raw.append(pt)
-            simp = simplify_dp(dedup_raw, eps=DP_EPS_DEG)
+            simp_eps = (
+                DP_EPS_FINE_DEG
+                if (len(raw_pts) <= 2 or src_tag in ("access_osm_snapped", "bus_osm_fallback"))
+                else DP_EPS_DEG
+            )
+            simp = simplify_dp(dedup_raw, eps=simp_eps)
             simp[0] = p_start
             simp[-1] = p_end
             rounded = dedupe_and_round(simp)

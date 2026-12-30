@@ -248,6 +248,8 @@ const CLEARABLE_SOURCES = [
   "ward-labels",
   "pilot-context",
   "active-route",
+  "active-route-modes",
+  "active-route-stops",
   "naive-route",
   "disrupted-edges",
   "route-pins",
@@ -260,6 +262,189 @@ function clearAllMapSources(map: maplibregl.Map): void {
     const src = map.getSource(id) as maplibregl.GeoJSONSource | undefined;
     src?.setData(EMPTY_FC);
   }
+}
+
+type TransitKind = "bus" | "metro_p" | "metro_g" | "metro_y" | "metro_pk" | "walk";
+
+function isTransitWalkId(corridorId: string): boolean {
+  return (
+    corridorId.startsWith("GTFS_ACCESS_") ||
+    corridorId.startsWith("OSM_BUS_STOP_") ||
+    corridorId.startsWith("GTFS_XFER_")
+  );
+}
+
+function classifyTransitKind(
+  corridorId: string,
+  displayName?: string,
+  mode?: string
+): TransitKind {
+  if (mode === "gtfs_board" || mode === "gtfs_alight" || isTransitWalkId(corridorId)) {
+    return "walk";
+  }
+  const dn = displayName ?? "";
+  if (dn.startsWith("Metro Link:")) {
+    const code = dn.slice("Metro Link:".length).trim();
+    if (code === "P") return "metro_p";
+    if (code === "G") return "metro_g";
+    if (code === "Y") return "metro_y";
+    if (code === "Pk") return "metro_pk";
+  }
+  return "bus";
+}
+
+function buildTransitLineColorExpr(isDusk: boolean): maplibregl.ExpressionSpecification {
+  return [
+    "match",
+    ["get", "transit_kind"],
+    "metro_p",
+    isDusk ? "#c084fc" : "#92278E",
+    "metro_g",
+    isDusk ? "#4CAF47" : "#237a2b",
+    "metro_y",
+    "#E2B100",
+    "metro_pk",
+    "#E4317F",
+    "walk",
+    isDusk ? "#cbd5e1" : "#475569",
+    isDusk ? "#38bdf8" : "#006fc4",
+  ];
+}
+
+function buildBgMetroColorExpr(isDusk: boolean): maplibregl.ExpressionSpecification {
+  return [
+    "match",
+    ["get", "name"],
+    "Metro Link: P",
+    isDusk ? "#c084fc" : "#92278E",
+    "Metro Link: G",
+    isDusk ? "#4CAF47" : "#237a2b",
+    "Metro Link: Y",
+    "#E2B100",
+    "Metro Link: Pk",
+    "#E4317F",
+    isDusk ? "#c084fc" : "#92278E",
+  ];
+}
+
+function buildBgBusColorExpr(isDusk: boolean): maplibregl.ExpressionSpecification {
+  return [
+    "case",
+    [
+      "any",
+      ["==", ["slice", ["get", "id"], 0, 12], "GTFS_ACCESS_"],
+      ["==", ["slice", ["get", "id"], 0, 13], "OSM_BUS_STOP_"],
+      ["==", ["slice", ["get", "id"], 0, 10], "GTFS_XFER_"],
+    ],
+    isDusk ? "#94a3b8" : "#64748b",
+    isDusk ? "#38bdf8" : "#006fc4",
+  ];
+}
+
+const BG_BUS_FILTER: maplibregl.FilterSpecification = [
+  "all",
+  ["==", ["get", "mode"], "bus"],
+  ["!=", ["slice", ["get", "name"], 0, 11], "Metro Link:"],
+];
+
+const BG_METRO_FILTER: maplibregl.FilterSpecification = [
+  "all",
+  ["==", ["get", "mode"], "bus"],
+  ["==", ["slice", ["get", "name"], 0, 11], "Metro Link:"],
+];
+
+function sharedEndpoint(
+  a: GeoJSON.Position,
+  b: GeoJSON.Position
+): GeoJSON.Position | null {
+  return haversineMeters([a[0], a[1]], [b[0], b[1]]) <= 5.0 ? a : null;
+}
+
+function findSharedVertex(
+  prevCoords: GeoJSON.Position[],
+  curCoords: GeoJSON.Position[]
+): GeoJSON.Position | null {
+  if (prevCoords.length < 2 || curCoords.length < 2) return null;
+  const pEnds = [prevCoords[0], prevCoords[prevCoords.length - 1]];
+  const cEnds = [curCoords[0], curCoords[curCoords.length - 1]];
+  for (const pa of pEnds) {
+    for (const cb of cEnds) {
+      const hit = sharedEndpoint(pa, cb);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+function isRideStepMode(mode: string): boolean {
+  return mode === "gtfs_ride" || mode === "osm_bus";
+}
+
+function buildActiveRouteOverlay(
+  steps: ReadonlyArray<{ corridor_id: string; display_name: string; mode: string }>,
+  corridorCoords: Map<string, GeoJSON.Position[]>
+): { modeFc: GeoJSON.FeatureCollection; stopFc: GeoJSON.FeatureCollection; hasTransit: boolean } {
+  const modeFeatures: GeoJSON.Feature[] = [];
+  const stopFeatures: GeoJSON.Feature[] = [];
+  const seenStops = new Set<string>();
+  let hasTransit = false;
+
+  for (let i = 0; i < steps.length; i++) {
+    const step = steps[i];
+    const coords = corridorCoords.get(step.corridor_id);
+    if (!coords || coords.length < 2) continue;
+
+    if (
+      step.mode === "gtfs_ride" ||
+      step.mode === "osm_bus" ||
+      step.mode === "gtfs_board" ||
+      step.mode === "gtfs_alight" ||
+      isTransitWalkId(step.corridor_id)
+    ) {
+      hasTransit = true;
+      modeFeatures.push({
+        type: "Feature",
+        geometry: { type: "LineString", coordinates: coords },
+        properties: {
+          transit_kind: classifyTransitKind(step.corridor_id, step.display_name, step.mode),
+        },
+      });
+    }
+
+    if (i === 0) continue;
+    const prev = steps[i - 1];
+    const prevCoords = corridorCoords.get(prev.corridor_id);
+    if (!prevCoords) continue;
+
+    const prevRide = isRideStepMode(prev.mode);
+    const curRide = isRideStepMode(step.mode);
+    let dotKind: TransitKind | null = null;
+    if (!prevRide && curRide) {
+      dotKind = classifyTransitKind(step.corridor_id, step.display_name, step.mode);
+    } else if (prevRide && curRide && prev.display_name !== step.display_name) {
+      dotKind = classifyTransitKind(step.corridor_id, step.display_name, step.mode);
+    } else if (prevRide && !curRide) {
+      dotKind = classifyTransitKind(prev.corridor_id, prev.display_name, prev.mode);
+    }
+    if (!dotKind) continue;
+
+    const pt = findSharedVertex(prevCoords, coords);
+    if (!pt) continue;
+    const key = `${pt[0].toFixed(5)},${pt[1].toFixed(5)}`;
+    if (seenStops.has(key)) continue;
+    seenStops.add(key);
+    stopFeatures.push({
+      type: "Feature",
+      geometry: { type: "Point", coordinates: pt },
+      properties: { transit_kind: dotKind },
+    });
+  }
+
+  return {
+    modeFc: { type: "FeatureCollection", features: modeFeatures },
+    stopFc: { type: "FeatureCollection", features: stopFeatures },
+    hasTransit,
+  };
 }
 
 function prefersReducedMotion(): boolean {
@@ -689,6 +874,7 @@ export const MapCanvas: React.FC = () => {
   const mapRef = useRef<maplibregl.Map | null>(null);
   const loadedCityRef = useRef<string | null>(null);
   const loadedGeoJsonRef = useRef<GeoJsonFeatureCollection | null>(null);
+  const corridorCoordsRef = useRef<Map<string, GeoJSON.Position[]>>(new Map());
   const dynamicImagesRef = useRef<Set<string>>(new Set());
   const lastFitKeyRef = useRef<string | null>(null);
   const isDuskRef = useRef<boolean>(isDusk);
@@ -979,16 +1165,29 @@ export const MapCanvas: React.FC = () => {
         });
 
         map.addLayer({
-          id: "corridors-transit",
+          id: "corridors-transit-bus",
           type: "line",
           source: "corridors",
-          filter: ["==", ["get", "mode"], "bus"],
-          layout: { visibility: "none" },
+          filter: BG_BUS_FILTER,
+          layout: { visibility: "none", "line-cap": "round", "line-join": "round" },
           paint: {
-            "line-width": 1.3,
-            "line-color": "#006fc4",
-            "line-dasharray": [3, 4],
-            "line-opacity": 0.24,
+            "line-width": 1.6,
+            "line-color": buildBgBusColorExpr(isDuskRef.current),
+            "line-dasharray": [3, 3],
+            "line-opacity": 0.42,
+          },
+        });
+
+        map.addLayer({
+          id: "corridors-transit-metro",
+          type: "line",
+          source: "corridors",
+          filter: BG_METRO_FILTER,
+          layout: { visibility: "none", "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-width": 2.6,
+            "line-color": buildBgMetroColorExpr(isDuskRef.current),
+            "line-opacity": 0.85,
           },
         });
 
@@ -1021,6 +1220,8 @@ export const MapCanvas: React.FC = () => {
 
         // Tiny separate overlay sources (fast updates)
         map.addSource("active-route", { type: "geojson", data: EMPTY_FC });
+        map.addSource("active-route-modes", { type: "geojson", data: EMPTY_FC });
+        map.addSource("active-route-stops", { type: "geojson", data: EMPTY_FC });
         map.addSource("naive-route", { type: "geojson", data: EMPTY_FC });
         map.addSource("disrupted-edges", { type: "geojson", data: EMPTY_FC });
         map.addSource("route-pins", { type: "geojson", data: EMPTY_FC });
@@ -1071,8 +1272,8 @@ export const MapCanvas: React.FC = () => {
           layout: { "line-cap": "round", "line-join": "round" },
           paint: {
             "line-width": isDuskRef.current ? 10.5 : 9.5,
-            "line-color": isDuskRef.current ? "#34d399" : "#ffffff",
-            "line-opacity": isDuskRef.current ? 0.36 : 0.96,
+            "line-color": isDuskRef.current ? "#0f172a" : "#ffffff",
+            "line-opacity": isDuskRef.current ? 0.65 : 0.96,
           },
         });
 
@@ -1083,7 +1284,64 @@ export const MapCanvas: React.FC = () => {
           layout: { "line-cap": "round", "line-join": "round" },
           paint: {
             "line-width": 5,
-            "line-color": isDuskRef.current ? "#34d399" : "#137a55",
+            "line-color": isDuskRef.current ? "#34d399" : "#0f766e",
+            "line-opacity": 1,
+          },
+        });
+
+        // Multi-mode active-route legs (non-walk solid over neutral/dark casing)
+        map.addLayer({
+          id: "active-route-modes-casing",
+          type: "line",
+          source: "active-route-modes",
+          filter: ["!=", ["get", "transit_kind"], "walk"],
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-width": 8.0,
+            "line-color": isDuskRef.current
+              ? "#0f172a"
+              : ["match", ["get", "transit_kind"], "metro_y", "#181b1e", "#fcfbf8"],
+            "line-opacity": 0.96,
+          },
+        });
+
+        map.addLayer({
+          id: "active-route-modes-line",
+          type: "line",
+          source: "active-route-modes",
+          filter: ["!=", ["get", "transit_kind"], "walk"],
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-width": 5.2,
+            "line-color": buildTransitLineColorExpr(isDuskRef.current),
+            "line-opacity": 1,
+          },
+        });
+
+        // Walk-access legs masked with opaque map-ground casing (zero green-caterpillar bleed)
+        map.addLayer({
+          id: "active-route-walk-casing",
+          type: "line",
+          source: "active-route-modes",
+          filter: ["==", ["get", "transit_kind"], "walk"],
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-width": 6.4,
+            "line-color": isDuskRef.current ? "#1b2028" : "#f5f1ea",
+            "line-opacity": 1,
+          },
+        });
+
+        map.addLayer({
+          id: "active-route-walk-line",
+          type: "line",
+          source: "active-route-modes",
+          filter: ["==", ["get", "transit_kind"], "walk"],
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-width": 3.4,
+            "line-color": isDuskRef.current ? "#cbd5e1" : "#475569",
+            "line-dasharray": [1.2, 2.0],
             "line-opacity": 1,
           },
         });
@@ -1169,10 +1427,10 @@ export const MapCanvas: React.FC = () => {
           filter: ["==", ["get", "id"], "__none__"],
           paint: {
             "circle-radius": 15,
-            "circle-color": isDuskRef.current ? "#34d399" : "#137a55",
+            "circle-color": isDuskRef.current ? "#34d399" : "#0f766e",
             "circle-opacity": 0.24,
             "circle-stroke-width": 2.5,
-            "circle-stroke-color": isDuskRef.current ? "#34d399" : "#137a55",
+            "circle-stroke-color": isDuskRef.current ? "#34d399" : "#0f766e",
           },
         });
 
@@ -1228,6 +1486,20 @@ export const MapCanvas: React.FC = () => {
           },
         });
 
+        // Board / Transfer / Alight transit stop dots (below A/B pins)
+        map.addLayer({
+          id: "active-route-stops-circle",
+          type: "circle",
+          source: "active-route-stops",
+          paint: {
+            "circle-radius": 5.5,
+            "circle-color": "#ffffff",
+            "circle-stroke-width": 2.8,
+            "circle-stroke-color": buildTransitLineColorExpr(isDuskRef.current),
+            "circle-opacity": 1,
+          },
+        });
+
         // Route A -> B start/end pins
         map.addLayer({
           id: "route-pins-circle",
@@ -1235,7 +1507,7 @@ export const MapCanvas: React.FC = () => {
           source: "route-pins",
           paint: {
             "circle-radius": 10.5,
-            "circle-color": ["match", ["get", "role"], "start", "#137a55", "#b51f24"],
+            "circle-color": ["match", ["get", "role"], "start", "#0f766e", "#b51f24"],
             "circle-stroke-width": 2.5,
             "circle-stroke-color": "#fcfbf8",
           },
@@ -1378,6 +1650,7 @@ export const MapCanvas: React.FC = () => {
       clearDynamicImages(map, dynamicImagesRef.current);
       loadedCityRef.current = null;
       loadedGeoJsonRef.current = null;
+      corridorCoordsRef.current = new Map();
       lastFitKeyRef.current = null;
       return;
     }
@@ -1400,6 +1673,14 @@ export const MapCanvas: React.FC = () => {
     loadedGeoJsonRef.current = null;
 
     const split = splitBaseGeoJson(baseGeoJson);
+    const coordIndex = new Map<string, GeoJSON.Position[]>();
+    for (const feat of split.corridors.features) {
+      if (feat.geometry.type === "LineString") {
+        const cid = String(feat.properties.corridor_id ?? feat.properties.id ?? feat.id ?? "");
+        if (cid) coordIndex.set(cid, feat.geometry.coordinates as GeoJSON.Position[]);
+      }
+    }
+    corridorCoordsRef.current = coordIndex;
 
     corridorsSrc.setData(split.corridors as unknown as GeoJSON.FeatureCollection);
     wardsSrc?.setData(split.wards as unknown as GeoJSON.FeatureCollection);
@@ -1427,12 +1708,16 @@ export const MapCanvas: React.FC = () => {
     if (!map || !mapLoaded) return;
 
     const activeSrc = map.getSource("active-route") as maplibregl.GeoJSONSource | undefined;
+    const activeModesSrc = map.getSource("active-route-modes") as maplibregl.GeoJSONSource | undefined;
+    const activeStopsSrc = map.getSource("active-route-stops") as maplibregl.GeoJSONSource | undefined;
     const naiveSrc = map.getSource("naive-route") as maplibregl.GeoJSONSource | undefined;
     const disruptedSrc = map.getSource("disrupted-edges") as maplibregl.GeoJSONSource | undefined;
     const pinsSrc = map.getSource("route-pins") as maplibregl.GeoJSONSource | undefined;
 
     if (!simulation || simulation.city_id !== loadedCityRef.current) {
       activeSrc?.setData(EMPTY_FC);
+      activeModesSrc?.setData(EMPTY_FC);
+      activeStopsSrc?.setData(EMPTY_FC);
       naiveSrc?.setData(EMPTY_FC);
       disruptedSrc?.setData(EMPTY_FC);
       pinsSrc?.setData(EMPTY_FC);
@@ -1462,6 +1747,12 @@ export const MapCanvas: React.FC = () => {
 
     const activeFc = (simulation.routes_geojson ?? EMPTY_FC) as unknown as GeoJSON.FeatureCollection;
     activeSrc?.setData(activeFc);
+    const transitOverlay = buildActiveRouteOverlay(
+      simulation.itinerary_steps ?? [],
+      corridorCoordsRef.current
+    );
+    activeModesSrc?.setData(transitOverlay.modeFc);
+    activeStopsSrc?.setData(transitOverlay.stopFc);
     naiveSrc?.setData(
       (showNaiveOverlay && simulation.naive_routes_geojson
         ? simulation.naive_routes_geojson
@@ -1585,16 +1876,51 @@ export const MapCanvas: React.FC = () => {
       );
     }
     if (map.getLayer("pois-active-ring")) {
-      map.setPaintProperty("pois-active-ring", "circle-color", isDusk ? "#34d399" : "#137a55");
-      map.setPaintProperty("pois-active-ring", "circle-stroke-color", isDusk ? "#34d399" : "#137a55");
+      map.setPaintProperty("pois-active-ring", "circle-color", isDusk ? "#34d399" : "#0f766e");
+      map.setPaintProperty("pois-active-ring", "circle-stroke-color", isDusk ? "#34d399" : "#0f766e");
     }
     if (map.getLayer("active-route-halo")) {
       map.setPaintProperty("active-route-halo", "line-width", isDusk ? 10.5 : 9.5);
-      map.setPaintProperty("active-route-halo", "line-color", isDusk ? "#34d399" : "#ffffff");
-      map.setPaintProperty("active-route-halo", "line-opacity", isDusk ? 0.36 : 0.96);
+      map.setPaintProperty("active-route-halo", "line-color", isDusk ? "#0f172a" : "#ffffff");
+      map.setPaintProperty("active-route-halo", "line-opacity", isDusk ? 0.65 : 0.96);
     }
     if (map.getLayer("active-route-line")) {
-      map.setPaintProperty("active-route-line", "line-color", isDusk ? "#34d399" : "#137a55");
+      map.setPaintProperty("active-route-line", "line-color", isDusk ? "#34d399" : "#0f766e");
+    }
+    if (map.getLayer("corridors-transit-bus")) {
+      map.setPaintProperty("corridors-transit-bus", "line-color", buildBgBusColorExpr(isDusk));
+    }
+    if (map.getLayer("corridors-transit-metro")) {
+      map.setPaintProperty("corridors-transit-metro", "line-color", buildBgMetroColorExpr(isDusk));
+    }
+    if (map.getLayer("active-route-modes-casing")) {
+      map.setPaintProperty(
+        "active-route-modes-casing",
+        "line-color",
+        isDusk
+          ? "#0f172a"
+          : ["match", ["get", "transit_kind"], "metro_y", "#181b1e", "#fcfbf8"]
+      );
+    }
+    if (map.getLayer("active-route-modes-line")) {
+      map.setPaintProperty(
+        "active-route-modes-line",
+        "line-color",
+        buildTransitLineColorExpr(isDusk)
+      );
+    }
+    if (map.getLayer("active-route-walk-casing")) {
+      map.setPaintProperty("active-route-walk-casing", "line-color", isDusk ? "#1b2028" : "#f5f1ea");
+    }
+    if (map.getLayer("active-route-walk-line")) {
+      map.setPaintProperty("active-route-walk-line", "line-color", isDusk ? "#cbd5e1" : "#475569");
+    }
+    if (map.getLayer("active-route-stops-circle")) {
+      map.setPaintProperty(
+        "active-route-stops-circle",
+        "circle-stroke-color",
+        buildTransitLineColorExpr(isDusk)
+      );
     }
     if (map.getLayer("ward-labels-symbol")) {
       map.setLayoutProperty("ward-labels-symbol", "icon-image", [
@@ -1628,7 +1954,25 @@ export const MapCanvas: React.FC = () => {
       map.setPaintProperty(
         "active-route-halo",
         "line-opacity",
-        loadingSim ? (isDusk ? 0.16 : 0.45) : isDusk ? 0.36 : 0.96
+        loadingSim ? (isDusk ? 0.28 : 0.45) : isDusk ? 0.65 : 0.96
+      );
+    }
+    for (const lid of [
+      "active-route-modes-casing",
+      "active-route-modes-line",
+      "active-route-walk-casing",
+      "active-route-walk-line",
+    ]) {
+      if (map.getLayer(lid)) {
+        map.setPaintProperty(lid, "line-opacity", loadingSim ? 0.5 : 1);
+      }
+    }
+    if (map.getLayer("active-route-stops-circle")) {
+      map.setPaintProperty("active-route-stops-circle", "circle-opacity", loadingSim ? 0.5 : 1);
+      map.setPaintProperty(
+        "active-route-stops-circle",
+        "circle-stroke-opacity",
+        loadingSim ? 0.5 : 1
       );
     }
   }, [mapLoaded, loadingSim, isDusk]);
@@ -1643,7 +1987,8 @@ export const MapCanvas: React.FC = () => {
     const showBgTransit = layers.transit;
     toggle("corridors-unlit", layers.unlit);
     toggle("corridors-stairs", layers.stairs);
-    toggle("corridors-transit", showBgTransit);
+    toggle("corridors-transit-bus", showBgTransit);
+    toggle("corridors-transit-metro", showBgTransit);
     toggle("disrupted-line", layers.disrupted);
     toggle("naive-route-casing", showNaiveOverlay);
     toggle("naive-route-line", showNaiveOverlay);
@@ -1675,11 +2020,18 @@ export const MapCanvas: React.FC = () => {
       );
       map.setPaintProperty("corridors-stairs", "line-opacity", isLargeGraph ? 0.15 : 0.26);
     }
-    if (map.getLayer("corridors-transit")) {
+    if (map.getLayer("corridors-transit-bus")) {
       map.setPaintProperty(
-        "corridors-transit",
+        "corridors-transit-bus",
         "line-opacity",
-        showBgTransit ? (gtfsMode === "road_only" ? 0.1 : 0.24) : 0
+        showBgTransit ? (gtfsMode === "road_only" ? 0.12 : 0.42) : 0
+      );
+    }
+    if (map.getLayer("corridors-transit-metro")) {
+      map.setPaintProperty(
+        "corridors-transit-metro",
+        "line-opacity",
+        showBgTransit ? (gtfsMode === "road_only" ? 0.2 : 0.85) : 0
       );
     }
     if (map.getLayer("corridors-line")) {
@@ -1774,9 +2126,26 @@ export const MapCanvas: React.FC = () => {
       ? "Tip: tap any road to inspect it or report a blockage, or press Reset to clear."
       : "Tip: tap Major Flood to watch roads reroute, or tap any road to inspect it.";
 
-  const safeRouteSwatch = isDusk ? "#34d399" : "#137a55";
+  const safeRouteSwatch = isDusk ? "#34d399" : "#0f766e";
   const naiveRouteSwatch = isDusk ? "#f59e0b" : "#9e4700";
   const blockedSwatch = isDusk ? "#f46b6e" : "#b51f24";
+  const busSwatch = isDusk ? "#38bdf8" : "#006fc4";
+  const metroSwatch = isDusk ? "#c084fc" : "#92278E";
+  // Legend pill stays light in Dusk mode, so keep the Walk swatch dark for crisp contrast
+  const walkLegendSwatch = "#475569";
+  const activeUsesTransit = useMemo(
+    () =>
+      (simulation?.itinerary_steps ?? []).some(
+        (s) =>
+          s.mode === "gtfs_ride" ||
+          s.mode === "osm_bus" ||
+          s.mode === "gtfs_board" ||
+          s.mode === "gtfs_alight" ||
+          isTransitWalkId(s.corridor_id)
+      ),
+    [simulation?.itinerary_steps]
+  );
+  const showTransitLegend = layers.transit || activeUsesTransit;
 
   return (
     <div className="map-stage" data-map-theme={isDusk ? "dusk" : "daylight"}>
@@ -1953,6 +2322,37 @@ export const MapCanvas: React.FC = () => {
           </svg>
           Blocked
         </span>
+        {showTransitLegend && (
+          <>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontWeight: 600 }}>
+              <svg width="16" height="10" aria-hidden="true">
+                <line x1="1" y1="5" x2="15" y2="5" stroke={busSwatch} strokeWidth="3.2" strokeLinecap="round" />
+              </svg>
+              Bus
+            </span>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontWeight: 600 }}>
+              <svg width="16" height="10" aria-hidden="true">
+                <line x1="1" y1="5" x2="15" y2="5" stroke={metroSwatch} strokeWidth="3.2" strokeLinecap="round" />
+              </svg>
+              Metro
+            </span>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontWeight: 600 }}>
+              <svg width="16" height="10" aria-hidden="true">
+                <line
+                  x1="1"
+                  y1="5"
+                  x2="15"
+                  y2="5"
+                  stroke={walkLegendSwatch}
+                  strokeWidth="2.6"
+                  strokeDasharray="2 3"
+                  strokeLinecap="round"
+                />
+              </svg>
+              Walk
+            </span>
+          </>
+        )}
         <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontWeight: 600 }}>
           <span
             aria-hidden="true"
@@ -2085,7 +2485,7 @@ export const MapCanvas: React.FC = () => {
                 [
                   ["unlit", "Dark streets", "#78716c", true],
                   ["stairs", "Stairs", "#eb6a00", true],
-                  ["transit", "Bus & metro", "#006fc4", true],
+                  ["transit", "Bus & metro", busSwatch, false],
                   ["disrupted", "Blocked roads", blockedSwatch, true],
                 ] as const
               ).map(([key, label, swatch, dashed]) => (
