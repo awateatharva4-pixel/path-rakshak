@@ -592,6 +592,212 @@
         "title": "DarkCorridorSummary",
         "type": "object"
       },
+      "EmergencyFallbackBundle": {
+        "properties": {
+          "flood_penalty_note": {
+            "title": "Flood Penalty Note",
+            "type": "string"
+          },
+          "label": {
+            "const": "SIMULATED",
+            "default": "SIMULATED",
+            "title": "Label",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/EmergencyFallbackOption"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "primary_cut_reason": {
+            "enum": [
+              "physical_cut",
+              "accessibility_barrier",
+              "dark_only",
+              "quorum_blocked"
+            ],
+            "title": "Primary Cut Reason",
+            "type": "string"
+          },
+          "quorum_blocked_avoided": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Quorum Blocked Avoided",
+            "type": "integer"
+          },
+          "recommended_option_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recommended Option Id"
+          }
+        },
+        "required": [
+          "primary_cut_reason",
+          "flood_penalty_note"
+        ],
+        "title": "EmergencyFallbackBundle",
+        "type": "object"
+      },
+      "EmergencyFallbackOption": {
+        "properties": {
+          "destination_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination Id"
+          },
+          "destination_name": {
+            "title": "Destination Name",
+            "type": "string"
+          },
+          "destination_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "hospital",
+                  "school",
+                  "market"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination Type"
+          },
+          "edge_count": {
+            "minimum": 0.0,
+            "title": "Edge Count",
+            "type": "integer"
+          },
+          "eta_min": {
+            "title": "Eta Min",
+            "type": "number"
+          },
+          "flooded_crossings": {
+            "minimum": 0.0,
+            "title": "Flooded Crossings",
+            "type": "integer"
+          },
+          "gtfs_mode_used": {
+            "enum": [
+              "full_gtfs",
+              "osm_bus_fallback",
+              "road_only"
+            ],
+            "title": "Gtfs Mode Used",
+            "type": "string"
+          },
+          "is_same_dest": {
+            "default": false,
+            "title": "Is Same Dest",
+            "type": "boolean"
+          },
+          "is_uncrowded_estimate": {
+            "default": true,
+            "title": "Is Uncrowded Estimate",
+            "type": "boolean"
+          },
+          "itinerary_steps": {
+            "items": {
+              "$ref": "#/components/schemas/ItineraryStep"
+            },
+            "title": "Itinerary Steps",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "transit_same_dest",
+              "transit_nearest_hospital",
+              "osm_bus_same_dest",
+              "osm_bus_nearest_hospital",
+              "emergency_road_nearest_hospital",
+              "emergency_road_same_dest"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "option_id": {
+            "title": "Option Id",
+            "type": "string"
+          },
+          "route_breadcrumb": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Route Breadcrumb",
+            "type": "array"
+          },
+          "routes_geojson": {
+            "additionalProperties": true,
+            "title": "Routes Geojson",
+            "type": "object"
+          },
+          "stairs_segments": {
+            "minimum": 0.0,
+            "title": "Stairs Segments",
+            "type": "integer"
+          },
+          "unlit_segments": {
+            "minimum": 0.0,
+            "title": "Unlit Segments",
+            "type": "integer"
+          },
+          "uses_transit": {
+            "title": "Uses Transit",
+            "type": "boolean"
+          },
+          "verdict": {
+            "enum": [
+              "recommended",
+              "caution",
+              "high_risk"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          },
+          "verdict_reason": {
+            "title": "Verdict Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "option_id",
+          "kind",
+          "label",
+          "verdict",
+          "verdict_reason",
+          "destination_name",
+          "eta_min",
+          "flooded_crossings",
+          "unlit_segments",
+          "stairs_segments",
+          "edge_count",
+          "uses_transit",
+          "gtfs_mode_used",
+          "routes_geojson"
+        ],
+        "title": "EmergencyFallbackOption",
+        "type": "object"
+      },
       "ErTriageRow": {
         "properties": {
           "delta_min": {
@@ -939,6 +1145,11 @@
             "title": "Display Name",
             "type": "string"
           },
+          "flooded": {
+            "default": false,
+            "title": "Flooded",
+            "type": "boolean"
+          },
           "lit": {
             "title": "Lit",
             "type": "boolean"
@@ -964,6 +1175,23 @@
           "mode": {
             "title": "Mode",
             "type": "string"
+          },
+          "segment_coords": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Segment Coords"
           },
           "step_free": {
             "title": "Step Free",
@@ -1638,6 +1866,16 @@
             "additionalProperties": true,
             "title": "Disrupted Geojson",
             "type": "object"
+          },
+          "emergency_fallback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EmergencyFallbackBundle"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "fault_version": {
             "title": "Fault Version",

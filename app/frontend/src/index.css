@@ -906,7 +906,65 @@ button:disabled {
   max-width: calc(100% - 76px);
   border-radius: 18px;
   padding: 14px;
-  z-index: 30;
+  z-index: 55; /* Above non-modal RouteStepsDrawer (40), below InjectFaultModal (60) */
+}
+
+.edge-popover.is-drawer-open {
+  right: 380px;
+}
+
+@media (max-width: 1100px) and (min-width: 901px) {
+  .edge-popover.is-drawer-open {
+    width: 276px;
+    max-width: calc(100% - 732px);
+    min-width: 220px;
+    max-height: calc(100% - 140px);
+    overflow-y: auto;
+  }
+}
+
+.route-steps-drawer {
+  position: fixed;
+  top: var(--header-h, 56px);
+  right: 0;
+  bottom: 0;
+  width: 364px;
+  max-width: 94vw;
+  border-radius: 20px 0 0 20px;
+  z-index: 40;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+@media (max-width: 900px) {
+  .route-steps-drawer {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-width: 100%;
+    height: 48vh;
+    border-radius: 20px 20px 0 0;
+  }
+  .edge-popover.is-drawer-open {
+    right: 12px;
+    left: 12px;
+    width: auto;
+    top: 62px;
+    max-height: calc(52vh - 78px);
+    overflow-y: auto;
+  }
+}
+
+@media (max-width: 900px) and (max-height: 667px) {
+  .edge-popover.is-drawer-open {
+    top: 8px;
+    max-height: calc(52vh - 68px);
+    overflow-y: auto;
+  }
 }
 
 /* Keep MapLibre controls clear of topbar, legend, and bottom-right pills */

@@ -302,6 +302,57 @@ class ItineraryStep(BaseModel):
     step_free: bool
     step_source: AttrSource
     load_ratio: float
+    segment_coords: Optional[list[list[float]]] = None
+    flooded: bool = False
+
+
+FallbackCutReason = Literal[
+    "physical_cut",
+    "accessibility_barrier",
+    "dark_only",
+    "quorum_blocked",
+]
+FallbackKind = Literal[
+    "transit_same_dest",
+    "transit_nearest_hospital",
+    "osm_bus_same_dest",
+    "osm_bus_nearest_hospital",
+    "emergency_road_nearest_hospital",
+    "emergency_road_same_dest",
+]
+FallbackVerdict = Literal["recommended", "caution", "high_risk"]
+
+
+class EmergencyFallbackOption(BaseModel):
+    option_id: str
+    kind: FallbackKind
+    label: str
+    verdict: FallbackVerdict
+    verdict_reason: str
+    destination_id: Optional[str] = None
+    destination_name: str
+    destination_type: Optional[PoiType] = None
+    eta_min: float
+    is_uncrowded_estimate: bool = True
+    flooded_crossings: int = Field(..., ge=0)
+    unlit_segments: int = Field(..., ge=0)
+    stairs_segments: int = Field(..., ge=0)
+    edge_count: int = Field(..., ge=0)
+    uses_transit: bool
+    gtfs_mode_used: GtfsMode
+    is_same_dest: bool = False
+    routes_geojson: dict[str, Any]
+    itinerary_steps: list[ItineraryStep] = Field(default_factory=list)
+    route_breadcrumb: list[str] = Field(default_factory=list)
+
+
+class EmergencyFallbackBundle(BaseModel):
+    label: Literal["SIMULATED"] = "SIMULATED"
+    primary_cut_reason: FallbackCutReason
+    quorum_blocked_avoided: int = Field(default=0, ge=0)
+    recommended_option_id: Optional[str] = None
+    flood_penalty_note: str
+    options: list[EmergencyFallbackOption] = Field(default_factory=list)
 
 
 class PrunedCandidateItem(BaseModel):
@@ -429,4 +480,5 @@ class SimulateResponse(BaseModel):
     itinerary_steps: list[ItineraryStep] = Field(default_factory=list)
     overlays: OperationalOverlays
     benchmark_rows: list[BenchmarkRow] = Field(default_factory=list)
+    emergency_fallback: Optional[EmergencyFallbackBundle] = None
     pii_stored_bytes: Literal[0] = 0

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ApiHttpError, apiClient } from "../api/client";
+import { RoadSearchPicker } from "../components/faults/RoadSearchPicker";
 import { useApp } from "../state/AppContext";
 import { FAULT_LABELS, quorumPlainLabel } from "../utils/plainLabels";
 
@@ -24,7 +25,6 @@ export const FaultGuardPage: React.FC = () => {
   } = useApp();
 
   const [selectedCorridorId, setSelectedCorridorId] = useState<string>("");
-  const [roadSearch, setRoadSearch] = useState<string>("");
   const [spamLog, setSpamLog] = useState<string>("");
   const [errorMsg, setErrorMsg] = useState<string>("");
   const [busy, setBusy] = useState<boolean>(false);
@@ -64,15 +64,6 @@ export const FaultGuardPage: React.FC = () => {
 
   const summary = baseMap?.fault_summary;
   const allCorridors = useMemo(() => baseMap?.corridors ?? [], [baseMap?.corridors]);
-  const corridorIndex = useMemo(
-    () =>
-      allCorridors.map((c) => ({
-        c,
-        nameLower: c.display_name.toLowerCase(),
-        idLower: c.corridor_id.toLowerCase(),
-      })),
-    [allCorridors]
-  );
   const defaultCorridorId =
     baseMap?.dynamic_gate_corridor_id ||
     allCorridors[0]?.corridor_id ||
@@ -89,21 +80,6 @@ export const FaultGuardPage: React.FC = () => {
     () => allCorridors.find((c) => c.corridor_id === targetCorridorId) ?? null,
     [allCorridors, targetCorridorId]
   );
-
-  const { filteredCorridors, totalMatchCount } = useMemo(() => {
-    const q = roadSearch.trim().toLowerCase();
-    const matches = q
-      ? corridorIndex.filter((e) => e.nameLower.includes(q) || e.idLower.includes(q)).map((e) => e.c)
-      : allCorridors;
-    const limited = matches.slice(0, 100);
-    if (
-      targetCorridorObj &&
-      !limited.some((c) => c.corridor_id === targetCorridorObj.corridor_id)
-    ) {
-      return { filteredCorridors: [targetCorridorObj, ...limited], totalMatchCount: matches.length };
-    }
-    return { filteredCorridors: limited, totalMatchCount: matches.length };
-  }, [allCorridors, corridorIndex, roadSearch, targetCorridorObj]);
 
   const handleSpamTest = async () => {
     if (!targetCorridorId) return;
@@ -490,37 +466,12 @@ export const FaultGuardPage: React.FC = () => {
             </p>
           </div>
 
-          {allCorridors.length > 12 && (
-            <label style={{ fontSize: 13, fontWeight: 600 }}>
-              Filter Roads ({filteredCorridors.length} shown of {totalMatchCount.toLocaleString()})
-              <input
-                type="search"
-                className="pr-input"
-                value={roadSearch}
-                onChange={(e) => setRoadSearch(e.target.value)}
-                placeholder="Search road name..."
-                style={{ marginTop: 4 }}
-              />
-            </label>
-          )}
-
-          <label style={{ fontSize: 13, fontWeight: 600 }}>
-            Choose Road to Test
-            <select
-              className="pr-input"
-              value={targetCorridorId}
-              onChange={(e) => setSelectedCorridorId(e.target.value)}
-              style={{ marginTop: 4 }}
-            >
-              {filteredCorridors.map((c) => (
-                <option key={c.corridor_id} value={c.corridor_id}>
-                  {engineerView
-                    ? `${c.display_name} · ${c.corridor_id}`
-                    : c.display_name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <RoadSearchPicker
+            corridors={allCorridors}
+            selectedId={targetCorridorId}
+            onSelect={(id) => setSelectedCorridorId(id)}
+            engineerView={engineerView}
+          />
 
           <div
             role="status"

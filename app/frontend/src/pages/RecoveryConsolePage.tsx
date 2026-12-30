@@ -34,7 +34,6 @@ function normalizeLookup(value: string): string {
 }
 
 export const RecoveryConsolePage: React.FC = () => {
-  const [stepsOpen, setStepsOpen] = useState<boolean>(false);
   const [unmatchedNotice, setUnmatchedNotice] = useState<string | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const {
@@ -48,6 +47,8 @@ export const RecoveryConsolePage: React.FC = () => {
     setOriginWard,
     setDestinationId,
     setPreviewRepairId,
+    stepsDrawerOpen,
+    setStepsDrawerOpen,
   } = useApp();
 
   useEffect(() => {
@@ -146,7 +147,7 @@ export const RecoveryConsolePage: React.FC = () => {
     const sosActive = sosParam === "1";
     if (sosActive) {
       setQueryKind("nearest_er");
-      setStepsOpen(true);
+      setStepsDrawerOpen(true);
       next.delete("sos");
       changedParams = true;
     } else if (sosParam !== null) {
@@ -289,8 +290,8 @@ export const RecoveryConsolePage: React.FC = () => {
           </button>
         </div>
       )}
-      <ControlPanel onOpenSteps={() => setStepsOpen(true)} />
-      <RouteStepsDrawer open={stepsOpen} onClose={() => setStepsOpen(false)} />
+      <ControlPanel onOpenSteps={() => setStepsDrawerOpen(true)} />
+      <RouteStepsDrawer open={stepsDrawerOpen} onClose={() => setStepsDrawerOpen(false)} />
     </div>
   );
 };

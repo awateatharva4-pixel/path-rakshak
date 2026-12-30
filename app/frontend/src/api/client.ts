@@ -358,6 +358,7 @@ function hydrateSparseSimulation(
     corridor_states: corridorStates,
     disrupted_geojson: disrupted,
     benchmark_rows: hydratedRows,
+    emergency_fallback: data.emergency_fallback ?? null,
   };
 }
 

@@ -104,6 +104,8 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
     engineerView,
     dismissFirstHint,
     simulation,
+    activeFallbackOptionId,
+    setActiveFallbackOptionId,
     baseMap,
     loadingSim,
     simError,
@@ -934,6 +936,119 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
           </span>
         )}
       </div>
+
+      {/* Compulsory Emergency Fallback Comparison Card (only shown when primary route is cut off) */}
+      {simulation?.emergency_fallback && (
+        <div
+          role="region"
+          aria-label="Emergency fallback route options"
+          style={{
+            padding: "9px 10px",
+            borderRadius: 12,
+            background: "rgba(254, 243, 199, 0.55)",
+            border: "1px solid rgba(217, 119, 6, 0.42)",
+            display: "flex",
+            flexDirection: "column",
+            gap: 6,
+            fontSize: 12,
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <strong style={{ color: "#92400e" }}>
+              Primary route cut off — {simulation.emergency_fallback.options.length > 0 ? "Backup routes ready" : "All routes blocked"}
+            </strong>
+            <span className="badge-simulated" style={{ fontSize: 10 }}>SIMULATED</span>
+          </div>
+          <div style={{ color: "#78350f", fontSize: 11.5, lineHeight: 1.3 }}>
+            Reason:{" "}
+            {simulation.emergency_fallback.primary_cut_reason === "quorum_blocked"
+              ? "Neighbor-reported road closures (hard-blocked)"
+              : isolateReasonPlain(simulation.emergency_fallback.primary_cut_reason).replace(/\.+$/, "")}. {simulation.emergency_fallback.flood_penalty_note}
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+            {simulation.emergency_fallback.options.map((opt) => {
+              const isSelected =
+                (activeFallbackOptionId ?? simulation.emergency_fallback?.recommended_option_id) ===
+                opt.option_id;
+              const verdictLabel =
+                opt.verdict === "recommended"
+                  ? "Recommended"
+                  : opt.verdict === "caution"
+                    ? "Caution"
+                    : "High Risk";
+              const verdictBg =
+                opt.verdict === "recommended"
+                  ? "#dcfce7"
+                  : opt.verdict === "caution"
+                    ? "#fef3c7"
+                    : "#fee2e2";
+              const verdictFg =
+                opt.verdict === "recommended"
+                  ? "#166534"
+                  : opt.verdict === "caution"
+                    ? "#92400e"
+                    : "#991b1b";
+              return (
+                <button
+                  key={opt.option_id}
+                  type="button"
+                  onClick={() => setActiveFallbackOptionId(opt.option_id)}
+                  aria-pressed={isSelected}
+                  style={{
+                    textAlign: "left",
+                    padding: "7px 8px",
+                    borderRadius: 9,
+                    border: isSelected
+                      ? "1.5px solid var(--accent-sage)"
+                      : "1px solid rgba(120, 53, 15, 0.2)",
+                    background: isSelected ? "#ffffff" : "rgba(255,255,255,0.7)",
+                    cursor: "pointer",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 3,
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                    <span style={{ fontWeight: 700, color: "var(--text-primary)", fontSize: 12 }}>
+                      {cleanPoiName(opt.destination_name)}
+                    </span>
+                    <span className="tabular" style={{ fontWeight: 700, color: "var(--text-primary)", whiteSpace: "nowrap" }}>
+                      {opt.eta_min.toFixed(1)} min
+                    </span>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap", fontSize: 11 }}>
+                    <span
+                      style={{
+                        padding: "1px 6px",
+                        borderRadius: 999,
+                        fontWeight: 700,
+                        background: verdictBg,
+                        color: verdictFg,
+                      }}
+                    >
+                      {verdictLabel}
+                    </span>
+                    <span style={{ color: "var(--text-secondary)" }}>
+                      {opt.label}
+                    </span>
+                    {opt.is_uncrowded_estimate && (
+                      <span style={{ color: "var(--text-muted)", fontStyle: "italic" }}>
+                        uncrowded est.
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>
+                    {opt.flooded_crossings} flood · {opt.unlit_segments} unlit · {opt.stairs_segments} stairs
+                  </div>
+                  <div style={{ fontSize: 11, color: "var(--text-muted)", lineHeight: 1.25 }}>
+                    {opt.verdict_reason}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Collapsible Secondary Options (collapsed by default in Human View) */}
       {engineerView ? (

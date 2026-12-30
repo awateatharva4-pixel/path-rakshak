@@ -2,6 +2,7 @@ import React, { useMemo } from "react";
 import { splitBaseGeoJson } from "../../api/client";
 import { useApp } from "../../state/AppContext";
 import type { GeoJsonFeature, GeoJsonFeatureCollection, PoiType } from "../../types/api";
+import { resolveActiveRouteView } from "../../utils/activeRoute";
 import { cityShortLabel, cleanPoiName, formatBusLinkLabel } from "../../utils/plainLabels";
 
 const VIEW_W = 800;
@@ -69,7 +70,15 @@ export const SvgFallbackMap: React.FC<{ isDusk: boolean; showBlocked?: boolean }
   isDusk,
   showBlocked = true,
 }) => {
-  const { baseGeoJson, baseMap, simulation, showNaiveOverlay, setSelectedEdge } = useApp();
+  const {
+    baseGeoJson,
+    baseMap,
+    simulation,
+    showNaiveOverlay,
+    setSelectedEdge,
+    activeFallbackOptionId,
+    selectedStepCoords,
+  } = useApp();
 
   const split = useMemo(() => splitBaseGeoJson(baseGeoJson), [baseGeoJson]);
 
@@ -84,10 +93,18 @@ export const SvgFallbackMap: React.FC<{ isDusk: boolean; showBlocked?: boolean }
     return picked;
   }, [split.corridors.features]);
 
-  const activeFeatures = useMemo(
-    () => ((simulation?.routes_geojson as GeoJsonFeatureCollection | undefined)?.features ?? []),
-    [simulation?.routes_geojson]
+  const activeView = useMemo(
+    () => resolveActiveRouteView(simulation, activeFallbackOptionId),
+    [simulation, activeFallbackOptionId]
   );
+  const activeFeatures = useMemo(
+    () => ((activeView.routesGeoJson as unknown as GeoJsonFeatureCollection | undefined)?.features ?? []),
+    [activeView.routesGeoJson]
+  );
+  const selectedStepD = useMemo(() => {
+    if (!selectedStepCoords || selectedStepCoords.length < 2) return "";
+    return selectedStepCoords;
+  }, [selectedStepCoords]);
   const naiveFeatures = useMemo(
     () =>
       showNaiveOverlay
@@ -395,23 +412,27 @@ export const SvgFallbackMap: React.FC<{ isDusk: boolean; showBlocked?: boolean }
             <path
               d={d}
               fill="none"
-              stroke={isDusk ? "#34d399" : "#2c5e4f"}
+              stroke={activeView.isFallback && activeView.isCautionOrRisk ? "#d97706" : isDusk ? "#34d399" : "#2c5e4f"}
               strokeWidth={5}
+              strokeDasharray={activeView.isFallback && activeView.isCautionOrRisk ? "6 4" : undefined}
               strokeLinecap="round"
               strokeLinejoin="round"
-            />
-            <path
-              d={d}
-              className="route-dash"
-              fill="none"
-              stroke={isDusk ? "#ecfdf5" : "#d1fae5"}
-              strokeWidth={2.2}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeOpacity={0.9}
             />
           </g>
         ))}
+
+        {Array.isArray(selectedStepD) && selectedStepD.length >= 2 && (
+          <path
+            d={ringToD(selectedStepD, project, false)}
+            fill="none"
+            stroke="#f59e0b"
+            strokeWidth={10}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeOpacity={0.75}
+            pointerEvents="none"
+          />
+        )}
 
         {poiList.map((poi) => {
           const [cx, cy] = project(poi.lon, poi.lat);

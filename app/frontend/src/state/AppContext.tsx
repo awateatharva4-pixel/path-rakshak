@@ -127,6 +127,17 @@ interface AppContextValue {
   simError: string | null;
   selectedEdge: GeoJsonCorridorProps | null;
   setSelectedEdge: (edge: GeoJsonCorridorProps | null) => void;
+  activeFallbackOptionId: string | null;
+  setActiveFallbackOptionId: (id: string | null) => void;
+  selectedStepIdx: number | null;
+  setSelectedStepIdx: (idx: number | null) => void;
+  selectedStepCoords: number[][] | null;
+  setSelectedStepCoords: (coords: number[][] | null) => void;
+  selectedStepFlooded: boolean;
+  setSelectedStepFlooded: (flooded: boolean) => void;
+  stepsDrawerOpen: boolean;
+  setStepsDrawerOpen: (open: boolean) => void;
+  clearSelectedStep: () => void;
   faultModalOpen: boolean;
   faultModalCorridorId: string;
   faultModalDefaultType: FaultCategory;
@@ -175,7 +186,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [simError, setSimError] = useState<string | null>(null);
 
   const [selectedEdge, setSelectedEdge] = useState<GeoJsonCorridorProps | null>(null);
+  const [activeFallbackOptionId, setActiveFallbackOptionId] = useState<string | null>(null);
+  const [selectedStepIdx, setSelectedStepIdx] = useState<number | null>(null);
+  const [selectedStepCoords, setSelectedStepCoords] = useState<number[][] | null>(null);
+  const [selectedStepFlooded, setSelectedStepFlooded] = useState<boolean>(false);
+  const [stepsDrawerOpen, setStepsDrawerOpen] = useState<boolean>(false);
   const [faultModalOpen, setFaultModalOpen] = useState<boolean>(false);
+
+  const clearSelectedStep = useCallback(() => {
+    setSelectedStepIdx(null);
+    setSelectedStepCoords(null);
+    setSelectedStepFlooded(false);
+  }, []);
+
+  // Sync fallback selection when a new simulation arrives; clear stale step highlights on trip changes
+  useEffect(() => {
+    const recId = simulation?.emergency_fallback?.recommended_option_id ?? null;
+    setActiveFallbackOptionId(recId);
+    setSelectedStepIdx(null);
+    setSelectedStepCoords(null);
+    setSelectedStepFlooded(false);
+  }, [simulation]);
+
+  useEffect(() => {
+    setSelectedStepIdx(null);
+    setSelectedStepCoords(null);
+    setSelectedStepFlooded(false);
+  }, [activeFallbackOptionId, cityId, queryKind, originWard, destinationId, policyMode]);
   const [faultModalCorridorId, setFaultModalCorridorId] = useState<string>("");
   const [faultModalDefaultType, setFaultModalDefaultType] =
     useState<FaultCategory>("waterlogging");
@@ -238,6 +275,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     cityIdRef.current = id;
     setCityIdState(id);
     setSelectedEdge(null);
+    setActiveFallbackOptionId(null);
+    setSelectedStepIdx(null);
+    setSelectedStepCoords(null);
+    setSelectedStepFlooded(false);
+    setStepsDrawerOpen(false);
     setPreviewRepairId(null);
     setFaultModalOpen(false);
     setFaultModalCorridorId("");
@@ -266,6 +308,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const openFaultModal = useCallback(
     (corridorId = "", defaultType: FaultCategory = "waterlogging") => {
+      setSelectedEdge(null);
+      setSelectedStepIdx(null);
+      setSelectedStepCoords(null);
+      setSelectedStepFlooded(false);
       setFaultModalCorridorId(corridorId);
       setFaultModalDefaultType(defaultType);
       setFaultModalOpen(true);
@@ -509,6 +555,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       simError,
       selectedEdge,
       setSelectedEdge,
+      activeFallbackOptionId,
+      setActiveFallbackOptionId,
+      selectedStepIdx,
+      setSelectedStepIdx,
+      selectedStepCoords,
+      setSelectedStepCoords,
+      selectedStepFlooded,
+      setSelectedStepFlooded,
+      stepsDrawerOpen,
+      setStepsDrawerOpen,
+      clearSelectedStep,
       faultModalOpen,
       faultModalCorridorId,
       faultModalDefaultType,
@@ -552,6 +609,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       loadingSim,
       simError,
       selectedEdge,
+      activeFallbackOptionId,
+      selectedStepIdx,
+      selectedStepCoords,
+      selectedStepFlooded,
+      stepsDrawerOpen,
+      clearSelectedStep,
       faultModalOpen,
       faultModalCorridorId,
       faultModalDefaultType,

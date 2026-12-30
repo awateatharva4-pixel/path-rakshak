@@ -4,6 +4,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { ChevronDown, ChevronUp, Layers, Navigation, Route, Wrench, X } from "lucide-react";
 import { splitBaseGeoJson } from "../../api/client";
 import { useApp } from "../../state/AppContext";
+import { resolveActiveRouteView } from "../../utils/activeRoute";
 import type { BaseMapResponse, GeoJsonCorridorProps, GeoJsonFeatureCollection } from "../../types/api";
 import {
   cityShortLabel,
@@ -248,6 +249,8 @@ const CLEARABLE_SOURCES = [
   "ward-labels",
   "pilot-context",
   "active-route",
+  "active-route-fallback",
+  "selected-step",
   "naive-route",
   "disrupted-edges",
   "route-pins",
@@ -667,6 +670,9 @@ export const MapCanvas: React.FC = () => {
     setPreviewRepairId,
     selectedEdge,
     setSelectedEdge,
+    activeFallbackOptionId,
+    selectedStepCoords,
+    stepsDrawerOpen,
     queryKind,
     setQueryKind,
     originWard,
@@ -1021,6 +1027,8 @@ export const MapCanvas: React.FC = () => {
 
         // Tiny separate overlay sources (fast updates)
         map.addSource("active-route", { type: "geojson", data: EMPTY_FC });
+        map.addSource("active-route-fallback", { type: "geojson", data: EMPTY_FC });
+        map.addSource("selected-step", { type: "geojson", data: EMPTY_FC });
         map.addSource("naive-route", { type: "geojson", data: EMPTY_FC });
         map.addSource("disrupted-edges", { type: "geojson", data: EMPTY_FC });
         map.addSource("route-pins", { type: "geojson", data: EMPTY_FC });
@@ -1085,6 +1093,57 @@ export const MapCanvas: React.FC = () => {
             "line-width": 5,
             "line-color": isDuskRef.current ? "#34d399" : "#137a55",
             "line-opacity": 1,
+          },
+        });
+
+        // Dedicated amber-dashed caution fallback route (never mutates active-route-line dasharray!)
+        map.addLayer({
+          id: "active-route-fallback-halo",
+          type: "line",
+          source: "active-route-fallback",
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-width": 10,
+            "line-color": isDuskRef.current ? "#f59e0b" : "#fef3c7",
+            "line-opacity": isDuskRef.current ? 0.32 : 0.88,
+          },
+        });
+
+        map.addLayer({
+          id: "active-route-fallback-dashed",
+          type: "line",
+          source: "active-route-fallback",
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-width": 5,
+            "line-color": "#d97706",
+            "line-dasharray": [4, 3],
+            "line-opacity": 1,
+          },
+        });
+
+        // Dedicated clicked turn-by-turn segment highlight (strictly below labels & POI pins)
+        map.addLayer({
+          id: "selected-step-halo",
+          type: "line",
+          source: "selected-step",
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-width": 16,
+            "line-color": "#f59e0b",
+            "line-opacity": 0.42,
+          },
+        });
+
+        map.addLayer({
+          id: "selected-step-line",
+          type: "line",
+          source: "selected-step",
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-width": 7,
+            "line-color": "#111827",
+            "line-opacity": 0.96,
           },
         });
 
@@ -1460,8 +1519,16 @@ export const MapCanvas: React.FC = () => {
       }
     }
 
-    const activeFc = (simulation.routes_geojson ?? EMPTY_FC) as unknown as GeoJSON.FeatureCollection;
-    activeSrc?.setData(activeFc);
+    const fbView = resolveActiveRouteView(simulation, activeFallbackOptionId);
+    const activeFallbackSrc = map.getSource("active-route-fallback") as maplibregl.GeoJSONSource | undefined;
+    const activeFc = (fbView.routesGeoJson ?? EMPTY_FC) as unknown as GeoJSON.FeatureCollection;
+    if (fbView.isFallback && fbView.isCautionOrRisk) {
+      activeSrc?.setData(EMPTY_FC);
+      activeFallbackSrc?.setData(activeFc);
+    } else {
+      activeSrc?.setData(activeFc);
+      activeFallbackSrc?.setData(EMPTY_FC);
+    }
     naiveSrc?.setData(
       (showNaiveOverlay && simulation.naive_routes_geojson
         ? simulation.naive_routes_geojson
@@ -1489,7 +1556,7 @@ export const MapCanvas: React.FC = () => {
     }
     pinsSrc?.setData({ type: "FeatureCollection", features: pinFeatures });
 
-    const fitKey = `${simulation.city_id}:${queryKind}:${originWard}:${destinationId}`;
+    const fitKey = `${simulation.city_id}:${queryKind}:${originWard}:${destinationId}:${activeFallbackOptionId ?? "primary"}`;
     if (queryKind !== "city_sweep" && bounds && lastFitKeyRef.current !== fitKey) {
       lastFitKeyRef.current = fitKey;
       const isNarrow = typeof window !== "undefined" && window.innerWidth <= 900;
@@ -1503,7 +1570,63 @@ export const MapCanvas: React.FC = () => {
     } else if (queryKind === "city_sweep") {
       lastFitKeyRef.current = fitKey;
     }
-  }, [mapLoaded, simulation, showNaiveOverlay, queryKind, originWard, destinationId]);
+  }, [mapLoaded, simulation, showNaiveOverlay, queryKind, originWard, destinationId, activeFallbackOptionId]);
+
+  // Highlight and zoom cleanly to clicked turn-by-turn segment (zero base-map re-render!)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded) return;
+    const stepSrc = map.getSource("selected-step") as maplibregl.GeoJSONSource | undefined;
+    if (!selectedStepCoords || selectedStepCoords.length < 2) {
+      stepSrc?.setData(EMPTY_FC);
+      return;
+    }
+    stepSrc?.setData({
+      type: "FeatureCollection",
+      features: [
+        {
+          type: "Feature",
+          geometry: { type: "LineString", coordinates: selectedStepCoords },
+          properties: {},
+        },
+      ],
+    });
+    let minLon = Infinity;
+    let minLat = Infinity;
+    let maxLon = -Infinity;
+    let maxLat = -Infinity;
+    for (const pt of selectedStepCoords) {
+      if (pt[0] < minLon) minLon = pt[0];
+      if (pt[1] < minLat) minLat = pt[1];
+      if (pt[0] > maxLon) maxLon = pt[0];
+      if (pt[1] > maxLat) maxLat = pt[1];
+    }
+    if (!Number.isFinite(minLon)) return;
+    const isNarrow = typeof window !== "undefined" && window.innerWidth <= 900;
+    const bottomPad = isNarrow ? Math.round(window.innerHeight * 0.5) : 120;
+    const rightPad = isNarrow ? 36 : stepsDrawerOpen ? 410 : 80;
+    const leftPad = isNarrow ? 36 : 390;
+    if (Math.abs(maxLon - minLon) < 0.0002 && Math.abs(maxLat - minLat) < 0.0002) {
+      map.flyTo({
+        center: [(minLon + maxLon) / 2, (minLat + maxLat) / 2],
+        zoom: Math.max(map.getZoom(), 15.5),
+        padding: { top: 90, right: rightPad, bottom: bottomPad, left: leftPad },
+        duration: prefersReducedMotion() ? 0 : 400,
+      });
+    } else {
+      map.fitBounds(
+        [
+          [minLon, minLat],
+          [maxLon, maxLat],
+        ],
+        {
+          padding: { top: 90, right: rightPad, bottom: bottomPad, left: leftPad },
+          maxZoom: 16.5,
+          duration: prefersReducedMotion() ? 0 : 400,
+        }
+      );
+    }
+  }, [mapLoaded, selectedStepCoords, stepsDrawerOpen]);
 
   // Keep active hospital / destination pin & label always visible
   const erOverlay = simulation?.overlays.simulated_er_pre_alert;
@@ -1631,6 +1754,16 @@ export const MapCanvas: React.FC = () => {
         loadingSim ? (isDusk ? 0.16 : 0.45) : isDusk ? 0.36 : 0.96
       );
     }
+    if (map.getLayer("active-route-fallback-dashed")) {
+      map.setPaintProperty("active-route-fallback-dashed", "line-opacity", loadingSim ? 0.5 : 1);
+    }
+    if (map.getLayer("active-route-fallback-halo")) {
+      map.setPaintProperty(
+        "active-route-fallback-halo",
+        "line-opacity",
+        loadingSim ? (isDusk ? 0.16 : 0.45) : isDusk ? 0.32 : 0.88
+      );
+    }
   }, [mapLoaded, loadingSim, isDusk]);
 
   // Wire all Map Layer visibility toggles
@@ -1703,21 +1836,32 @@ export const MapCanvas: React.FC = () => {
 
   const topRoi = simulation?.overlays.simulated_planning_roi.top3?.[0];
   const policeOverlay = simulation?.overlays.simulated_police_a9f2;
-  const erHospitalLabel = cleanPoiName(erOverlay?.hospital_name) || "Hospital";
+  const activeRouteView = useMemo(
+    () => resolveActiveRouteView(simulation, activeFallbackOptionId),
+    [simulation, activeFallbackOptionId]
+  );
+  const erHospitalLabel =
+    activeRouteView.isFallback && activeRouteView.destinationName
+      ? cleanPoiName(activeRouteView.destinationName)
+      : cleanPoiName(erOverlay?.hospital_name) || "Hospital";
   const erEtaText = !simulation
     ? simError
       ? "Unavailable"
       : "Loading…"
-    : erOverlay?.eta_min != null
-      ? `${erOverlay.eta_min.toFixed(1)} min`
-      : "Unreachable";
+    : activeRouteView.isFallback && activeRouteView.etaMin != null
+      ? `${activeRouteView.etaMin.toFixed(1)} min${activeRouteView.activeOption?.flooded_crossings ? " (caution)" : " (detour)"}`
+      : erOverlay?.eta_min != null
+        ? `${erOverlay.eta_min.toFixed(1)} min`
+        : "Cut off by road";
   const erEtaCompact = !simulation
     ? simError
       ? "Unavailable"
       : "Loading…"
-    : erOverlay?.eta_min != null
-      ? `${Math.round(erOverlay.eta_min)} min`
-      : "Cut off";
+    : activeRouteView.isFallback && activeRouteView.etaMin != null
+      ? `${Math.round(activeRouteView.etaMin)} min${activeRouteView.activeOption?.flooded_crossings ? " ⚠" : " detour"}`
+      : erOverlay?.eta_min != null
+        ? `${Math.round(erOverlay.eta_min)} min`
+        : "Cut off";
 
   const activeRepair = previewRepairId
     ? (simulation?.overlays.simulated_planning_roi.top3.find((r) => r.repair_id === previewRepairId) ??
@@ -1749,14 +1893,22 @@ export const MapCanvas: React.FC = () => {
     ? cleanPoiName(destPoiMeta.poi_name)
     : destWardMeta
       ? cleanWardZoneName(destWardMeta.ward_name)
-      : cleanPoiName(erOverlay?.hospital_name ?? "Destination");
+      : queryKind === "custom_od"
+        ? "Destination"
+        : cleanPoiName(erOverlay?.hospital_name ?? "Destination");
   const plainRoutePill =
     queryKind === "nearest_er"
       ? !simulation
         ? `This Trip · ${simError ? "Unavailable" : "Loading…"}`
-        : `This Trip · ${erHospitalLabel} · ${erEtaText}`
+        : activeRouteView.isFallback && activeRouteView.activeOption
+          ? `${activeRouteView.activeOption.flooded_crossings > 0 ? "Caution Detour" : "Fallback Route"} · ${erHospitalLabel} · ${erEtaText}`
+          : erOverlay?.active === false
+            ? `This ward: Cut off by road at ${Math.round(severityPct)}%`
+            : `This Trip · ${erHospitalLabel} · ${erEtaText}`
       : queryKind === "custom_od"
-        ? `My Trip: ${originPlain} → ${destPlain}`
+        ? activeRouteView.isFallback && activeRouteView.destinationName
+          ? `Detour: ${originPlain} → ${cleanPoiName(activeRouteView.destinationName)} · ${erEtaText}`
+          : `My Trip: ${originPlain} → ${destPlain}`
         : `Best Safe Route Across City · ${loadingCityLabel} · ${Math.round(severityPct)}% Flood`;
 
   const activeRouteCoords = useMemo(
@@ -1764,9 +1916,9 @@ export const MapCanvas: React.FC = () => {
       queryKind === "city_sweep"
         ? []
         : extractSingleContinuousRoute(
-            (simulation?.routes_geojson ?? null) as unknown as GeoJSON.FeatureCollection | null
+            (activeRouteView.routesGeoJson ?? null) as unknown as GeoJSON.FeatureCollection | null
           ),
-    [queryKind, simulation?.routes_geojson]
+    [queryKind, activeRouteView.routesGeoJson]
   );
 
   const tipText =
@@ -2376,7 +2528,11 @@ export const MapCanvas: React.FC = () => {
       <EdgeClickPopover />
 
       {!selectedEdge && visiblePoi && (
-        <div className="edge-popover frosted-panel" role="region" aria-label="Place details">
+        <div
+          className={`edge-popover frosted-panel${stepsDrawerOpen ? " is-drawer-open" : ""}`}
+          role="region"
+          aria-label="Place details"
+        >
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
             <div>
               <div style={{ fontSize: 12, fontWeight: 700, color: "var(--text-secondary)", textTransform: "uppercase" }}>
@@ -2385,11 +2541,37 @@ export const MapCanvas: React.FC = () => {
               <div style={{ fontSize: 16, fontWeight: 700, marginTop: 2 }}>
                 {cleanPoiName(visiblePoi.name)}
               </div>
-              {visiblePoi.erCapacity ? (
+              {visiblePoi.type === "hospital" && visiblePoi.erCapacity ? (
                 <div style={{ fontSize: 12.5, color: "var(--text-secondary)", marginTop: 4 }}>
-                  Emergency capacity: {visiblePoi.erCapacity} beds
+                  Emergency capacity: <strong>{visiblePoi.erCapacity} beds</strong>
                 </div>
               ) : null}
+              {simulation && (() => {
+                const ws = simulation.ward_states?.find((w) => w.ward_id === originWard);
+                const fbMatch = simulation.emergency_fallback?.options.find(
+                  (o) => o.destination_id === visiblePoi.id
+                );
+                let reachLabel = "Tap Route Here to check path from your ward";
+                if (visiblePoi.type === "hospital" && ws) {
+                  if (ws.best_er_id === visiblePoi.id && ws.er_eta_min != null) {
+                    reachLabel = `Nearest open hospital · ${ws.er_eta_min.toFixed(1)} min`;
+                  } else if (fbMatch) {
+                    reachLabel =
+                      fbMatch.flooded_crossings > 0
+                        ? `Cut off normally · Caution detour ${fbMatch.eta_min.toFixed(1)} min (${fbMatch.flooded_crossings} flood)`
+                        : `Transit detour available · ${fbMatch.eta_min.toFixed(1)} min (0 flood)`;
+                  } else if (!ws.reachable) {
+                    reachLabel = "Your ward is cut off by road right now";
+                  } else {
+                    reachLabel = "Tap Route Here for exact ETA from your ward";
+                  }
+                }
+                return (
+                  <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>
+                    {reachLabel}
+                  </div>
+                );
+              })()}
             </div>
             <button
               type="button"

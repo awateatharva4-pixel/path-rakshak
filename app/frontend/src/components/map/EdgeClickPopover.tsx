@@ -15,6 +15,9 @@ export const EdgeClickPopover: React.FC = () => {
   const {
     selectedEdge,
     setSelectedEdge,
+    selectedStepFlooded,
+    stepsDrawerOpen,
+    clearSelectedStep,
     simulation,
     simError,
     baseMap,
@@ -27,12 +30,14 @@ export const EdgeClickPopover: React.FC = () => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
       if (e.key === "Escape") {
+        e.preventDefault();
         setSelectedEdge(null);
+        clearSelectedStep();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [selectedEdge, setSelectedEdge]);
+  }, [selectedEdge, setSelectedEdge, clearSelectedStep]);
 
   if (!selectedEdge) return null;
 
@@ -77,7 +82,7 @@ export const EdgeClickPopover: React.FC = () => {
 
   return (
     <div
-      className="edge-popover frosted-panel"
+      className={`edge-popover frosted-panel${stepsDrawerOpen ? " is-drawer-open" : ""}`}
       role="region"
       aria-label="Road details"
     >
@@ -103,12 +108,33 @@ export const EdgeClickPopover: React.FC = () => {
         <button
           type="button"
           className="icon-btn"
-          onClick={() => setSelectedEdge(null)}
+          onClick={() => {
+            setSelectedEdge(null);
+            clearSelectedStep();
+          }}
           aria-label="Close road details"
         >
           <X size={16} aria-hidden="true" />
         </button>
       </div>
+
+      {selectedStepFlooded && (
+        <div
+          role="note"
+          style={{
+            marginTop: 10,
+            padding: "6px 10px",
+            borderRadius: 10,
+            background: "rgba(217, 119, 6, 0.14)",
+            border: "1px solid rgba(217, 119, 6, 0.35)",
+            color: "#92400e",
+            fontSize: 12,
+            fontWeight: 600,
+          }}
+        >
+          Flooded crossing on emergency detour — 2.5× slowdown applied.
+        </div>
+      )}
 
       <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 12, fontSize: 13 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>

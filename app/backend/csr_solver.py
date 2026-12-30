@@ -24,6 +24,8 @@ from app.backend.config import (
     DISCONNECTED_PENALTY_MIN,
     DYNAMIC_GATE_BLOCK_MIN_PCT,
     DYNAMIC_GATE_CAUTION_MIN_PCT,
+    EMERGENCY_FLOOD_PENALTY_MIN,
+    EMERGENCY_FLOOD_SPEED_MULT,
     LARGE_GRAPH_EDGE_THRESHOLD,
     LIVE_DELTA_MSA_ITERS,
     MAX_LIVE_ROI_SHORTLIST,
@@ -548,6 +550,489 @@ def solve_custom_od(
             total_real_min += base_eff[ei]
 
     return hit_dst, edges_rev, best_cost, total_real_min
+
+
+def _classify_fallback_verdict(
+    *,
+    flooded_crossings: int,
+    unlit_segments: int,
+    stairs_segments: int,
+    uses_transit: bool,
+    gtfs_mode_used: str,
+    policy_mode: str,
+    primary_cut_reason: str,
+) -> tuple[str, str]:
+    """Return (verdict, plain-English verdict_reason) accounting for flood, stair, and dark barriers."""
+    transit_tag = (
+        "bus & metro"
+        if gtfs_mode_used == "full_gtfs"
+        else ("OSM bus links" if gtfs_mode_used == "osm_bus_fallback" else "roads")
+    )
+    if flooded_crossings >= 3:
+        return (
+            "high_risk",
+            f"High risk: crosses {flooded_crossings} flooded stretches ({EMERGENCY_FLOOD_SPEED_MULT:g}x slower); avoid unless urgent.",
+        )
+    if flooded_crossings >= 1:
+        plural = "stretch" if flooded_crossings == 1 else "stretches"
+        extra: list[str] = []
+        if policy_mode in ("step_free", "combined") and stairs_segments > 0:
+            extra.append(f"{stairs_segments} stair segment{'s' if stairs_segments != 1 else ''}")
+        if policy_mode in ("safe_lit", "combined") and unlit_segments > 0:
+            extra.append(f"{unlit_segments} unlit")
+        suffix = f" ({', '.join(extra)})" if extra else ""
+        return (
+            "caution",
+            f"Caution: crosses {flooded_crossings} flooded {plural} ({EMERGENCY_FLOOD_SPEED_MULT:g}x slower){suffix}.",
+        )
+    # Zero flooded crossings: still verify stair / lighting policy barriers!
+    if policy_mode in ("step_free", "combined") and stairs_segments > 0:
+        plural = "segment" if stairs_segments == 1 else "segments"
+        return (
+            "caution",
+            f"0 flooded crossings, but includes {stairs_segments} stair {plural} (step-free route unavailable).",
+        )
+    if (
+        policy_mode in ("safe_lit", "combined")
+        and primary_cut_reason == "dark_only"
+        and unlit_segments > 0
+    ):
+        plural = "segment" if unlit_segments == 1 else "segments"
+        return (
+            "caution",
+            f"0 flooded crossings, but includes {unlit_segments} unlit {plural} (lit-only route unavailable).",
+        )
+    if uses_transit:
+        return (
+            "recommended",
+            f"0 flooded crossings using {transit_tag} to stay clear of closed surface roads.",
+        )
+    return (
+        "recommended",
+        "0 flooded crossings via open local streets.",
+    )
+
+
+def _emergency_penalty_dijkstra(
+    ctx: CityContext,
+    src_idx: int,
+    dst_set: frozenset[int] | set[int],
+    *,
+    policy_mode: str,
+    gtfs_mode: str,
+    severity_pct: float,
+    use_crowding: bool,
+    use_caution: bool,
+    flows: Sequence[float] | array | None,
+    quorum_blocked_idxs: frozenset[int] | set[int],
+    quorum_caution_idxs: frozenset[int] | set[int],
+    gate_overridden: bool,
+    restored_repair_idxs: frozenset[int] | set[int],
+    dynamic_gate_corridors: frozenset[int],
+    repair_edges: dict[int, tuple[int, ...] | list[int]],
+    gate_status: str,
+) -> dict[str, Any] | None:
+    """
+    Minimal-flood penalty Dijkstra for emergency fallback ONLY.
+    Hard-blocks neighbor-confirmed quorum closures (quorum_blocked_idxs) unless repaired.
+    Flooded/severity-cut edges receive EMERGENCY_FLOOD_PENALTY_MIN search weight and
+    EMERGENCY_FLOOD_SPEED_MULT realistic traversal slowdown.
+    """
+    csr = ctx.csr
+    num_nodes = csr.num_nodes
+    if src_idx < 0 or src_idx >= num_nodes or not dst_set:
+        return None
+
+    offsets = csr.offsets
+    targets = csr.targets
+    base_times = csr.base_times
+    capacities = csr.capacities
+    cut_thresholds = csr.cut_threshold_pct
+    disruption_tiers = csr.disruption_tiers
+    static_cautions = csr.static_cautions
+    lit_flags = csr.lit_flags
+    step_free_flags = csr.step_free_flags
+    is_road_flags = csr.is_road_flags
+    feed_group = csr.feed_group
+    dynamic_gate_mask = csr.dynamic_gate_mask
+    corridor_idx = csr.corridor_idx
+    repair_idx = csr.repair_idx
+    edge_u_idx = ctx.edge_u_idx
+
+    norm_gtfs = normalize_gtfs_mode(gtfs_mode)
+    sev_tier = severity_pct_to_tier(severity_pct)
+    sev_eps = severity_pct + SEVERITY_EPS
+    has_q_block = bool(quorum_blocked_idxs)
+    has_q_caution = bool(quorum_caution_idxs)
+    has_restores = bool(restored_repair_idxs)
+    has_flows = bool(use_crowding and flows is not None)
+    max_r = MAX_BPR_RATIO
+    is_gate_auto_cut = (not gate_overridden) and (severity_pct >= 20.0 - SEVERITY_EPS)
+
+    inf = math.inf
+    heappop = heapq.heappop
+    heappush = heapq.heappush
+    dist = [inf] * num_nodes
+    prev_edge = [-1] * num_nodes
+    edge_is_flooded: dict[int, bool] = {}
+    edge_real_time: dict[int, float] = {}
+    dist[src_idx] = 0.0
+    pq: list[tuple[float, int]] = [(0.0, src_idx)]
+    hit_dst: int | None = None
+
+    while pq:
+        d, u = heappop(pq)
+        if d > dist[u]:
+            continue
+        if u in dst_set:
+            hit_dst = u
+            break
+        start = offsets[u]
+        end = offsets[u + 1]
+        for ei in range(start, end):
+            fg = feed_group[ei]
+            if norm_gtfs == "road_only":
+                if fg != 0:
+                    continue
+            elif norm_gtfs == "full_gtfs":
+                if fg == 2:
+                    continue
+            elif fg == 1:
+                continue
+
+            c_idx = corridor_idx[ei]
+            is_rep = has_restores and repair_idx[ei] in restored_repair_idxs
+
+            # Hard-block 5+ neighbor-confirmed closures unless explicitly repaired
+            if not is_rep and has_q_block and c_idx in quorum_blocked_idxs:
+                continue
+
+            # Determine flooded (severity-cut) status
+            ct = disruption_tiers[ei]
+            is_dyn = (dynamic_gate_mask[ei] == 1) or (c_idx in dynamic_gate_corridors)
+            if is_rep:
+                is_flooded = False
+            elif is_dyn and gate_status == "EDGE_BLOCK":
+                # Auto severity closure (quorum closures already hard-blocked above)
+                is_flooded = is_gate_auto_cut or (ct > 0 and (cut_thresholds[ei] <= sev_eps or ct <= sev_tier))
+            else:
+                is_flooded = ct > 0 and (cut_thresholds[ei] <= sev_eps or ct <= sev_tier)
+
+            bt = base_times[ei]
+            is_caut = (not is_rep) and (
+                (use_caution and static_cautions[ei] > 0)
+                or (has_q_caution and c_idx in quorum_caution_idxs)
+                or (is_dyn and gate_status == "CAUTION")
+            )
+
+            if is_flooded:
+                real_t = bt * EMERGENCY_FLOOD_SPEED_MULT
+                search_w = real_t + EMERGENCY_FLOOD_PENALTY_MIN
+            else:
+                mult = CAUTION_SPEED_MULTIPLIER if is_caut else 1.0
+                real_t = bt * mult
+                if has_flows:
+                    f_val = flows[ei]  # type: ignore[index]
+                    if f_val > 0.0:
+                        cap = capacities[ei]
+                        inv_c = (1.0 / cap) if cap > 0.0 else 0.0
+                        r = f_val * inv_c
+                        if r > max_r:
+                            r = max_r
+                        alpha = ROAD_BPR_ALPHA if is_road_flags[ei] else TRANSIT_BPR_ALPHA
+                        real_t += (alpha * bt) * (r * r)
+                search_w = real_t
+
+            v = targets[ei]
+            nd = d + search_w
+            if nd < dist[v]:
+                dist[v] = nd
+                prev_edge[v] = ei
+                edge_is_flooded[ei] = is_flooded
+                edge_real_time[ei] = real_t
+                heappush(pq, (nd, v))
+
+    if hit_dst is None:
+        return None
+
+    edges_rev: list[int] = []
+    cur = hit_dst
+    visited: set[int] = set()
+    while cur != src_idx:
+        if cur in visited or len(edges_rev) >= num_nodes:
+            return None
+        visited.add(cur)
+        ei = prev_edge[cur]
+        if ei < 0:
+            return None
+        edges_rev.append(ei)
+        cur = edge_u_idx[ei]
+    edges_rev.reverse()
+
+    flooded_edges: set[int] = set()
+    unlit_segments = 0
+    stairs_segments = 0
+    uses_transit = False
+    eta_min = 0.0
+    et_map: dict[int, float] = {}
+
+    for ei in edges_rev:
+        et = edge_real_time.get(ei, base_times[ei])
+        et_map[ei] = et
+        eta_min += et
+        if edge_is_flooded.get(ei, False):
+            flooded_edges.add(ei)
+        if not lit_flags[ei]:
+            unlit_segments += 1
+        if not step_free_flags[ei]:
+            stairs_segments += 1
+        if feed_group[ei] != 0:
+            uses_transit = True
+
+    return {
+        "hit_dst": hit_dst,
+        "edges": edges_rev,
+        "flooded_edge_set": flooded_edges,
+        "edge_times": et_map,
+        "eta_min": round(eta_min, 2),
+        "flooded_crossings": len(flooded_edges),
+        "unlit_segments": unlit_segments,
+        "stairs_segments": stairs_segments,
+        "edge_count": len(edges_rev),
+        "uses_transit": uses_transit,
+        "gtfs_mode_used": norm_gtfs,
+    }
+
+
+def solve_emergency_fallback(
+    ctx: CityContext,
+    src_idx: int,
+    dst_set: frozenset[int] | set[int],
+    *,
+    query_kind: str,
+    origin_ward_id: str,
+    active_result: dict[str, Any],
+    mode: str,
+    gtfs_mode: str,
+    severity_pct: float,
+    use_crowding: bool = True,
+    use_caution: bool = True,
+    flows: Sequence[float] | array | None = None,
+    quorum_blocked_idxs: frozenset[int] | set[int] = frozenset(),
+    quorum_caution_idxs: frozenset[int] | set[int] = frozenset(),
+    gate_overridden: bool = False,
+    restored_repair_idxs: frozenset[int] | set[int] = frozenset(),
+    active_state: tuple[Any, ...] | None = None,
+) -> dict[str, Any]:
+    """
+    Compute compulsory structured fallback options when primary solve_custom_od returns None.
+    Never mutates evaluate_city_msa() parity. Uses matched-subnet flows only (flows=None for
+    cross-subnet transit/osm_bus candidates, flagged via is_uncrowded_estimate=True).
+    """
+    norm_mode = normalize_policy_mode(mode)
+    norm_gtfs = normalize_gtfs_mode(gtfs_mode)
+    q_blocked = frozenset(quorum_blocked_idxs)
+    q_caution = frozenset(quorum_caution_idxs)
+    restored = frozenset(restored_repair_idxs)
+    dyn_corrs = _ctx_dynamic_gate_corridors(ctx)
+    rep_edges = _ctx_repair_edges(ctx)
+    gate_status = effective_dynamic_gate_status(
+        severity_pct=severity_pct,
+        gate_overridden=gate_overridden,
+        quorum_blocked_idxs=q_blocked,
+        quorum_caution_idxs=q_caution,
+        dynamic_gate_corridor_idxs=dyn_corrs,
+    )
+
+    # Determine primary_cut_reason (using FallbackCutReason literal — supports quorum_blocked!)
+    primary_cut_reason = "physical_cut"
+    if q_blocked:
+        no_q_hit, _, _, _ = solve_custom_od(
+            ctx,
+            src_idx,
+            dst_set,
+            mode=norm_mode,
+            gtfs_mode=norm_gtfs,
+            severity_pct=severity_pct,
+            use_crowding=use_crowding,
+            use_caution=use_caution,
+            flows=flows,
+            quorum_blocked_idxs=frozenset(),
+            quorum_caution_idxs=q_caution,
+            gate_overridden=gate_overridden,
+            restored_repair_idxs=restored,
+            active_state=None,
+        )
+        if no_q_hit is not None:
+            primary_cut_reason = "quorum_blocked"
+    if primary_cut_reason != "quorum_blocked":
+        ward_iso = "none"
+        for wr in active_result.get("ward_results") or ():
+            if str(wr.get("ward_id")) == origin_ward_id:
+                ward_iso = str(wr.get("isolate_reason") or "none")
+                break
+        if ward_iso in ("physical_cut", "accessibility_barrier", "dark_only"):
+            primary_cut_reason = ward_iso
+        elif norm_mode == "step_free":
+            primary_cut_reason = "accessibility_barrier"
+        elif norm_mode == "safe_lit":
+            primary_cut_reason = "dark_only"
+
+    # Build POI node lookup for hospitals (and target POIs)
+    poi_by_node: dict[int, dict[str, Any]] = {}
+    hosp_nodes: set[int] = set()
+    for p in ctx.pois:
+        nidx = int(p.get("node_idx", -1))
+        if nidx >= 0:
+            if p.get("poi_type") == "hospital":
+                hosp_nodes.add(nidx)
+                poi_by_node[nidx] = p
+            elif nidx not in poi_by_node:
+                poi_by_node[nidx] = p
+    hosp_fset = frozenset(hosp_nodes)
+
+    candidate_specs: list[tuple[str, str, str, frozenset[int], bool]] = []
+    # (kind, label_prefix, cand_gtfs, target_nodes, is_same_dest_query)
+    if query_kind == "custom_od":
+        candidate_specs.append(
+            ("emergency_road_same_dest", "Same destination (emergency road)", "road_only", frozenset(dst_set), True)
+        )
+    candidate_specs.append(
+        ("emergency_road_nearest_hospital", "Nearest hospital (emergency road)", "road_only", hosp_fset, False)
+    )
+    if norm_gtfs != "osm_bus_fallback":
+        if query_kind == "custom_od":
+            candidate_specs.append(
+                ("osm_bus_same_dest", "Same destination (OSM bus links)", "osm_bus_fallback", frozenset(dst_set), True)
+            )
+        candidate_specs.append(
+            ("osm_bus_nearest_hospital", "Nearest hospital (OSM bus links)", "osm_bus_fallback", hosp_fset, False)
+        )
+    if norm_gtfs != "full_gtfs" and bool(ctx.meta.get("has_full_gtfs", True)):
+        if query_kind == "custom_od":
+            candidate_specs.append(
+                ("transit_same_dest", "Same destination (bus & metro)", "full_gtfs", frozenset(dst_set), True)
+            )
+        candidate_specs.append(
+            ("transit_nearest_hospital", "Nearest hospital (bus & metro)", "full_gtfs", hosp_fset, False)
+        )
+
+    verdict_rank = {"recommended": 0, "caution": 1, "high_risk": 2}
+    deduped: dict[tuple[int, str, tuple[int, ...]], dict[str, Any]] = {}
+
+    for kind, label_prefix, cand_gtfs, target_nodes, _ in candidate_specs:
+        if not target_nodes:
+            continue
+        # Matched-subnet flow rule: never feed road_only flows into full_gtfs or osm_bus_fallback!
+        cand_flows = flows if (flows is not None and cand_gtfs == norm_gtfs) else None
+        is_uncrowded = cand_flows is None
+        res = _emergency_penalty_dijkstra(
+            ctx,
+            src_idx,
+            target_nodes,
+            policy_mode=norm_mode,
+            gtfs_mode=cand_gtfs,
+            severity_pct=severity_pct,
+            use_crowding=use_crowding and (cand_flows is not None),
+            use_caution=use_caution,
+            flows=cand_flows,
+            quorum_blocked_idxs=q_blocked,
+            quorum_caution_idxs=q_caution,
+            gate_overridden=gate_overridden,
+            restored_repair_idxs=restored,
+            dynamic_gate_corridors=dyn_corrs,
+            repair_edges=rep_edges,
+            gate_status=gate_status,
+        )
+        if res is None:
+            continue
+        hit_dst = int(res["hit_dst"])
+        is_same_dest = bool(query_kind == "custom_od" and hit_dst in dst_set)
+        verdict, verdict_reason = _classify_fallback_verdict(
+            flooded_crossings=res["flooded_crossings"],
+            unlit_segments=res["unlit_segments"],
+            stairs_segments=res["stairs_segments"],
+            uses_transit=res["uses_transit"],
+            gtfs_mode_used=cand_gtfs,
+            policy_mode=norm_mode,
+            primary_cut_reason=primary_cut_reason,
+        )
+        poi = poi_by_node.get(hit_dst)
+        dest_id = str(poi["poi_id"]) if poi else None
+        dest_name = str(poi["poi_name"]) if poi else f"Node {hit_dst}"
+        dest_type = str(poi["poi_type"]) if poi else None
+        opt_id = f"{kind}:{dest_id or hit_dst}"
+        candidate = {
+            "option_id": opt_id,
+            "kind": kind,
+            "label": label_prefix,
+            "verdict": verdict,
+            "verdict_reason": verdict_reason,
+            "destination_id": dest_id,
+            "destination_name": dest_name,
+            "destination_type": dest_type,
+            "eta_min": res["eta_min"],
+            "is_uncrowded_estimate": is_uncrowded,
+            "flooded_crossings": res["flooded_crossings"],
+            "unlit_segments": res["unlit_segments"],
+            "stairs_segments": res["stairs_segments"],
+            "edge_count": res["edge_count"],
+            "uses_transit": res["uses_transit"],
+            "gtfs_mode_used": cand_gtfs,
+            "is_same_dest": is_same_dest,
+            # Internal fields used by main.py to stitch GeoJSON & ItinerarySteps
+            "_edges": res["edges"],
+            "_flooded_edge_set": res["flooded_edge_set"],
+            "_edge_times": res["edge_times"],
+            "_cand_flows": cand_flows,
+            "_destination_node_idx": hit_dst,
+        }
+        sig = (hit_dst, cand_gtfs, tuple(res["edges"]))
+        prev = deduped.get(sig)
+        if prev is None or (candidate["is_same_dest"] and not prev["is_same_dest"]):
+            deduped[sig] = candidate
+
+    options = list(deduped.values())
+    if query_kind == "custom_od":
+        options.sort(
+            key=lambda o: (
+                verdict_rank.get(o["verdict"], 9),
+                o["flooded_crossings"],
+                0 if o["is_same_dest"] else 1,
+                o["eta_min"],
+                o["unlit_segments"] + o["stairs_segments"],
+                o["option_id"],
+            )
+        )
+    else:
+        options.sort(
+            key=lambda o: (
+                verdict_rank.get(o["verdict"], 9),
+                o["flooded_crossings"],
+                o["eta_min"],
+                o["unlit_segments"] + o["stairs_segments"],
+                o["option_id"],
+            )
+        )
+
+    rec_id = options[0]["option_id"] if options else None
+    note = (
+        f"Emergency detours penalize flooded stretches (+{EMERGENCY_FLOOD_PENALTY_MIN:g} min weight, "
+        f"{EMERGENCY_FLOOD_SPEED_MULT:g}x slower). Neighbor-confirmed closures stay hard-blocked."
+    )
+    if not options:
+        note = (
+            "All routes (including emergency narrow-road detours and transit) are blocked "
+            "under current flood and neighbor-confirmed closures."
+        )
+    return {
+        "label": "SIMULATED",
+        "primary_cut_reason": primary_cut_reason,
+        "quorum_blocked_avoided": len(q_blocked),
+        "recommended_option_id": rec_id,
+        "flood_penalty_note": note,
+        "options": options,
+    }
 
 
 # ---------------------------------------------------------------------------

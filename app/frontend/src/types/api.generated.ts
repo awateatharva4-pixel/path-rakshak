@@ -10,6 +10,9 @@ export type AttrSource = 'official_gis' | 'osm_tag' | 'highway_proxy' | 'assumed
 export type FaultCategory = 'broken_bridge' | 'waterlogging' | 'dark_street' | 'blocked_stairs' | 'lane_cut';
 export type QuorumStatus = 'CLEAR' | 'UNVERIFIED_LOGGED' | 'CAUTION' | 'EDGE_BLOCK';
 export type IsolateReason = 'none' | 'physical_cut' | 'accessibility_barrier' | 'dark_only';
+export type FallbackCutReason = 'physical_cut' | 'accessibility_barrier' | 'dark_only' | 'quorum_blocked';
+export type FallbackKind = 'transit_same_dest' | 'transit_nearest_hospital' | 'osm_bus_same_dest' | 'osm_bus_nearest_hospital' | 'emergency_road_nearest_hospital' | 'emergency_road_same_dest';
+export type FallbackVerdict = 'recommended' | 'caution' | 'high_risk';
 export type CorridorStatus = 'active' | 'disrupted' | 'quorum_blocked' | 'repaired';
 export type PoiType = 'hospital' | 'school' | 'market';
 export type SimSource = 'preset_cache' | 'lru_cache' | 'live_csr_solver' | 'live_custom_od';
@@ -60,6 +63,11 @@ export interface BenchmarkRow {
   use_crowding: boolean;
 }
 
+export interface BenchmarksResponse {
+  benchmark_rows: Array<BenchmarkRow>;
+  city_id: string;
+}
+
 export interface CitiesResponse {
   cities: Array<CitySummary>;
   default_city: string;
@@ -108,6 +116,38 @@ export interface DarkCorridorSummary {
   display_name: string;
   lit_source: "official_gis" | "osm_tag" | "highway_proxy" | "assumed_transit";
   on_active_route: boolean;
+}
+
+export interface EmergencyFallbackBundle {
+  flood_penalty_note: string;
+  label: "SIMULATED";
+  options: Array<EmergencyFallbackOption>;
+  primary_cut_reason: "physical_cut" | "accessibility_barrier" | "dark_only" | "quorum_blocked";
+  quorum_blocked_avoided: number;
+  recommended_option_id?: string | null;
+}
+
+export interface EmergencyFallbackOption {
+  destination_id?: string | null;
+  destination_name: string;
+  destination_type?: "hospital" | "school" | "market" | null;
+  edge_count: number;
+  eta_min: number;
+  flooded_crossings: number;
+  gtfs_mode_used: "full_gtfs" | "osm_bus_fallback" | "road_only";
+  is_same_dest: boolean;
+  is_uncrowded_estimate: boolean;
+  itinerary_steps: Array<ItineraryStep>;
+  kind: "transit_same_dest" | "transit_nearest_hospital" | "osm_bus_same_dest" | "osm_bus_nearest_hospital" | "emergency_road_nearest_hospital" | "emergency_road_same_dest";
+  label: string;
+  option_id: string;
+  route_breadcrumb: Array<string>;
+  routes_geojson: Record<string, unknown>;
+  stairs_segments: number;
+  unlit_segments: number;
+  uses_transit: boolean;
+  verdict: "recommended" | "caution" | "high_risk";
+  verdict_reason: string;
 }
 
 export interface ErTriageRow {
@@ -177,11 +217,13 @@ export interface IntersectionMeta {
 export interface ItineraryStep {
   corridor_id: string;
   display_name: string;
+  flooded?: boolean;
   lit: boolean;
   lit_source: "official_gis" | "osm_tag" | "highway_proxy" | "assumed_transit";
   load_ratio: number;
   minutes: number;
   mode: string;
+  segment_coords?: Array<Array<number>> | null;
   step_free: boolean;
   step_idx: number;
   step_source: "official_gis" | "osm_tag" | "highway_proxy" | "assumed_transit";
@@ -306,6 +348,7 @@ export interface SimulateResponse {
   city_id: string;
   corridor_states: Record<string, CorridorRuntimeState>;
   disrupted_geojson: Record<string, unknown>;
+  emergency_fallback?: EmergencyFallbackBundle | null;
   fault_version: number;
   itinerary_steps: Array<ItineraryStep>;
   kpis: SimulationKpis;
@@ -404,11 +447,6 @@ export interface WardMeta {
   population: number;
   ward_id: string;
   ward_name: string;
-}
-
-export interface BenchmarksResponse {
-  benchmark_rows: BenchmarkRow[];
-  city_id: string;
 }
 
 export interface WardRuntimeState {

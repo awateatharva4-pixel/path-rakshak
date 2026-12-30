@@ -142,13 +142,30 @@ def _edge_time(
     return float(mults_or_times[ei])
 
 
+def _oriented_edge_coords(ctx: CityContext, ei: int, corridor: Mapping[str, Any]) -> list[list[float]]:
+    coords = _corridor_coords(corridor)
+    if coords:
+        is_fwd = ctx.edge_u_idx[ei] == corridor.get("start_node_idx")
+        seq = coords if is_fwd else reversed(coords)
+        return [[round(float(pt[0]), 6), round(float(pt[1]), 6)] for pt in seq]
+    out: list[list[float]] = []
+    for nidx in (ctx.edge_u_idx[ei], ctx.csr.targets[ei]):
+        if 0 <= nidx < len(ctx.node_coords):
+            lon, lat = ctx.node_coords[nidx]
+            out.append([round(float(lon), 6), round(float(lat), 6)])
+    return out
+
+
 def build_itinerary_steps(
     ctx: CityContext,
     edge_idx_list: Sequence[int],
     flows: Sequence[float] | None,
     mults_or_times: Mapping[int, float] | Sequence[float] | None,
+    *,
+    flooded_edge_set: frozenset[int] | set[int] = frozenset(),
+    include_coords: bool = True,
 ) -> list[dict[str, Any]]:
-    """Collapse consecutive edges sharing (display_name, mode, lit, step_free) into ItineraryStep dicts."""
+    """Collapse consecutive edges sharing (display_name, mode, lit, step_free, flooded) into ItineraryStep dicts."""
     if not edge_idx_list:
         return []
     corridor_idx_arr = ctx.csr.corridor_idx
@@ -156,6 +173,7 @@ def build_itinerary_steps(
     base_times = ctx.csr.base_times
     corridors_by_idx = ctx.corridors_by_idx
     edge_solver_modes = ctx.edge_solver_modes
+    has_flood_set = bool(flooded_edge_set)
 
     steps: list[dict[str, Any]] = []
     cur: dict[str, Any] | None = None
@@ -175,13 +193,16 @@ def build_itinerary_steps(
         lit_source = str(corridor.get("lit_source", "highway_proxy"))
         step_free = bool(corridor.get("step_free", True))
         step_source = str(corridor.get("step_source", "highway_proxy"))
+        is_flooded = has_flood_set and (ei in flooded_edge_set)
         edge_min = _edge_time(ei, mults_or_times, base_times)
         cap = capacities[ei] if ei < len(capacities) else 1.0
         f_val = float(flows[ei]) if (flows is not None and ei < len(flows)) else 0.0
         load_ratio = f_val / (cap if cap > 1.0 else 1.0)
+        seg_pts = _oriented_edge_coords(ctx, ei, corridor) if include_coords else None
 
         if (
             cur is not None
+            and cur["flooded"] == is_flooded
             and (
                 cur["corridor_id"] == cid
                 or (
@@ -197,7 +218,18 @@ def build_itinerary_steps(
                 cur["_load_raw"] = load_ratio
             cur["lit_source"] = _more_conservative_source(cur["lit_source"], lit_source)
             cur["step_source"] = _more_conservative_source(cur["step_source"], step_source)
+            if include_coords and seg_pts:
+                existing: list[list[float]] = cur["segment_coords"]
+                for pt in seg_pts:
+                    if not existing or existing[-1][0] != pt[0] or existing[-1][1] != pt[1]:
+                        existing.append(pt)
         else:
+            step_coords: list[list[float]] | None = None
+            if include_coords and seg_pts:
+                step_coords = []
+                for pt in seg_pts:
+                    if not step_coords or step_coords[-1][0] != pt[0] or step_coords[-1][1] != pt[1]:
+                        step_coords.append(pt)
             cur = {
                 "step_idx": len(steps) + 1,
                 "corridor_id": cid,
@@ -207,6 +239,8 @@ def build_itinerary_steps(
                 "lit_source": lit_source,
                 "step_free": step_free,
                 "step_source": step_source,
+                "flooded": is_flooded,
+                "segment_coords": step_coords,
                 "_minutes_raw": edge_min,
                 "_load_raw": load_ratio,
             }
@@ -376,18 +410,12 @@ def build_overlays(
 
     er_triage_rows.sort(key=_ward_sort_key)
 
+    # Lock selected_row strictly to origin_ward_id — never substitute another ward's hospital!
     selected_row: dict[str, Any] | None = None
     for row in er_triage_rows:
         if row["ward_id"] == origin_ward_id:
             selected_row = row
             break
-    if selected_row is None or not selected_row["reachable"]:
-        for row in er_triage_rows:
-            if row["reachable"]:
-                selected_row = row
-                break
-    if selected_row is None and er_triage_rows:
-        selected_row = er_triage_rows[0]
 
     if od_er_override is not None:
         simulated_er = {

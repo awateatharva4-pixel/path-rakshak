@@ -219,7 +219,7 @@ const InjectFaultModalDialog: React.FC = () => {
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        zIndex: 50,
+        zIndex: 60,
         padding: 16,
       }}
     >

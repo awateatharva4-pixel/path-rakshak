@@ -54,6 +54,7 @@ from app.backend.csr_solver import (
     rank_repair_roi,
     severity_pct_to_tier,
     solve_custom_od,
+    solve_emergency_fallback,
 )
 from app.backend.data_store import CityContext, CityStoreManager
 from app.backend.models import (
@@ -1265,6 +1266,7 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
 
             # Route selection & GeoJSON stitching (reuse precomputed active_state arrays)
             naive_route_edges: list[int] = []
+            emergency_fallback_payload: dict[str, Any] | None = None
             if body.query_kind in ("custom_od", "nearest_er"):
                 if dst_set is None:
                     raise HTTPException(
@@ -1294,6 +1296,54 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
                     "destination_node_idx": hit_dst,
                     "travel_min": round(od_real_min, 2) if hit_dst is not None else None,
                 }
+                if hit_dst is None and src_idx not in dst_set:
+                    raw_fb = solve_emergency_fallback(
+                        ctx,
+                        src_idx,
+                        dst_set,
+                        query_kind=body.query_kind,
+                        origin_ward_id=body.origin_ward,
+                        active_result=active_res,
+                        mode=norm_mode,
+                        gtfs_mode=norm_gtfs,
+                        severity_pct=sev_key,
+                        use_crowding=body.use_crowding,
+                        use_caution=body.use_caution,
+                        flows=active_res["flows"],
+                        quorum_blocked_idxs=q_blocked,
+                        quorum_caution_idxs=q_caution,
+                        gate_overridden=gate_overridden,
+                        restored_repair_idxs=restored_repair_idxs,
+                        active_state=active_state,
+                    )
+                    fb_options_out: list[dict[str, Any]] = []
+                    for opt in raw_fb["options"]:
+                        opt_edges = opt.pop("_edges")
+                        opt_flooded = opt.pop("_flooded_edge_set")
+                        opt_edge_times = opt.pop("_edge_times")
+                        opt_flows = opt.pop("_cand_flows")
+                        opt_dst_node = opt.pop("_destination_node_idx")
+                        opt_extra = {
+                            "query_kind": body.query_kind,
+                            "origin_ward": body.origin_ward,
+                            "destination_node_idx": opt_dst_node,
+                            "travel_min": opt["eta_min"],
+                            "fallback_option_id": opt["option_id"],
+                        }
+                        opt_steps = build_itinerary_steps(
+                            ctx,
+                            opt_edges,
+                            opt_flows,
+                            opt_edge_times,
+                            flooded_edge_set=opt_flooded,
+                            include_coords=True,
+                        )
+                        opt["routes_geojson"] = build_route_features(ctx, opt_edges, "fallback", opt_extra)
+                        opt["itinerary_steps"] = opt_steps
+                        opt["route_breadcrumb"] = build_route_breadcrumb(opt_steps)
+                        fb_options_out.append(opt)
+                    raw_fb["options"] = fb_options_out
+                    emergency_fallback_payload = raw_fb
                 if naive_res is not None:
                     if active_is_naive:
                         n_hit, naive_route_edges, n_real_min = hit_dst, active_route_edges, od_real_min
@@ -1551,6 +1601,7 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
                 "itinerary_steps": itinerary_steps,
                 "overlays": overlays,
                 "benchmark_rows": [] if is_sparse else ctx.benchmark_rows,
+                "emergency_fallback": emergency_fallback_payload,
                 "pii_stored_bytes": 0,
             }
 
