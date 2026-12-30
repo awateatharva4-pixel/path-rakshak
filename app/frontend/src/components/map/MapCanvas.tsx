@@ -241,13 +241,6 @@ function extractRouteEndpoints(fc: GeoJSON.FeatureCollection | null | undefined)
   };
 }
 
-const ROUTE_DASH_SEQUENCE: number[][] = [
-  [0, 1, 2, 3.5],
-  [0, 2, 2, 2.5],
-  [0, 3, 2, 1.5],
-  [0, 4, 2, 0.5],
-];
-
 const CLEARABLE_SOURCES = [
   "corridors",
   "wards",
@@ -716,7 +709,6 @@ export const MapCanvas: React.FC = () => {
 
   const [mapLoaded, setMapLoaded] = useState<boolean>(false);
   const [webglFailed, setWebglFailed] = useState<boolean>(detectWebglUnsupported);
-  const [reducedMotion, setReducedMotion] = useState<boolean>(prefersReducedMotion);
   const [layersOpen, setLayersOpen] = useState<boolean>(false);
   const [opsOpen, setOpsOpen] = useState<boolean>(false);
   const [trackerOpen, setTrackerOpen] = useState<boolean>(false);
@@ -739,14 +731,6 @@ export const MapCanvas: React.FC = () => {
   useEffect(() => {
     isDuskRef.current = isDusk;
   }, [isDusk]);
-
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const onChange = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, []);
 
   useEffect(() => {
     if (!visiblePoi && !layersOpen && !opsOpen && !trackerOpen) return;
@@ -1101,23 +1085,6 @@ export const MapCanvas: React.FC = () => {
             "line-width": 5,
             "line-color": isDuskRef.current ? "#34d399" : "#137a55",
             "line-opacity": 1,
-          },
-        });
-
-        map.addLayer({
-          id: "active-route-flow",
-          type: "line",
-          source: "active-route",
-          layout: {
-            "line-cap": "butt",
-            "line-join": "round",
-            visibility: prefersReducedMotion() ? "none" : "visible",
-          },
-          paint: {
-            "line-width": 2.4,
-            "line-color": isDuskRef.current ? "#ecfdf5" : "#d1fae5",
-            "line-opacity": 0.9,
-            "line-dasharray": ROUTE_DASH_SEQUENCE[0],
           },
         });
 
@@ -1562,47 +1529,6 @@ export const MapCanvas: React.FC = () => {
   }, [mapLoaded, activePoiId]);
 
   // Subtle flowing route dash animation (pauses when tab hidden or reduced-motion active)
-  const hasActiveRoute =
-    Array.isArray((simulation?.routes_geojson as { features?: unknown[] } | undefined)?.features) &&
-    ((simulation?.routes_geojson as { features?: unknown[] }).features?.length ?? 0) > 0;
-
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !mapLoaded || !map.getLayer("active-route-flow")) return;
-    if (reducedMotion || !hasActiveRoute) {
-      map.setLayoutProperty("active-route-flow", "visibility", "none");
-      return;
-    }
-    map.setLayoutProperty("active-route-flow", "visibility", "visible");
-    let step = 0;
-    let timer: number | null = null;
-
-    const start = () => {
-      if (timer !== null || document.hidden) return;
-      timer = window.setInterval(() => {
-        if (document.hidden || !map.getLayer("active-route-flow")) return;
-        step = (step + 1) % ROUTE_DASH_SEQUENCE.length;
-        map.setPaintProperty("active-route-flow", "line-dasharray", ROUTE_DASH_SEQUENCE[step]);
-      }, 180);
-    };
-    const stop = () => {
-      if (timer !== null) {
-        window.clearInterval(timer);
-        timer = null;
-      }
-    };
-    const onVisibility = () => {
-      if (document.hidden) stop();
-      else start();
-    };
-    start();
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      stop();
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [mapLoaded, hasActiveRoute, reducedMotion]);
-
   // Map-only Dusk Tint when policyMode === "safe_lit" ("Safe at Night") + basemap styling
   useEffect(() => {
     const map = mapRef.current;
@@ -1670,9 +1596,6 @@ export const MapCanvas: React.FC = () => {
     if (map.getLayer("active-route-line")) {
       map.setPaintProperty("active-route-line", "line-color", isDusk ? "#34d399" : "#137a55");
     }
-    if (map.getLayer("active-route-flow")) {
-      map.setPaintProperty("active-route-flow", "line-color", isDusk ? "#ecfdf5" : "#d1fae5");
-    }
     if (map.getLayer("ward-labels-symbol")) {
       map.setLayoutProperty("ward-labels-symbol", "icon-image", [
         "get",
@@ -1707,9 +1630,6 @@ export const MapCanvas: React.FC = () => {
         "line-opacity",
         loadingSim ? (isDusk ? 0.16 : 0.45) : isDusk ? 0.36 : 0.96
       );
-    }
-    if (map.getLayer("active-route-flow")) {
-      map.setPaintProperty("active-route-flow", "line-opacity", loadingSim ? 0.25 : 0.9);
     }
   }, [mapLoaded, loadingSim, isDusk]);
 
@@ -1822,7 +1742,14 @@ export const MapCanvas: React.FC = () => {
   const destPoiMeta = destinationId
     ? baseMap?.pois.find((p) => p.poi_id === destinationId)
     : undefined;
-  const destPlain = cleanPoiName(destPoiMeta?.poi_name ?? erOverlay?.hospital_name ?? "Destination");
+  const destWardMeta = destinationId
+    ? baseMap?.wards.find((w) => w.ward_id === destinationId)
+    : undefined;
+  const destPlain = destPoiMeta
+    ? cleanPoiName(destPoiMeta.poi_name)
+    : destWardMeta
+      ? cleanWardZoneName(destWardMeta.ward_name)
+      : cleanPoiName(erOverlay?.hospital_name ?? "Destination");
   const plainRoutePill =
     queryKind === "nearest_er"
       ? !simulation
