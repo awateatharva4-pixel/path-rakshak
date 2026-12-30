@@ -44,7 +44,7 @@ function buildWhyThisRoute(
   const reachedWards =
     totalWards != null ? Math.max(0, totalWards - kpis.isolated_wards) : null;
   const closedCount = scenario.corridors_cut;
-  const busSteps = steps.filter((s) => s.mode === "bus").length;
+  const busSteps = steps.filter((s) => s.mode.includes("bus") || s.mode.includes("gtfs")).length;
   const bridgeSteps = steps.filter((s) => s.mode === "bridge").length;
   const erSavedMin =
     kpis.naive_er_min != null ? Math.round(kpis.naive_er_min - kpis.effective_er_min) : 0;
@@ -204,6 +204,8 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
     previewRepairId,
     totalWards
   );
+  const activeBusSteps =
+    simulation?.itinerary_steps.filter((s) => s.mode.includes("bus") || s.mode.includes("gtfs")).length ?? 0;
 
   const fineTuneControls = (
     <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 6 }}>
@@ -853,6 +855,24 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
         }}
       >
         <strong style={{ color: "var(--text-primary)" }}>Why this route?</strong> {whyThisRoute}
+        {gtfsMode !== "road_only" && activeBusSteps > 0 && (
+          <div style={{ marginTop: 5 }}>
+            <button
+              type="button"
+              className="btn"
+              style={{
+                minHeight: 26,
+                padding: "2px 9px",
+                fontSize: 11,
+                borderRadius: 999,
+                fontWeight: 600,
+              }}
+              onClick={() => setGtfsMode("road_only")}
+            >
+              Includes bus/metro · Switch to Roads only
+            </button>
+          </div>
+        )}
         {cityId === "bengaluru" && policyMode === "step_free" && (
           <span
             className="caveat-chip"

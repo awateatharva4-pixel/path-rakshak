@@ -148,13 +148,6 @@ function polygonCentroid(coords: unknown): [number, number] | null {
   return count > 0 ? [sumLon / count, sumLat / count] : null;
 }
 
-const ROUTE_DASH_SEQUENCE: number[][] = [
-  [0, 1, 2, 3.5],
-  [0, 2, 2, 2.5],
-  [0, 3, 2, 1.5],
-  [0, 4, 2, 0.5],
-];
-
 const CLEARABLE_SOURCES = [
   "corridors",
   "wards",
@@ -485,7 +478,7 @@ export const MapCanvas: React.FC = () => {
   const [layers, setLayers] = useState({
     unlit: true,
     stairs: true,
-    transit: true,
+    transit: false,
     disrupted: true,
     naive: true,
   });
@@ -699,7 +692,7 @@ export const MapCanvas: React.FC = () => {
           id: "corridors-unlit",
           type: "line",
           source: "corridors",
-          filter: ["==", ["get", "lit"], false],
+          filter: ["all", ["!=", ["get", "mode"], "bus"], ["==", ["get", "lit"], false]],
           layout: { "line-cap": "butt" },
           paint: {
             "line-width": 2.8,
@@ -713,7 +706,7 @@ export const MapCanvas: React.FC = () => {
           id: "corridors-stairs",
           type: "line",
           source: "corridors",
-          filter: ["==", ["get", "step_free"], false],
+          filter: ["all", ["!=", ["get", "mode"], "bus"], ["==", ["get", "step_free"], false]],
           layout: { "line-cap": "butt" },
           paint: {
             "line-width": 3.2,
@@ -728,11 +721,12 @@ export const MapCanvas: React.FC = () => {
           type: "line",
           source: "corridors",
           filter: ["==", ["get", "mode"], "bus"],
+          layout: { visibility: "none" },
           paint: {
             "line-width": 1.4,
             "line-color": "#1e3a5f",
             "line-dasharray": [3, 4],
-            "line-opacity": 0.16,
+            "line-opacity": 0.26,
           },
         });
 
@@ -740,6 +734,7 @@ export const MapCanvas: React.FC = () => {
           id: "corridors-line",
           type: "line",
           source: "corridors",
+          filter: ["!=", ["get", "mode"], "bus"],
           layout: { "line-cap": "round", "line-join": "round" },
           paint: {
             "line-width": buildCorridorWidthExpr(false),
@@ -753,6 +748,7 @@ export const MapCanvas: React.FC = () => {
           id: "corridors-hit",
           type: "line",
           source: "corridors",
+          filter: ["!=", ["get", "mode"], "bus"],
           layout: { "line-cap": "round", "line-join": "round" },
           paint: {
             "line-width": isCoarsePointer ? 24 : 20,
@@ -813,23 +809,6 @@ export const MapCanvas: React.FC = () => {
             "line-width": 5,
             "line-color": isDuskRef.current ? "#34d399" : "#2c5e4f",
             "line-opacity": 1,
-          },
-        });
-
-        map.addLayer({
-          id: "active-route-flow",
-          type: "line",
-          source: "active-route",
-          layout: {
-            "line-cap": "butt",
-            "line-join": "round",
-            visibility: prefersReducedMotion() ? "none" : "visible",
-          },
-          paint: {
-            "line-width": 2.4,
-            "line-color": isDuskRef.current ? "#ecfdf5" : "#d1fae5",
-            "line-opacity": 0.9,
-            "line-dasharray": ROUTE_DASH_SEQUENCE[0],
           },
         });
 
@@ -1170,28 +1149,6 @@ export const MapCanvas: React.FC = () => {
     if (map.getLayer("pois-symbol")) map.setFilter("pois-symbol", secondaryFilter);
   }, [mapLoaded, activePoiId, baseMap]);
 
-  // Subtle flowing route dash animation (respects prefers-reduced-motion: reduce)
-  const hasActiveRoute =
-    Array.isArray((simulation?.routes_geojson as { features?: unknown[] } | undefined)?.features) &&
-    ((simulation?.routes_geojson as { features?: unknown[] }).features?.length ?? 0) > 0;
-
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !mapLoaded || !map.getLayer("active-route-flow")) return;
-    if (prefersReducedMotion() || !hasActiveRoute) {
-      map.setLayoutProperty("active-route-flow", "visibility", "none");
-      return;
-    }
-    map.setLayoutProperty("active-route-flow", "visibility", "visible");
-    let step = 0;
-    const timer = window.setInterval(() => {
-      if (!map.getLayer("active-route-flow")) return;
-      step = (step + 1) % ROUTE_DASH_SEQUENCE.length;
-      map.setPaintProperty("active-route-flow", "line-dasharray", ROUTE_DASH_SEQUENCE[step]);
-    }, 180);
-    return () => window.clearInterval(timer);
-  }, [mapLoaded, hasActiveRoute]);
-
   // Map-only Dusk Tint when policyMode === "safe_lit" ("Safe at Night") + basemap styling
   useEffect(() => {
     const map = mapRef.current;
@@ -1245,9 +1202,6 @@ export const MapCanvas: React.FC = () => {
     if (map.getLayer("active-route-line")) {
       map.setPaintProperty("active-route-line", "line-color", isDusk ? "#34d399" : "#2c5e4f");
     }
-    if (map.getLayer("active-route-flow")) {
-      map.setPaintProperty("active-route-flow", "line-color", isDusk ? "#ecfdf5" : "#d1fae5");
-    }
     if (map.getLayer("ward-labels-symbol")) {
       map.setLayoutProperty("ward-labels-symbol", "icon-image", [
         "get",
@@ -1270,36 +1224,55 @@ export const MapCanvas: React.FC = () => {
     if (map.getLayer("active-route-line")) {
       map.setPaintProperty("active-route-line", "line-opacity", loadingSim ? 0.55 : 1);
     }
-    if (map.getLayer("active-route-flow")) {
-      map.setPaintProperty("active-route-flow", "line-opacity", loadingSim ? 0.35 : 0.9);
-    }
   }, [mapLoaded, loadingSim]);
 
-  // Wire all Map Layer visibility toggles & gently dim bus connectors and background roads
+  // Wire all Map Layer visibility toggles & gate all 4 background transit layers when OFF
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapLoaded) return;
     const toggle = (id: string, on: boolean) => {
       if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
     };
+    const showBgTransit = layers.transit;
     toggle("corridors-unlit", layers.unlit);
     toggle("corridors-stairs", layers.stairs);
-    toggle("corridors-transit", layers.transit);
+    toggle("corridors-transit", showBgTransit);
     toggle("disrupted-line", layers.disrupted);
     toggle("naive-route-line", layers.naive && showNaiveOverlay);
 
+    const baseCorridorFilter: maplibregl.FilterSpecification | null = showBgTransit
+      ? null
+      : ["!=", ["get", "mode"], "bus"];
+    if (map.getLayer("corridors-line")) {
+      map.setFilter("corridors-line", baseCorridorFilter);
+    }
+    if (map.getLayer("corridors-hit")) {
+      map.setFilter("corridors-hit", baseCorridorFilter);
+    }
+    if (map.getLayer("corridors-unlit")) {
+      map.setFilter(
+        "corridors-unlit",
+        showBgTransit
+          ? ["==", ["get", "lit"], false]
+          : ["all", ["!=", ["get", "mode"], "bus"], ["==", ["get", "lit"], false]]
+      );
+      map.setPaintProperty("corridors-unlit", "line-opacity", isLargeGraph ? 0.14 : 0.25);
+    }
+    if (map.getLayer("corridors-stairs")) {
+      map.setFilter(
+        "corridors-stairs",
+        showBgTransit
+          ? ["==", ["get", "step_free"], false]
+          : ["all", ["!=", ["get", "mode"], "bus"], ["==", ["get", "step_free"], false]]
+      );
+      map.setPaintProperty("corridors-stairs", "line-opacity", isLargeGraph ? 0.18 : 0.3);
+    }
     if (map.getLayer("corridors-transit")) {
       map.setPaintProperty(
         "corridors-transit",
         "line-opacity",
-        gtfsMode === "road_only" ? 0.06 : 0.16
+        showBgTransit ? (gtfsMode === "road_only" ? 0.12 : 0.26) : 0
       );
-    }
-    if (map.getLayer("corridors-unlit")) {
-      map.setPaintProperty("corridors-unlit", "line-opacity", isLargeGraph ? 0.14 : 0.25);
-    }
-    if (map.getLayer("corridors-stairs")) {
-      map.setPaintProperty("corridors-stairs", "line-opacity", isLargeGraph ? 0.18 : 0.3);
     }
     if (map.getLayer("corridors-line")) {
       map.setPaintProperty(
