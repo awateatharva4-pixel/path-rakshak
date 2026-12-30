@@ -264,7 +264,7 @@ export const AppShell: React.FC = () => {
                 padding: "1px 7px",
                 fontSize: 12,
                 background: policePing ? "var(--accent-sage-soft)" : "transparent",
-                color: policePing ? "var(--accent-sage)" : "var(--text-muted)",
+                color: policePing ? "var(--accent-sage-text)" : "var(--text-muted)",
               }}
             >
               {policePing ? "ON" : "OFF"}
@@ -303,7 +303,7 @@ export const AppShell: React.FC = () => {
               minHeight: 38,
               border: "none",
               background: engineerView ? "var(--accent-sage-soft)" : "transparent",
-              color: engineerView ? "var(--accent-sage)" : "var(--text-secondary)",
+              color: engineerView ? "var(--accent-sage-text)" : "var(--text-secondary)",
               cursor: "pointer",
               fontFamily: "inherit",
               fontSize: 13,
@@ -428,7 +428,7 @@ export const AppShell: React.FC = () => {
               width: "100%",
               border: "none",
               background: engineerView ? "var(--accent-sage-soft)" : "transparent",
-              color: engineerView ? "var(--accent-sage)" : "var(--text-secondary)",
+              color: engineerView ? "var(--accent-sage-text)" : "var(--text-secondary)",
               cursor: "pointer",
               fontFamily: "inherit",
             }}

@@ -472,7 +472,7 @@ const InjectFaultModalDialog: React.FC = () => {
                 statusTone === "ok"
                   ? {
                       background: "var(--accent-sage-soft)",
-                      color: "var(--accent-sage)",
+                      color: "var(--accent-sage-text)",
                       borderRadius: 10,
                       padding: "8px 12px",
                       fontSize: 13,

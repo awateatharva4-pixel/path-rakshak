@@ -732,7 +732,7 @@ export const MapCanvas: React.FC = () => {
   const [layers, setLayers] = useState({
     unlit: true,
     stairs: true,
-    transit: true,
+    transit: false,
     disrupted: true,
   });
 
@@ -969,7 +969,7 @@ export const MapCanvas: React.FC = () => {
           type: "line",
           source: "corridors",
           minzoom: 12.2,
-          filter: ["==", ["get", "lit"], false],
+          filter: ["all", ["!=", ["get", "mode"], "bus"], ["==", ["get", "lit"], false]],
           layout: { "line-cap": "butt" },
           paint: {
             "line-width": 1.6,
@@ -984,7 +984,7 @@ export const MapCanvas: React.FC = () => {
           type: "line",
           source: "corridors",
           minzoom: 12.4,
-          filter: ["==", ["get", "step_free"], false],
+          filter: ["all", ["!=", ["get", "mode"], "bus"], ["==", ["get", "step_free"], false]],
           layout: { "line-cap": "butt" },
           paint: {
             "line-width": 1.8,
@@ -999,11 +999,12 @@ export const MapCanvas: React.FC = () => {
           type: "line",
           source: "corridors",
           filter: ["==", ["get", "mode"], "bus"],
+          layout: { visibility: "none" },
           paint: {
             "line-width": 1.3,
             "line-color": "#006fc4",
             "line-dasharray": [3, 4],
-            "line-opacity": 0.16,
+            "line-opacity": 0.24,
           },
         });
 
@@ -1011,6 +1012,7 @@ export const MapCanvas: React.FC = () => {
           id: "corridors-line",
           type: "line",
           source: "corridors",
+          filter: ["!=", ["get", "mode"], "bus"],
           layout: { "line-cap": "round", "line-join": "round" },
           paint: {
             "line-width": buildCorridorWidthExpr(false),
@@ -1024,6 +1026,7 @@ export const MapCanvas: React.FC = () => {
           id: "corridors-hit",
           type: "line",
           source: "corridors",
+          filter: ["!=", ["get", "mode"], "bus"],
           layout: { "line-cap": "round", "line-join": "round" },
           paint: {
             "line-width": isCoarsePointer ? 24 : 20,
@@ -1717,18 +1720,47 @@ export const MapCanvas: React.FC = () => {
     const toggle = (id: string, on: boolean) => {
       if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
     };
+    const showBgTransit = layers.transit;
     toggle("corridors-unlit", layers.unlit);
     toggle("corridors-stairs", layers.stairs);
-    toggle("corridors-transit", layers.transit && gtfsMode !== "road_only");
+    toggle("corridors-transit", showBgTransit);
     toggle("disrupted-line", layers.disrupted);
     toggle("naive-route-casing", showNaiveOverlay);
     toggle("naive-route-line", showNaiveOverlay);
 
+    const baseCorridorFilter: maplibregl.FilterSpecification | null = showBgTransit
+      ? null
+      : ["!=", ["get", "mode"], "bus"];
+    if (map.getLayer("corridors-line")) {
+      map.setFilter("corridors-line", baseCorridorFilter);
+    }
+    if (map.getLayer("corridors-hit")) {
+      map.setFilter("corridors-hit", baseCorridorFilter);
+    }
     if (map.getLayer("corridors-unlit")) {
+      map.setFilter(
+        "corridors-unlit",
+        showBgTransit
+          ? ["==", ["get", "lit"], false]
+          : ["all", ["!=", ["get", "mode"], "bus"], ["==", ["get", "lit"], false]]
+      );
       map.setPaintProperty("corridors-unlit", "line-opacity", isLargeGraph ? 0.12 : 0.22);
     }
     if (map.getLayer("corridors-stairs")) {
+      map.setFilter(
+        "corridors-stairs",
+        showBgTransit
+          ? ["==", ["get", "step_free"], false]
+          : ["all", ["!=", ["get", "mode"], "bus"], ["==", ["get", "step_free"], false]]
+      );
       map.setPaintProperty("corridors-stairs", "line-opacity", isLargeGraph ? 0.15 : 0.26);
+    }
+    if (map.getLayer("corridors-transit")) {
+      map.setPaintProperty(
+        "corridors-transit",
+        "line-opacity",
+        showBgTransit ? (gtfsMode === "road_only" ? 0.1 : 0.24) : 0
+      );
     }
     if (map.getLayer("corridors-line")) {
       map.setPaintProperty(

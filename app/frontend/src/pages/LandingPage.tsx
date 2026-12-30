@@ -318,7 +318,7 @@ const EntryPreviewMap: React.FC<{
           <text x="196" y="92">
             CUBBON PARK
           </text>
-          <text x="552" y="56">
+          <text x="614" y="242">
             LALBAGH
           </text>
         </g>
@@ -329,7 +329,7 @@ const EntryPreviewMap: React.FC<{
           fontWeight="700"
           letterSpacing="0.05em"
         >
-          <text x="358" y="144">
+          <text x="344" y="124">
             AVENUE RD
           </text>
           <text x="164" y="226">
