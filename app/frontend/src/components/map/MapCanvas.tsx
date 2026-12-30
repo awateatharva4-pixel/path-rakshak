@@ -8,6 +8,7 @@ import type { BaseMapResponse, GeoJsonCorridorProps, GeoJsonFeatureCollection } 
 import { cityShortLabel } from "../../utils/plainLabels";
 import { EdgeClickPopover } from "./EdgeClickPopover";
 import { SvgFallbackMap } from "./SvgFallbackMap";
+import { TravelModeTracker, type TravelModeId } from "./TravelModeTracker";
 
 const EMPTY_FC: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
 
@@ -1359,6 +1360,40 @@ export const MapCanvas: React.FC = () => {
     ? baseMap?.pois.find((p) => p.poi_id === destinationId)
     : undefined;
   const destPlain = destPoiMeta?.poi_name ?? erOverlay?.hospital_name ?? "Destination";
+
+  // Extract ordered [lng, lat] coordinates from active route GeoJSON for moving traveler marker
+  const activeRouteCoords: [number, number][] = [];
+  const routeFeatures = (simulation?.routes_geojson as { features?: Array<{ geometry?: { type?: string; coordinates?: unknown } }> } | undefined)?.features ?? [];
+  for (const feat of routeFeatures) {
+    const geom = feat?.geometry;
+    if (!geom || !Array.isArray(geom.coordinates)) continue;
+    if (geom.type === "LineString") {
+      for (const pt of geom.coordinates as number[][]) {
+        if (Array.isArray(pt) && pt.length >= 2) {
+          const prev = activeRouteCoords[activeRouteCoords.length - 1];
+          if (!prev || prev[0] !== pt[0] || prev[1] !== pt[1]) activeRouteCoords.push([pt[0], pt[1]]);
+        }
+      }
+    } else if (geom.type === "MultiLineString") {
+      for (const line of geom.coordinates as number[][][]) {
+        for (const pt of line) {
+          if (Array.isArray(pt) && pt.length >= 2) {
+            const prev = activeRouteCoords[activeRouteCoords.length - 1];
+            if (!prev || prev[0] !== pt[0] || prev[1] !== pt[1]) activeRouteCoords.push([pt[0], pt[1]]);
+          }
+        }
+      }
+    }
+  }
+  const savedMode = ((): TravelModeId => {
+    try {
+      const m = sessionStorage.getItem("pr_travel_mode");
+      if (m === "walk" || m === "bike" || m === "scooty" || m === "car") return m;
+    } catch {
+      // ignore storage errors
+    }
+    return "walk";
+  })();
   const plainRoutePill =
     queryKind === "nearest_er"
       ? !simulation
@@ -1772,6 +1807,35 @@ export const MapCanvas: React.FC = () => {
       </div>
 
       <EdgeClickPopover />
+
+      {/* Live Start-Point + Moving Travel Mode Marker (Walk / Bike / Scooty / Car) */}
+      {!webglFailed && mapLoaded && activeRouteCoords.length >= 2 && (
+        <div
+          style={{
+            position: "absolute",
+            left: 16,
+            bottom: 54,
+            zIndex: 14,
+            width: 310,
+            maxWidth: "calc(100% - 32px)",
+          }}
+        >
+          <TravelModeTracker
+            routeCoords={activeRouteCoords}
+            map={mapRef.current}
+            maplibreglRef={maplibregl}
+            destinationLabel={destPlain}
+            initialMode={savedMode}
+            onModeChange={(m) => {
+              try {
+                sessionStorage.setItem("pr_travel_mode", m);
+              } catch {
+                // ignore storage errors
+              }
+            }}
+          />
+        </div>
+      )}
 
       {!selectedEdge && visiblePoi && (
         <div className="edge-popover frosted-panel" role="region" aria-label="Place details">

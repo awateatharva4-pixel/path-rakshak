@@ -13,7 +13,7 @@ const TRAVEL_MODES: Array<{ id: TravelModeId; label: string; cta: string }> = [
 ];
 
 const ModeGlyph: React.FC<{ mode: TravelModeId; active: boolean }> = ({ mode, active }) => {
-  const color = active ? "#fffcec" : "#252726";
+  const color = active ? "#fffcec" : "#181b1e";
   if (mode === "walk") {
     return (
       <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -66,17 +66,17 @@ const EntryPreviewMap: React.FC<{
         height: 225,
         borderRadius: 16,
         overflow: "hidden",
-        border: "1px solid #d4ccbc",
-        background: "#f4f0e6",
+        border: "1px solid #dfd8cb",
+        background: "#f5f1ea",
       }}
     >
       <svg viewBox="0 0 700 265" preserveAspectRatio="xMidYMid slice" style={{ width: "100%", height: "100%", display: "block" }}>
-        <rect width="700" height="265" fill="#F4F0E6" />
-        <path d="M 155 58 Q 225 22 295 66 Q 320 116 250 132 Q 170 138 155 58 Z" fill="#DDE6DC" />
-        <path d="M 480 28 Q 570 18 605 68 Q 555 100 495 78 Z" fill="#DDE6DC" />
-        <path d="M 40 165 Q 105 155 120 205 Q 72 228 32 200 Z" fill="#E3EAE1" />
-        <path d="M -20 34 C 110 72, 210 10, 360 44 C 500 72, 600 18, 720 52" fill="none" stroke="#D2E0E3" strokeWidth="20" strokeLinecap="round" opacity="0.88" />
-        <g fill="#EAE4D7" stroke="#DFD8C8" strokeWidth="1">
+        <rect width="700" height="265" fill="#f5f1ea" />
+        <path d="M 155 58 Q 225 22 295 66 Q 320 116 250 132 Q 170 138 155 58 Z" fill="#d8e6d9" />
+        <path d="M 480 28 Q 570 18 605 68 Q 555 100 495 78 Z" fill="#d8e6d9" />
+        <path d="M 40 165 Q 105 155 120 205 Q 72 228 32 200 Z" fill="#d8e6d9" />
+        <path d="M -20 34 C 110 72, 210 10, 360 44 C 500 72, 600 18, 720 52" fill="none" stroke="#cee1ea" strokeWidth="20" strokeLinecap="round" opacity="0.88" />
+        <g fill="#EAE4D7" stroke="#dfd8cb" strokeWidth="1">
           <rect x="330" y="76" width="46" height="26" rx="3" />
           <rect x="386" y="70" width="54" height="32" rx="3" />
           <rect x="195" y="168" width="52" height="28" rx="3" />
@@ -93,7 +93,7 @@ const EntryPreviewMap: React.FC<{
           <path d="M 310 0 L 310 265" />
           <path d="M 480 0 L 480 265" />
         </g>
-        <g stroke="#DFD8C8" strokeWidth="1" fill="none">
+        <g stroke="#dfd8cb" strokeWidth="1" fill="none">
           <path d="M 0 198 L 700 198" />
           <path d="M 0 132 L 700 116" />
           <path d="M 0 76 L 700 70" />
@@ -101,32 +101,32 @@ const EntryPreviewMap: React.FC<{
           <path d="M 310 0 L 310 265" />
           <path d="M 480 0 L 480 265" />
         </g>
-        <g fontFamily="Plus Jakarta Sans, system-ui, sans-serif" fontSize="11.5" fill="#5D7466" fontWeight="600" letterSpacing="0.05em">
+        <g fontFamily="Plus Jakarta Sans, system-ui, sans-serif" fontSize="11.5" fill="#3f5d46" fontWeight="600" letterSpacing="0.05em">
           <text x="184" y="88">CUBBON PARK</text>
           <text x="506" y="56">LALBAGH</text>
         </g>
-        <g fontFamily="Plus Jakarta Sans, system-ui, sans-serif" fontSize="11.5" fill="#7D7B72" fontWeight="600" letterSpacing="0.05em">
+        <g fontFamily="Plus Jakarta Sans, system-ui, sans-serif" fontSize="11.5" fill="#5f5950" fontWeight="600" letterSpacing="0.05em">
           <text x="330" y="138">AVENUE RD</text>
           <text x="148" y="216">KR MARKET</text>
         </g>
-        <path d="M 96 198 L 245 198 C 330 198, 390 175, 465 142 L 580 78" fill="none" stroke="#9BB4AD" strokeWidth="2.4" opacity="0.65" />
+        <path d="M 96 198 L 245 198 C 330 198, 390 175, 465 142 L 580 78" fill="none" stroke="#6e7175" strokeWidth="2.4" opacity="0.65" />
         <path d="M 96 198 C 155 198, 185 142, 250 142 L 340 142 C 395 142, 425 94, 480 94 L 580 78" fill="none" stroke="#FFFFFF" strokeWidth="7.5" strokeLinecap="round" opacity="0.92" />
-        <path d="M 96 198 C 155 198, 185 142, 250 142 L 340 142 C 395 142, 425 94, 480 94 L 580 78" fill="none" stroke="#2C5E4F" strokeWidth="4.2" strokeLinecap="round" className="route-dash" />
+        <path d="M 96 198 C 155 198, 185 142, 250 142 L 340 142 C 395 142, 425 94, 480 94 L 580 78" fill="none" stroke="#137a55" strokeWidth="4.2" strokeLinecap="round" className="route-dash" />
         <g transform="translate(96, 198)">
-          <circle r="14" fill="#2C5E4F" opacity="0.18" />
-          <circle r="8" fill="#FCFBF8" stroke="#2C5E4F" strokeWidth="3.2" />
+          <circle r="14" fill="#137a55" opacity="0.18" />
+          <circle r="8" fill="#FCFBF8" stroke="#137a55" strokeWidth="3.2" />
         </g>
         <g transform="translate(96, 226)">
-          <rect x="-28" y="-10" width="56" height="20" rx="10" fill="#FFFFFF" stroke="#D4CCBC" strokeWidth="1" />
-          <text x="0" y="4" textAnchor="middle" fontSize="11.5" fontWeight="600" fill="#252726">Start</text>
+          <rect x="-28" y="-10" width="56" height="20" rx="10" fill="#FFFFFF" stroke="#dfd8cb" strokeWidth="1" />
+          <text x="0" y="4" textAnchor="middle" fontSize="11.5" fontWeight="600" fill="#181b1e">Start</text>
         </g>
         <g transform="translate(580, 78)">
-          <circle r="14" fill="#252726" opacity="0.14" />
-          <circle r="8.5" fill="#252726" stroke="#FCFBF8" strokeWidth="2.5" />
+          <circle r="14" fill="#181b1e" opacity="0.14" />
+          <circle r="8.5" fill="#181b1e" stroke="#FCFBF8" strokeWidth="2.5" />
         </g>
         <g transform="translate(580, 46)">
-          <rect x={-pillW / 2} y="-11" width={pillW} height="22" rx="11" fill="#FFFFFF" stroke="#D4CCBC" strokeWidth="1" />
-          <text x="0" y="4" textAnchor="middle" fontSize="11.5" fontWeight="600" fill="#252726">{destLabel}</text>
+          <rect x={-pillW / 2} y="-11" width={pillW} height="22" rx="11" fill="#FFFFFF" stroke="#dfd8cb" strokeWidth="1" />
+          <text x="0" y="4" textAnchor="middle" fontSize="11.5" fontWeight="600" fill="#181b1e">{destLabel}</text>
         </g>
       </svg>
 
@@ -138,16 +138,16 @@ const EntryPreviewMap: React.FC<{
           padding: "4px 10px",
           borderRadius: 999,
           background: "rgba(255,255,255,0.92)",
-          border: "1px solid #d4ccbc",
+          border: "1px solid #dfd8cb",
           fontSize: 11,
           fontWeight: 600,
-          color: "#252726",
+          color: "#181b1e",
           display: "flex",
           alignItems: "center",
           gap: 6,
         }}
       >
-        <span style={{ width: 6, height: 6, borderRadius: 999, background: "#2C5E4F" }} />
+        <span style={{ width: 6, height: 6, borderRadius: 999, background: "#137a55" }} />
         {cityLabel}
       </div>
 
@@ -164,8 +164,8 @@ const EntryPreviewMap: React.FC<{
           height: 32,
           borderRadius: 999,
           background: "rgba(255,255,255,0.95)",
-          border: "1px solid #d4ccbc",
-          color: "#2C5E4F",
+          border: "1px solid #dfd8cb",
+          color: "#137a55",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
@@ -224,7 +224,7 @@ export const LandingPage: React.FC = () => {
       {/* Clean Slim Top Bar */}
       <header className="landing-topbar">
         <div className="landing-topbar-inner">
-          <Link to="/" className="landing-brand" style={{ textDecoration: "none", color: "#252726" }}>
+          <Link to="/" className="landing-brand" style={{ textDecoration: "none", color: "#181b1e" }}>
             <span className="landing-brand-mark" aria-hidden="true">
               <Shield size={17} />
             </span>
@@ -234,16 +234,16 @@ export const LandingPage: React.FC = () => {
           </Link>
 
           <nav aria-label="Primary navigation" style={{ display: "flex", alignItems: "center", gap: 22, fontSize: 13, fontWeight: 500 }}>
-            <Link to="/" style={{ color: "#2C5E4F", fontWeight: 700, textDecoration: "none", borderBottom: "2px solid #2C5E4F", paddingBottom: 2 }}>
+            <Link to="/" style={{ color: "#137a55", fontWeight: 700, textDecoration: "none", borderBottom: "2px solid #137a55", paddingBottom: 2 }}>
               Home
             </Link>
-            <Link to="/reports" style={{ color: "#5D5F5B", textDecoration: "none" }}>
+            <Link to="/reports" style={{ color: "#5f5950", textDecoration: "none" }}>
               Report
             </Link>
-            <Link to="/safety" style={{ color: "#5D5F5B", textDecoration: "none" }}>
+            <Link to="/safety" style={{ color: "#5f5950", textDecoration: "none" }}>
               Safety
             </Link>
-            <Link to="/settings" style={{ color: "#5D5F5B", textDecoration: "none" }}>
+            <Link to="/settings" style={{ color: "#5f5950", textDecoration: "none" }}>
               Settings
             </Link>
           </nav>
@@ -257,9 +257,9 @@ export const LandingPage: React.FC = () => {
                 gap: 5,
                 padding: "6px 13px",
                 borderRadius: 999,
-                background: "#FBEAE5",
-                border: "1px solid #E5B8AC",
-                color: "#A23523",
+                background: "#FEECEC",
+                border: "1px solid #E5A9AB",
+                color: "#b51f24",
                 fontSize: 12,
                 fontWeight: 700,
                 textDecoration: "none",
@@ -276,8 +276,8 @@ export const LandingPage: React.FC = () => {
                 height: 32,
                 borderRadius: 999,
                 background: "#FFFFFF",
-                border: "1px solid #DDD6C7",
-                color: "#5D5F5B",
+                border: "1px solid #dfd8cb",
+                color: "#5f5950",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
@@ -299,10 +299,10 @@ export const LandingPage: React.FC = () => {
           style={{ maxWidth: 600, borderRadius: 26, boxShadow: "0 14px 38px rgba(37,39,38,0.09)" }}
         >
           <div style={{ padding: "24px 24px 12px", textAlign: "center" }}>
-            <h1 className="drop-title" style={{ margin: 0, fontSize: "clamp(2rem, 4vw, 2.4rem)", fontWeight: 700, color: "#1F2421" }}>
+            <h1 className="drop-title" style={{ margin: 0, fontSize: "clamp(2rem, 4vw, 2.4rem)", fontWeight: 700, color: "#181b1e" }}>
               Path <span>Rakshak</span>
             </h1>
-            <p style={{ margin: "4px 0 0", fontFamily: "'Newsreader', Georgia, serif", fontSize: 21, color: "#252726" }}>
+            <p style={{ margin: "4px 0 0", fontFamily: "'Newsreader', Georgia, serif", fontSize: 21, color: "#181b1e" }}>
               Your safe way home
             </p>
           </div>
@@ -313,39 +313,39 @@ export const LandingPage: React.FC = () => {
 
           <div style={{ padding: "0 24px 24px", display: "flex", flexDirection: "column", gap: 12 }}>
             {/* Clean Input Well with GPS, Clear, and Non-Overlapping Swap */}
-            <div style={{ background: "#F1EDE4", border: "1px solid #DDD6C7", borderRadius: 16, padding: 10, display: "flex", alignItems: "center", gap: 8 }}>
+            <div style={{ background: "#F1EDE4", border: "1px solid #dfd8cb", borderRadius: 16, padding: 10, display: "flex", alignItems: "center", gap: 8 }}>
               <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 6 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, background: "#FFFFFF", border: "1px solid #DDD6C7", borderRadius: 12, padding: "8px 12px" }}>
-                  <span style={{ width: 10, height: 10, borderRadius: 999, border: "2px solid #2C5E4F", background: "#fffcec", flexShrink: 0 }} />
+                <div style={{ display: "flex", alignItems: "center", gap: 8, background: "#FFFFFF", border: "1px solid #dfd8cb", borderRadius: 12, padding: "8px 12px" }}>
+                  <span style={{ width: 10, height: 10, borderRadius: 999, border: "2px solid #137a55", background: "#fffcec", flexShrink: 0 }} />
                   <input
                     type="text"
                     value={origin}
                     onChange={(e) => setOrigin(e.target.value)}
                     placeholder="Starting spot"
                     aria-label="Starting spot"
-                    style={{ width: "100%", border: "none", outline: "none", background: "transparent", fontSize: 13, fontWeight: 500, color: "#252726" }}
+                    style={{ width: "100%", border: "none", outline: "none", background: "transparent", fontSize: 13, fontWeight: 500, color: "#181b1e" }}
                   />
-                  <button type="button" onClick={handleLocate} title="Use my location" aria-label="Use my location" style={{ border: "none", background: "transparent", color: "#2C5E4F", cursor: "pointer", padding: 2, display: "flex" }}>
+                  <button type="button" onClick={handleLocate} title="Use my location" aria-label="Use my location" style={{ border: "none", background: "transparent", color: "#137a55", cursor: "pointer", padding: 2, display: "flex" }}>
                     <Crosshair size={14} aria-hidden="true" />
                   </button>
                   {origin && (
-                    <button type="button" onClick={() => setOrigin("")} aria-label="Clear starting spot" style={{ border: "none", background: "transparent", color: "#5D5F5B", cursor: "pointer", padding: 2, display: "flex" }}>
+                    <button type="button" onClick={() => setOrigin("")} aria-label="Clear starting spot" style={{ border: "none", background: "transparent", color: "#5f5950", cursor: "pointer", padding: 2, display: "flex" }}>
                       <X size={14} aria-hidden="true" />
                     </button>
                   )}
                 </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, background: "#FFFFFF", border: "1px solid #DDD6C7", borderRadius: 12, padding: "8px 12px" }}>
-                  <span style={{ width: 10, height: 10, borderRadius: 999, background: "#252726", flexShrink: 0 }} />
+                <div style={{ display: "flex", alignItems: "center", gap: 8, background: "#FFFFFF", border: "1px solid #dfd8cb", borderRadius: 12, padding: "8px 12px" }}>
+                  <span style={{ width: 10, height: 10, borderRadius: 999, background: "#181b1e", flexShrink: 0 }} />
                   <input
                     type="text"
                     value={destination}
                     onChange={(e) => setDestination(e.target.value)}
                     placeholder="Where are you headed?"
                     aria-label="Destination"
-                    style={{ width: "100%", border: "none", outline: "none", background: "transparent", fontSize: 13, fontWeight: 500, color: "#252726" }}
+                    style={{ width: "100%", border: "none", outline: "none", background: "transparent", fontSize: 13, fontWeight: 500, color: "#181b1e" }}
                   />
                   {destination && (
-                    <button type="button" onClick={() => setDestination("")} aria-label="Clear destination" style={{ border: "none", background: "transparent", color: "#5D5F5B", cursor: "pointer", padding: 2, display: "flex" }}>
+                    <button type="button" onClick={() => setDestination("")} aria-label="Clear destination" style={{ border: "none", background: "transparent", color: "#5f5950", cursor: "pointer", padding: 2, display: "flex" }}>
                       <X size={14} aria-hidden="true" />
                     </button>
                   )}
@@ -366,8 +366,8 @@ export const LandingPage: React.FC = () => {
                   height: 34,
                   borderRadius: 999,
                   background: "#FFFFFF",
-                  border: "1px solid #D4CCBC",
-                  color: "#252726",
+                  border: "1px solid #dfd8cb",
+                  color: "#181b1e",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
@@ -378,7 +378,7 @@ export const LandingPage: React.FC = () => {
                 <ArrowUpDown size={14} aria-hidden="true" />
               </button>
             </div>
-            {locHint && <div style={{ fontSize: 11, color: "#5D5F5B", marginTop: -6 }}>{locHint}</div>}
+            {locHint && <div style={{ fontSize: 11, color: "#5f5950", marginTop: -6 }}>{locHint}</div>}
 
             {/* Slim 1-Row Travel Mode Selector */}
             <div role="group" aria-label="Travel mode" style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 8 }}>
@@ -397,9 +397,9 @@ export const LandingPage: React.FC = () => {
                       gap: 6,
                       padding: "8px 6px",
                       borderRadius: 12,
-                      border: `1px solid ${active ? "#2C5E4F" : "#DDD6C7"}`,
-                      background: active ? "#2C5E4F" : "#FFFFFF",
-                      color: active ? "#fffcec" : "#252726",
+                      border: `1px solid ${active ? "#137a55" : "#dfd8cb"}`,
+                      background: active ? "#137a55" : "#FFFFFF",
+                      color: active ? "#fffcec" : "#181b1e",
                       fontSize: 12,
                       fontWeight: 600,
                       cursor: "pointer",
@@ -423,7 +423,7 @@ export const LandingPage: React.FC = () => {
         {/* Quiet Judge / Proof Link */}
         <Link
           to="/benchmarks"
-          style={{ marginTop: 10, fontSize: 11, fontWeight: 500, color: "#5D5F5B", textDecoration: "none" }}
+          style={{ marginTop: 10, fontSize: 11, fontWeight: 500, color: "#5f5950", textDecoration: "none" }}
         >
           0B PII · K-GIS Verified · Proof &amp; API
         </Link>
