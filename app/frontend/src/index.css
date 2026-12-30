@@ -909,17 +909,53 @@ button:disabled {
   z-index: 55; /* Above non-modal RouteStepsDrawer (40), below InjectFaultModal (60) */
 }
 
+.map-layers-wrap {
+  position: absolute;
+  top: 126px;
+  right: 14px;
+  z-index: 18;
+}
+
+@media (min-width: 901px) {
+  .map-stage.is-steps-open .console-top-bar {
+    right: 422px;
+  }
+  .map-stage.is-steps-open .maplibregl-ctrl-top-right,
+  .map-stage.is-steps-open .map-layers-wrap,
+  .map-stage.is-steps-open .console-right-stack {
+    right: 378px;
+  }
+  .map-stage.is-steps-open .edge-popover.is-drawer-open {
+    right: 422px;
+  }
+  .map-stage.is-steps-open .map-legend {
+    right: 520px;
+  }
+  .map-stage.is-steps-open .maplibregl-ctrl-bottom-right {
+    max-width: calc(100% - 760px);
+  }
+  .map-stage.is-steps-open .console-breadcrumb {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
 .edge-popover.is-drawer-open {
   right: 380px;
 }
 
-@media (max-width: 1100px) and (min-width: 901px) {
-  .edge-popover.is-drawer-open {
+@media (max-width: 1280px) and (min-width: 901px) {
+  .map-stage.is-steps-open .edge-popover.is-drawer-open {
     width: 276px;
-    max-width: calc(100% - 732px);
-    min-width: 220px;
+    max-width: calc(100% - 768px);
+    min-width: 210px;
     max-height: calc(100% - 140px);
     overflow-y: auto;
+  }
+  .map-stage.is-steps-open .map-legend {
+    right: 378px;
+    bottom: 92px;
   }
 }
 

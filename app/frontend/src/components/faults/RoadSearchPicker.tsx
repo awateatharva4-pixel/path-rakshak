@@ -1,4 +1,4 @@
-import React, { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
+import React, { useDeferredValue, useId, useMemo, useRef, useState } from "react";
 import { Search, X } from "lucide-react";
 import type { CorridorMeta } from "../../types/api";
 import { uiModePlain } from "../../utils/plainLabels";
@@ -44,14 +44,13 @@ export const RoadSearchPicker: React.FC<Props> = ({
     [index, deferredQuery, modeFilter]
   );
 
-  // Reset scroll to top cleanly when query or filter changes
-  useEffect(() => {
+  const resetListScroll = () => {
     setScrollTop(0);
     setActiveIdx(0);
     if (scrollRef.current) {
       scrollRef.current.scrollTop = 0;
     }
-  }, [deferredQuery, modeFilter]);
+  };
 
   const total = matches.length;
   const startIdx = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
@@ -157,7 +156,7 @@ export const RoadSearchPicker: React.FC<Props> = ({
           aria-autocomplete="list"
           className="pr-input"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => { setQuery(e.target.value); resetListScroll(); }}
           onKeyDown={handleKeyDown}
           placeholder="Try 'chamarajapet', 'majestic', 'kanakapura'..."
           style={{ paddingLeft: 32, paddingRight: query ? 34 : 10 }}
@@ -167,7 +166,7 @@ export const RoadSearchPicker: React.FC<Props> = ({
             type="button"
             className="icon-btn"
             aria-label="Clear road search"
-            onClick={() => setQuery("")}
+            onClick={() => { setQuery(""); resetListScroll(); }}
             style={{
               position: "absolute",
               right: 4,
@@ -189,7 +188,7 @@ export const RoadSearchPicker: React.FC<Props> = ({
             <button
               key={chip.id}
               type="button"
-              onClick={() => setModeFilter(chip.id)}
+              onClick={() => { setModeFilter(chip.id); resetListScroll(); }}
               aria-pressed={active}
               style={{
                 padding: "4px 10px",
@@ -248,6 +247,7 @@ export const RoadSearchPicker: React.FC<Props> = ({
               onClick={() => {
                 setQuery("");
                 setModeFilter("all");
+                resetListScroll();
               }}
               style={{ padding: "6px 12px", fontSize: 12 }}
             >

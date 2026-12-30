@@ -1091,13 +1091,9 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
 
       <div
         style={{
-          position: "sticky",
-          bottom: -10,
-          marginTop: "auto",
-          padding: "10px 0 4px",
-          background: "linear-gradient(to top, rgba(252,251,248,0.98) 70%, rgba(252,251,248,0))",
+          marginTop: 6,
+          padding: "8px 0 4px",
           flexShrink: 0,
-          zIndex: 5,
         }}
       >
         <button

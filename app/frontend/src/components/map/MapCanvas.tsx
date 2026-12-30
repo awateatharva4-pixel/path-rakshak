@@ -2302,7 +2302,7 @@ export const MapCanvas: React.FC = () => {
   const showTransitLegend = layers.transit || activeUsesTransit;
 
   return (
-    <div className="map-stage" data-map-theme={isDusk ? "dusk" : "daylight"}>
+    <div className={`map-stage${stepsDrawerOpen ? " is-steps-open" : ""}`} data-map-theme={isDusk ? "dusk" : "daylight"}>
       {!webglFailed ? (
         <div ref={containerRef} style={{ width: "100%", height: "100%" }} />
       ) : (
@@ -2572,11 +2572,8 @@ export const MapCanvas: React.FC = () => {
       {/* Compact Map Layers button floating right below zoom controls */}
       {!webglFailed && (
         <div
+          className="map-layers-wrap"
           style={{
-            position: "absolute",
-            top: 126,
-            right: 14,
-            zIndex: 18,
             display: "flex",
             flexDirection: "column",
             alignItems: "flex-end",
