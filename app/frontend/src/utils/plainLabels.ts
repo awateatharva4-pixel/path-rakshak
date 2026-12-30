@@ -12,19 +12,75 @@ import type {
 } from "../types/api";
 
 export function cityPlainName(cityId: string | undefined, fallback?: string): string {
+  if (cityId === "bengaluru") return "Bengaluru";
   if (cityId === "synthetic_pilot") return "6-Ward Demo";
-  if (cityId === "bengaluru") return "Bengaluru (14,376 roads)";
   if (cityId === "pune") return "Pune (Coming Soon)";
   if (cityId === "kolhapur") return "Kolhapur (Coming Soon)";
-  return fallback ?? cityId ?? "6-Ward Demo";
+  return fallback ?? cityId ?? "Bengaluru";
 }
 
 export function cityShortLabel(cityId: string | undefined, fallback?: string): string {
-  if (cityId === "synthetic_pilot") return "6-Ward Demo";
   if (cityId === "bengaluru") return "Bengaluru";
+  if (cityId === "synthetic_pilot") return "6-Ward Demo";
   if (cityId === "pune") return "Pune";
   if (cityId === "kolhapur") return "Kolhapur";
-  return fallback ?? cityId ?? "6-Ward Demo";
+  return fallback ?? cityId ?? "Bengaluru";
+}
+
+export function cleanPoiName(name: string | null | undefined): string {
+  if (!name) return "";
+  return name
+    .replace(/\u2019/g, "'")
+    .replace(/,\s*Bengaluru\s+Urban\b/gi, "")
+    .replace(/\bSt\.?\s*John's\b/gi, "St. John's")
+    .replace(/\bSt\.?\s*Marthas\b/gi, "St. Martha's")
+    .replace(/\bSt\.?\s*Josephs\b/gi, "St. Joseph's")
+    .replace(/\bSt\.?\s*Anne's\b/gi, "St. Anne's")
+    .replace(/\bSt\.?\s*Francis\b/gi, "St. Francis")
+    .replace(/\bKormangala\b/gi, "Koramangala")
+    .replace(/\bMaharashi\b/gi, "Maharshi")
+    .replace(/\bRussel\s+Market\b/gi, "Russell Market")
+    .replace(/\bJanatha\s+Bazaar\b/gi, "Janata Bazaar")
+    .replace(/\bOf\s+Cardiology\b/g, "of Cardiology")
+    .replace(/\bPre-university\b/g, "Pre-University")
+    .replace(/\b9th Block market\b/g, "9th Block Market")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function cleanWardZoneName(name: string | null | undefined, stripWardCount = true): string {
+  if (!name) return "";
+  let out = name
+    .replace(/\bWard\s+Zone\b/gi, "Zone")
+    .replace(/\s+Ward$/i, "")
+    .trim();
+  if (stripWardCount) {
+    out = out.replace(/\s*\(\d+w\)\s*$/i, "").trim();
+  }
+  return out;
+}
+
+export function formatBusLinkLabel(name: string | null | undefined): string {
+  if (!name) return "";
+  const cleaned = cleanPoiName(name);
+  const m = /^(Bus Link):\s*(\d.*)$/i.exec(cleaned);
+  if (m) return `${m[1]} · Route ${m[2]}`;
+  return cleaned;
+}
+
+export function formatCrowdingLabel(ratio: number | null | undefined): string {
+  if (ratio == null || !Number.isFinite(ratio)) return "—";
+  if (ratio <= 1.0) return "Light";
+  if (ratio <= 1.35) return "Moderate";
+  return "Busy";
+}
+
+export function formatPoiTypeLabel(poiType: string | null | undefined): string {
+  if (poiType === "hospital") return "Hospital";
+  if (poiType === "school") return "School";
+  if (poiType === "market") return "Market";
+  if (poiType === "transit_hub") return "Transit Hub";
+  return poiType ? poiType.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "";
 }
 
 export const POLICY_LABELS: Record<
@@ -195,9 +251,9 @@ export function prunedReasonPlain(reason: PrunedCandidateItem["reason"] | string
 }
 
 export function simSourcePlain(source: SimSource | string | undefined): string {
-  if (source === "preset_cache") return "Verified instant snapshot";
-  if (source === "lru_cache") return "Fast cached result";
-  if (source === "live_custom_od") return "Custom trip solved live";
-  if (source === "live_csr_solver") return "Solved live on server";
-  return "Live solver";
+  if (source === "preset_cache") return "Pre-baked snapshot";
+  if (source === "lru_cache") return "Cached result";
+  if (source === "live_custom_od") return "Custom trip (live)";
+  if (source === "live_csr_solver") return "Live calculation";
+  return "Live calculation";
 }

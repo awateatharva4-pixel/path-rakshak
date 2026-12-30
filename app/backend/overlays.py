@@ -2,11 +2,31 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from app.backend.data_store import CityContext
+
+_BUS_LINK_NUM_RE = re.compile(r"^(Bus Link):\s*(\d.*)$")
+_SOURCE_CONSERVATIVE_RANK: dict[str, int] = {
+    "official_gis": 0,
+    "osm_tag": 1,
+    "assumed_transit": 2,
+    "highway_proxy": 3,
+}
+
+
+def _format_step_display_name(raw_name: str) -> str:
+    m = _BUS_LINK_NUM_RE.match(raw_name.strip())
+    if m:
+        return f"{m.group(1)}: Route {m.group(2)}"
+    return raw_name
+
+
+def _more_conservative_source(a: str, b: str) -> str:
+    return a if _SOURCE_CONSERVATIVE_RANK.get(a, 1) >= _SOURCE_CONSERVATIVE_RANK.get(b, 1) else b
 
 
 def _corridor_coords(corridor: Mapping[str, Any]) -> tuple[tuple[float, float], ...]:
@@ -128,7 +148,7 @@ def build_itinerary_steps(
     flows: Sequence[float] | None,
     mults_or_times: Mapping[int, float] | Sequence[float] | None,
 ) -> list[dict[str, Any]]:
-    """Collapse consecutive edges sharing a corridor_id into ItineraryStep dicts."""
+    """Collapse consecutive edges sharing (display_name, mode, lit, step_free) into ItineraryStep dicts."""
     if not edge_idx_list:
         return []
     corridor_idx_arr = ctx.csr.corridor_idx
@@ -144,30 +164,49 @@ def build_itinerary_steps(
         ci = corridor_idx_arr[ei]
         corridor = corridors_by_idx[ci] if 0 <= ci < len(corridors_by_idx) else {}
         cid = str(corridor.get("corridor_id", f"C_{ci}"))
+        raw_name = str(corridor.get("display_name", cid))
+        disp_name = _format_step_display_name(raw_name)
+        mode = (
+            edge_solver_modes[ei]
+            if ei < len(edge_solver_modes) and edge_solver_modes[ei]
+            else str(corridor.get("ui_mode", "road"))
+        )
+        lit = bool(corridor.get("lit", True))
+        lit_source = str(corridor.get("lit_source", "highway_proxy"))
+        step_free = bool(corridor.get("step_free", True))
+        step_source = str(corridor.get("step_source", "highway_proxy"))
         edge_min = _edge_time(ei, mults_or_times, base_times)
         cap = capacities[ei] if ei < len(capacities) else 1.0
         f_val = float(flows[ei]) if (flows is not None and ei < len(flows)) else 0.0
         load_ratio = f_val / (cap if cap > 1.0 else 1.0)
 
-        if cur is not None and cur["corridor_id"] == cid:
+        if (
+            cur is not None
+            and (
+                cur["corridor_id"] == cid
+                or (
+                    cur["display_name"] == disp_name
+                    and cur["mode"] == mode
+                    and cur["lit"] == lit
+                    and cur["step_free"] == step_free
+                )
+            )
+        ):
             cur["_minutes_raw"] += edge_min
             if load_ratio > cur["_load_raw"]:
                 cur["_load_raw"] = load_ratio
+            cur["lit_source"] = _more_conservative_source(cur["lit_source"], lit_source)
+            cur["step_source"] = _more_conservative_source(cur["step_source"], step_source)
         else:
-            mode = (
-                edge_solver_modes[ei]
-                if ei < len(edge_solver_modes) and edge_solver_modes[ei]
-                else str(corridor.get("ui_mode", "road"))
-            )
             cur = {
                 "step_idx": len(steps) + 1,
                 "corridor_id": cid,
-                "display_name": str(corridor.get("display_name", cid)),
+                "display_name": disp_name,
                 "mode": mode,
-                "lit": bool(corridor.get("lit", True)),
-                "lit_source": str(corridor.get("lit_source", "highway_proxy")),
-                "step_free": bool(corridor.get("step_free", True)),
-                "step_source": str(corridor.get("step_source", "highway_proxy")),
+                "lit": lit,
+                "lit_source": lit_source,
+                "step_free": step_free,
+                "step_source": step_source,
                 "_minutes_raw": edge_min,
                 "_load_raw": load_ratio,
             }
@@ -240,6 +279,7 @@ def build_overlays(
     police_opt_in: bool,
     active_corridor_idxs: frozenset[int] | set[int],
     origin_ward_id: str,
+    od_er_override: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build strictly-labeled SIMULATED police, ER pre-alert, and planning ROI overlays."""
     corridor_loads: dict[int, float] = active_result.get("corridor_loads") or {}
@@ -349,16 +389,28 @@ def build_overlays(
     if selected_row is None and er_triage_rows:
         selected_row = er_triage_rows[0]
 
-    simulated_er = {
-        "label": "SIMULATED",
-        "active": bool(selected_row is not None and selected_row["reachable"]),
-        "nearest_hospital_id": selected_row["nearest_hospital_id"] if selected_row else None,
-        "hospital_name": selected_row["hospital_name"] if selected_row else None,
-        "eta_min": selected_row["eta_min"] if selected_row else None,
-        "naive_eta_min": selected_row["naive_eta_min"] if selected_row else None,
-        "er_triage_rows": er_triage_rows,
-        "persistent_ids": 0,
-    }
+    if od_er_override is not None:
+        simulated_er = {
+            "label": "SIMULATED",
+            "active": bool(od_er_override.get("active", False)),
+            "nearest_hospital_id": od_er_override.get("nearest_hospital_id"),
+            "hospital_name": od_er_override.get("hospital_name"),
+            "eta_min": od_er_override.get("eta_min"),
+            "naive_eta_min": od_er_override.get("naive_eta_min"),
+            "er_triage_rows": er_triage_rows,
+            "persistent_ids": 0,
+        }
+    else:
+        simulated_er = {
+            "label": "SIMULATED",
+            "active": bool(selected_row is not None and selected_row["reachable"]),
+            "nearest_hospital_id": selected_row["nearest_hospital_id"] if selected_row else None,
+            "hospital_name": selected_row["hospital_name"] if selected_row else None,
+            "eta_min": selected_row["eta_min"] if selected_row else None,
+            "naive_eta_min": selected_row["naive_eta_min"] if selected_row else None,
+            "er_triage_rows": er_triage_rows,
+            "persistent_ids": 0,
+        }
 
     ranked_top3: list[dict[str, Any]] = []
     for idx, item in enumerate(top3[:3], start=1):

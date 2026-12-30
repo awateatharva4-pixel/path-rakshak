@@ -5,11 +5,19 @@ import { ChevronDown, ChevronUp, Layers, Navigation, Wrench, X } from "lucide-re
 import { splitBaseGeoJson } from "../../api/client";
 import { useApp } from "../../state/AppContext";
 import type { BaseMapResponse, GeoJsonCorridorProps, GeoJsonFeatureCollection } from "../../types/api";
-import { cityShortLabel } from "../../utils/plainLabels";
+import {
+  cityShortLabel,
+  cleanPoiName,
+  cleanWardZoneName,
+  formatBusLinkLabel,
+  formatPoiTypeLabel,
+} from "../../utils/plainLabels";
 import { EdgeClickPopover } from "./EdgeClickPopover";
 import { SvgFallbackMap } from "./SvgFallbackMap";
 
 const EMPTY_FC: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
+const DEFAULT_CENTER: [number, number] = [77.58, 12.96];
+const BASEMAP_FAIL_THRESHOLD = 5;
 
 const PILOT_CONTEXT_FC: GeoJSON.FeatureCollection = {
   type: "FeatureCollection",
@@ -96,6 +104,20 @@ function makePoiLetterImage(letter: string): ImageData | null {
   return ctx.getImageData(0, 0, size, size);
 }
 
+function truncateTextToWidth(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number
+): string {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  const ellipsis = "…";
+  let trimmed = text;
+  while (trimmed.length > 1 && ctx.measureText(trimmed + ellipsis).width > maxWidth) {
+    trimmed = trimmed.slice(0, -1);
+  }
+  return trimmed.trimEnd() + ellipsis;
+}
+
 function makeTextLabelImage(text: string, dusk: boolean, bold = false): ImageData | null {
   if (typeof document === "undefined") return null;
   const canvas = document.createElement("canvas");
@@ -103,8 +125,9 @@ function makeTextLabelImage(text: string, dusk: boolean, bold = false): ImageDat
   if (!ctx) return null;
   const font = `${bold ? 700 : 600} 22px 'Plus Jakarta Sans', system-ui, sans-serif`;
   ctx.font = font;
-  const measured = Math.ceil(ctx.measureText(text).width);
-  const w = Math.max(24, Math.min(360, measured + 16));
+  const displayText = truncateTextToWidth(ctx, text, 320);
+  const measured = Math.ceil(ctx.measureText(displayText).width);
+  const w = Math.max(24, Math.min(348, measured + 18));
   const h = 34;
   canvas.width = w;
   canvas.height = h;
@@ -116,15 +139,34 @@ function makeTextLabelImage(text: string, dusk: boolean, bold = false): ImageDat
   ctx2.lineJoin = "round";
   ctx2.lineWidth = 5;
   ctx2.strokeStyle = dusk ? "rgba(30, 41, 59, 0.92)" : "rgba(252, 251, 248, 0.94)";
-  ctx2.strokeText(text, w / 2, h / 2, w - 8);
-  ctx2.fillStyle = dusk ? "#e2e8f0" : "#4e514d";
-  ctx2.fillText(text, w / 2, h / 2, w - 8);
+  ctx2.strokeText(displayText, w / 2, h / 2);
+  ctx2.fillStyle = dusk ? "#e2e8f0" : "#3a3d39";
+  ctx2.fillText(displayText, w / 2, h / 2);
   return ctx2.getImageData(0, 0, w, h);
 }
 
-function ensureMapImage(map: maplibregl.Map, id: string, img: ImageData | null): void {
+function ensureMapImage(
+  map: maplibregl.Map,
+  id: string,
+  img: ImageData | null,
+  tracker?: Set<string>
+): void {
   if (!img || map.hasImage(id)) return;
   map.addImage(id, img, { pixelRatio: 2 });
+  tracker?.add(id);
+}
+
+function clearDynamicImages(map: maplibregl.Map, tracker: Set<string>): void {
+  if (!map.style) {
+    tracker.clear();
+    return;
+  }
+  for (const id of tracker) {
+    if (map.hasImage(id)) {
+      map.removeImage(id);
+    }
+  }
+  tracker.clear();
 }
 
 function polygonCentroid(coords: unknown): [number, number] | null {
@@ -147,6 +189,53 @@ function polygonCentroid(coords: unknown): [number, number] | null {
   return count > 0 ? [sumLon / count, sumLat / count] : null;
 }
 
+function extractRouteEndpoints(fc: GeoJSON.FeatureCollection | null | undefined): {
+  start: [number, number] | null;
+  end: [number, number] | null;
+  bounds: maplibregl.LngLatBoundsLike | null;
+} {
+  if (!fc || !Array.isArray(fc.features) || fc.features.length === 0) {
+    return { start: null, end: null, bounds: null };
+  }
+  let start: [number, number] | null = null;
+  let end: [number, number] | null = null;
+  let minLon = Infinity;
+  let maxLon = -Infinity;
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+
+  const visit = (pt: number[]) => {
+    if (pt.length < 2 || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) return;
+    if (!start) start = [pt[0], pt[1]];
+    end = [pt[0], pt[1]];
+    if (pt[0] < minLon) minLon = pt[0];
+    if (pt[0] > maxLon) maxLon = pt[0];
+    if (pt[1] < minLat) minLat = pt[1];
+    if (pt[1] > maxLat) maxLat = pt[1];
+  };
+
+  for (const f of fc.features) {
+    const geom = f.geometry;
+    if (!geom) continue;
+    if (geom.type === "LineString") {
+      for (const pt of geom.coordinates) visit(pt);
+    } else if (geom.type === "MultiLineString") {
+      for (const line of geom.coordinates) {
+        for (const pt of line) visit(pt);
+      }
+    }
+  }
+  if (!Number.isFinite(minLon)) return { start: null, end: null, bounds: null };
+  return {
+    start,
+    end,
+    bounds: [
+      [minLon, minLat],
+      [maxLon, maxLat],
+    ],
+  };
+}
+
 const ROUTE_DASH_SEQUENCE: number[][] = [
   [0, 1, 2, 3.5],
   [0, 2, 2, 2.5],
@@ -163,6 +252,7 @@ const CLEARABLE_SOURCES = [
   "active-route",
   "naive-route",
   "disrupted-edges",
+  "route-pins",
 ] as const;
 
 function clearAllMapSources(map: maplibregl.Map): void {
@@ -172,14 +262,6 @@ function clearAllMapSources(map: maplibregl.Map): void {
     const src = map.getSource(id) as maplibregl.GeoJSONSource | undefined;
     src?.setData(EMPTY_FC);
   }
-}
-
-function cleanWardName(raw: string): string {
-  return raw
-    .replace(/\s*\(\d+w\)\s*/gi, " ")
-    .replace(/\s+Ward$/i, "")
-    .replace(/\s{2,}/g, " ")
-    .trim();
 }
 
 function prefersReducedMotion(): boolean {
@@ -213,23 +295,23 @@ function buildSecondaryPoiFilter(activePoiId: string | null): maplibregl.FilterS
 }
 
 function applyBasemapPaint(map: maplibregl.Map, dusk: boolean, failed: boolean): void {
-  if (!map.getLayer("carto-basemap-layer")) return;
+  if (!map.getLayer("osm-basemap-layer")) return;
   if (failed) {
-    map.setPaintProperty("carto-basemap-layer", "raster-opacity", 0);
+    map.setPaintProperty("osm-basemap-layer", "raster-opacity", 0);
     return;
   }
   if (dusk) {
-    map.setPaintProperty("carto-basemap-layer", "raster-brightness-max", 0.34);
-    map.setPaintProperty("carto-basemap-layer", "raster-brightness-min", 0.03);
-    map.setPaintProperty("carto-basemap-layer", "raster-saturation", -0.82);
-    map.setPaintProperty("carto-basemap-layer", "raster-contrast", 0.25);
-    map.setPaintProperty("carto-basemap-layer", "raster-opacity", 0.50);
+    map.setPaintProperty("osm-basemap-layer", "raster-brightness-max", 0.34);
+    map.setPaintProperty("osm-basemap-layer", "raster-brightness-min", 0.03);
+    map.setPaintProperty("osm-basemap-layer", "raster-saturation", -0.82);
+    map.setPaintProperty("osm-basemap-layer", "raster-contrast", 0.25);
+    map.setPaintProperty("osm-basemap-layer", "raster-opacity", 0.50);
   } else {
-    map.setPaintProperty("carto-basemap-layer", "raster-brightness-max", 1);
-    map.setPaintProperty("carto-basemap-layer", "raster-brightness-min", 0.08);
-    map.setPaintProperty("carto-basemap-layer", "raster-saturation", -0.62);
-    map.setPaintProperty("carto-basemap-layer", "raster-contrast", -0.15);
-    map.setPaintProperty("carto-basemap-layer", "raster-opacity", 0.55);
+    map.setPaintProperty("osm-basemap-layer", "raster-brightness-max", 1);
+    map.setPaintProperty("osm-basemap-layer", "raster-brightness-min", 0.08);
+    map.setPaintProperty("osm-basemap-layer", "raster-saturation", -0.62);
+    map.setPaintProperty("osm-basemap-layer", "raster-contrast", -0.15);
+    map.setPaintProperty("osm-basemap-layer", "raster-opacity", 0.55);
   }
 }
 
@@ -248,47 +330,47 @@ function buildCorridorWidthExpr(
       11,
       [
         "case",
-        isBlocked,
-        2.6,
         ["boolean", ["feature-state", "repaired"], false],
-        2.6,
+        2.4,
+        isBlocked,
+        1.5,
         ["boolean", ["feature-state", "caution"], false],
-        2.2,
-        0.9,
+        1.9,
+        0.8,
       ],
       13,
       [
         "case",
-        isBlocked,
-        3.0,
         ["boolean", ["feature-state", "repaired"], false],
-        3.0,
+        2.8,
+        isBlocked,
+        1.8,
         ["boolean", ["feature-state", "caution"], false],
-        2.5,
-        1.2,
+        2.2,
+        1.1,
       ],
       15,
       [
         "case",
-        isBlocked,
-        3.4,
         ["boolean", ["feature-state", "repaired"], false],
-        3.4,
+        3.2,
+        isBlocked,
+        2.1,
         ["boolean", ["feature-state", "caution"], false],
-        2.9,
-        1.5,
+        2.6,
+        1.4,
       ],
     ];
   }
   return [
     "case",
-    isBlocked,
-    3.2,
     ["boolean", ["feature-state", "repaired"], false],
-    3.2,
+    3.0,
+    isBlocked,
+    2.1,
     ["boolean", ["feature-state", "caution"], false],
-    2.8,
-    2.3,
+    2.6,
+    2.1,
   ];
 }
 
@@ -298,19 +380,19 @@ function buildCorridorOpacityExpr(
   large: boolean,
   showBlocked = true
 ): maplibregl.ExpressionSpecification {
-  const baseOpacity = large ? (dusk ? 0.36 : 0.26) : 0.85;
-  const busOpacity = roadOnly ? (large ? 0.08 : 0.22) : large ? (dusk ? 0.14 : 0.1) : 0.85;
+  const baseOpacity = large ? (dusk ? 0.34 : 0.24) : 0.8;
+  const busOpacity = roadOnly ? 0 : large ? (dusk ? 0.14 : 0.1) : 0.8;
   const isBlocked = showBlocked
     ? (["boolean", ["feature-state", "blocked"], false] as maplibregl.ExpressionSpecification)
     : false;
   return [
     "case",
-    isBlocked,
-    0.85,
     ["boolean", ["feature-state", "repaired"], false],
     0.88,
+    isBlocked,
+    large ? 0.42 : 0.55,
     ["boolean", ["feature-state", "caution"], false],
-    0.78,
+    0.72,
     ["==", ["get", "mode"], "bus"],
     busOpacity,
     baseOpacity,
@@ -320,7 +402,8 @@ function buildCorridorOpacityExpr(
 function buildWardLabelCollection(
   map: maplibregl.Map,
   baseMap: BaseMapResponse,
-  wardsFc: GeoJsonFeatureCollection
+  wardsFc: GeoJsonFeatureCollection,
+  imageTracker: Set<string>
 ): GeoJSON.FeatureCollection {
   const cityId = baseMap.city_id;
   const centroidById = new Map<string, [number, number]>();
@@ -335,11 +418,11 @@ function buildWardLabelCollection(
     const coords: [number, number] | null =
       w.lon != null && w.lat != null ? [w.lon, w.lat] : (centroidById.get(w.ward_id) ?? null);
     if (!coords) continue;
-    const label = cleanWardName(w.ward_name);
+    const label = cleanWardZoneName(w.ward_name);
     const imageDay = `ward-day-${cityId}-${w.ward_id}`;
     const imageDusk = `ward-dusk-${cityId}-${w.ward_id}`;
-    ensureMapImage(map, imageDay, makeTextLabelImage(label, false, true));
-    ensureMapImage(map, imageDusk, makeTextLabelImage(label, true, true));
+    ensureMapImage(map, imageDay, makeTextLabelImage(label, false, true), imageTracker);
+    ensureMapImage(map, imageDusk, makeTextLabelImage(label, true, true), imageTracker);
     features.push({
       type: "Feature",
       id: `${cityId}-${w.ward_id}`,
@@ -353,16 +436,17 @@ function buildWardLabelCollection(
 function annotatePoiLabelImages(
   map: maplibregl.Map,
   cityId: string,
-  poisFc: GeoJsonFeatureCollection
+  poisFc: GeoJsonFeatureCollection,
+  imageTracker: Set<string>
 ): GeoJSON.FeatureCollection {
   const isPilot = cityId === "synthetic_pilot";
   const features: GeoJSON.Feature[] = poisFc.features.map((f) => {
     const id = String(f.properties.poi_id ?? f.id);
-    const name = String(f.properties.poi_name ?? f.properties.name ?? id);
+    const name = cleanPoiName(String(f.properties.poi_name ?? f.properties.name ?? id));
     const labelDay = `poi-name-day-${cityId}-${id}`;
     const labelDusk = `poi-name-dusk-${cityId}-${id}`;
-    ensureMapImage(map, labelDay, makeTextLabelImage(name, false, false));
-    ensureMapImage(map, labelDusk, makeTextLabelImage(name, true, false));
+    ensureMapImage(map, labelDay, makeTextLabelImage(name, false, false), imageTracker);
+    ensureMapImage(map, labelDusk, makeTextLabelImage(name, true, false), imageTracker);
     return {
       type: "Feature",
       id: `${cityId}-${id}`,
@@ -370,6 +454,7 @@ function annotatePoiLabelImages(
       properties: {
         ...f.properties,
         id,
+        poi_name: name,
         city_id: cityId,
         is_pilot: isPilot,
         labelDay,
@@ -431,6 +516,7 @@ export const MapCanvas: React.FC = () => {
     gtfsMode,
     policePing,
     showNaiveOverlay,
+    setShowNaiveOverlay,
     previewRepairId,
     setPreviewRepairId,
     selectedEdge,
@@ -457,20 +543,26 @@ export const MapCanvas: React.FC = () => {
   const mapRef = useRef<maplibregl.Map | null>(null);
   const loadedCityRef = useRef<string | null>(null);
   const loadedGeoJsonRef = useRef<GeoJsonFeatureCollection | null>(null);
+  const dynamicImagesRef = useRef<Set<string>>(new Set());
+  const lastFitKeyRef = useRef<string | null>(null);
   const isDuskRef = useRef<boolean>(isDusk);
   const basemapFailedRef = useRef<boolean>(false);
+  const basemapFailCountRef = useRef<number>(0);
+  const layersBtnRef = useRef<HTMLButtonElement | null>(null);
+  const opsBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const initialCenter: [number, number] =
     baseMap?.center && baseMap.center.length >= 2
       ? [baseMap.center[0], baseMap.center[1]]
-      : [74.24, 16.701];
+      : DEFAULT_CENTER;
   const initialViewRef = useRef<{ center: [number, number]; zoom: number }>({
     center: initialCenter,
-    zoom: baseMap?.zoom ?? 12.5,
+    zoom: baseMap?.zoom ?? 12.6,
   });
 
   const [mapLoaded, setMapLoaded] = useState<boolean>(false);
   const [webglFailed, setWebglFailed] = useState<boolean>(detectWebglUnsupported);
+  const [reducedMotion, setReducedMotion] = useState<boolean>(prefersReducedMotion);
   const [layersOpen, setLayersOpen] = useState<boolean>(false);
   const [opsOpen, setOpsOpen] = useState<boolean>(false);
   const [selectedPoi, setSelectedPoi] = useState<{
@@ -486,7 +578,6 @@ export const MapCanvas: React.FC = () => {
     stairs: true,
     transit: true,
     disrupted: true,
-    naive: true,
   });
 
   useEffect(() => {
@@ -494,16 +585,32 @@ export const MapCanvas: React.FC = () => {
   }, [isDusk]);
 
   useEffect(() => {
-    if (!visiblePoi && !layersOpen) return;
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const onChange = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    if (!visiblePoi && !layersOpen && !opsOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === "Escape") {
-        setSelectedPoi(null);
-        setLayersOpen(false);
+        if (layersOpen) {
+          setLayersOpen(false);
+          layersBtnRef.current?.focus();
+        } else if (opsOpen) {
+          setOpsOpen(false);
+          opsBtnRef.current?.focus();
+        } else {
+          setSelectedPoi(null);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [visiblePoi, layersOpen]);
+  }, [visiblePoi, layersOpen, opsOpen]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -556,18 +663,20 @@ export const MapCanvas: React.FC = () => {
       map.on("error", (ev) => {
         const srcId = "sourceId" in ev ? String((ev as { sourceId?: string }).sourceId ?? "") : "";
         const msg = String(ev.error?.message ?? "");
-        if (
-          srcId === "carto-basemap" ||
-          msg.includes("openstreetmap.org") ||
-          msg.includes("cartocdn.com") ||
-          msg.includes("carto-basemap")
-        ) {
-          if (!basemapFailedRef.current) {
+        if (srcId === "osm-basemap" || msg.includes("openstreetmap.org") || msg.includes("osm-basemap")) {
+          basemapFailCountRef.current += 1;
+          if (!basemapFailedRef.current && basemapFailCountRef.current >= BASEMAP_FAIL_THRESHOLD) {
             basemapFailedRef.current = true;
-            if (map.getLayer("carto-basemap-layer")) {
-              map.setPaintProperty("carto-basemap-layer", "raster-opacity", 0);
+            if (map.getLayer("osm-basemap-layer")) {
+              map.setPaintProperty("osm-basemap-layer", "raster-opacity", 0);
             }
           }
+        }
+      });
+
+      map.on("sourcedata", (ev) => {
+        if (ev.sourceId === "osm-basemap" && ev.isSourceLoaded && ev.tile) {
+          basemapFailCountRef.current = 0;
         }
       });
 
@@ -584,17 +693,17 @@ export const MapCanvas: React.FC = () => {
       map.on("load", () => {
         if (disposed) return;
 
-        // Option A: Keyless muted light OpenStreetMap raster basemap with automatic offline cream fallback
-        map.addSource("carto-basemap", {
+        // Keyless muted OpenStreetMap raster basemap with automatic offline cream fallback
+        map.addSource("osm-basemap", {
           type: "raster",
           tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
           tileSize: 256,
           maxzoom: 19,
         });
         map.addLayer({
-          id: "carto-basemap-layer",
+          id: "osm-basemap-layer",
           type: "raster",
-          source: "carto-basemap",
+          source: "osm-basemap",
           paint: isDuskRef.current
             ? {
                 "raster-opacity": 0.50,
@@ -612,12 +721,14 @@ export const MapCanvas: React.FC = () => {
               },
         });
         if (basemapFailedRef.current) {
-          map.setPaintProperty("carto-basemap-layer", "raster-opacity", 0);
+          map.setPaintProperty("osm-basemap-layer", "raster-opacity", 0);
         }
 
         ensureMapImage(map, "poi-letter-hospital", makePoiLetterImage("H"));
         ensureMapImage(map, "poi-letter-school", makePoiLetterImage("S"));
         ensureMapImage(map, "poi-letter-market", makePoiLetterImage("M"));
+        ensureMapImage(map, "pin-letter-a", makePoiLetterImage("A"));
+        ensureMapImage(map, "pin-letter-b", makePoiLetterImage("B"));
 
         // Non-data subtle park/river context (only populated for synthetic_pilot)
         map.addSource("pilot-context", { type: "geojson", data: EMPTY_FC });
@@ -644,7 +755,7 @@ export const MapCanvas: React.FC = () => {
           },
         });
 
-        // Ward polygons (subtle muted context; isolated wards tinted via feature-state)
+        // Ward polygons (soft tint so road network stays readable)
         map.addSource("wards", {
           type: "geojson",
           data: EMPTY_FC,
@@ -659,14 +770,14 @@ export const MapCanvas: React.FC = () => {
             "fill-color": [
               "case",
               ["boolean", ["feature-state", "isolated"], false],
-              isDuskRef.current ? "#9a2c20" : "#c2410c",
+              isDuskRef.current ? "#e05a47" : "#c2410c",
               isDuskRef.current ? "#31404f" : "#e4ddd0",
             ],
             "fill-opacity": [
               "case",
               ["boolean", ["feature-state", "isolated"], false],
-              0.24,
-              0.28,
+              0.12,
+              0.1,
             ],
           },
         });
@@ -682,12 +793,12 @@ export const MapCanvas: React.FC = () => {
               isDuskRef.current ? "#e05a47" : "#9a2c20",
               isDuskRef.current ? "#4b5d70" : "#c4bba8",
             ],
-            "line-width": 1.2,
-            "line-opacity": 0.65,
+            "line-width": 1.1,
+            "line-opacity": 0.55,
           },
         });
 
-        // Primary base corridor graph (strictly corridors ONLY — updated via setFeatureState!)
+        // Primary base corridor graph (updated via setFeatureState only)
         map.addSource("corridors", {
           type: "geojson",
           data: EMPTY_FC,
@@ -698,13 +809,14 @@ export const MapCanvas: React.FC = () => {
           id: "corridors-unlit",
           type: "line",
           source: "corridors",
+          minzoom: 12.2,
           filter: ["==", ["get", "lit"], false],
           layout: { "line-cap": "butt" },
           paint: {
-            "line-width": 2.8,
+            "line-width": 1.6,
             "line-color": "#78716c",
-            "line-dasharray": [2, 2],
-            "line-opacity": 0.2,
+            "line-dasharray": [2, 2.5],
+            "line-opacity": 0.12,
           },
         });
 
@@ -712,13 +824,14 @@ export const MapCanvas: React.FC = () => {
           id: "corridors-stairs",
           type: "line",
           source: "corridors",
+          minzoom: 12.4,
           filter: ["==", ["get", "step_free"], false],
           layout: { "line-cap": "butt" },
           paint: {
-            "line-width": 3.2,
+            "line-width": 1.8,
             "line-color": "#b86b35",
-            "line-dasharray": [1, 2],
-            "line-opacity": 0.25,
+            "line-dasharray": [1.5, 2.5],
+            "line-opacity": 0.15,
           },
         });
 
@@ -728,7 +841,7 @@ export const MapCanvas: React.FC = () => {
           source: "corridors",
           filter: ["==", ["get", "mode"], "bus"],
           paint: {
-            "line-width": 1.4,
+            "line-width": 1.3,
             "line-color": "#1e3a5f",
             "line-dasharray": [3, 4],
             "line-opacity": 0.16,
@@ -760,10 +873,11 @@ export const MapCanvas: React.FC = () => {
           },
         });
 
-        // Tiny separate overlay sources (fast updates — never touches the 14k+ corridors source!)
+        // Tiny separate overlay sources (fast updates)
         map.addSource("active-route", { type: "geojson", data: EMPTY_FC });
         map.addSource("naive-route", { type: "geojson", data: EMPTY_FC });
         map.addSource("disrupted-edges", { type: "geojson", data: EMPTY_FC });
+        map.addSource("route-pins", { type: "geojson", data: EMPTY_FC });
 
         map.addLayer({
           id: "disrupted-line",
@@ -771,10 +885,23 @@ export const MapCanvas: React.FC = () => {
           source: "disrupted-edges",
           layout: { "line-cap": "butt", "line-join": "round" },
           paint: {
-            "line-width": 4,
-            "line-color": "#9a2c20",
-            "line-dasharray": [3, 2],
-            "line-opacity": 0.9,
+            "line-width": 2.6,
+            "line-color": isDuskRef.current ? "#e05a47" : "#9a2c20",
+            "line-dasharray": [2, 2.5],
+            "line-opacity": 0.85,
+          },
+        });
+
+        // Subtle casing beneath Normal GPS dashed route for high contrast over cream/dusk roads
+        map.addLayer({
+          id: "naive-route-casing",
+          type: "line",
+          source: "naive-route",
+          layout: { "line-cap": "butt", "line-join": "round" },
+          paint: {
+            "line-width": 5.2,
+            "line-color": isDuskRef.current ? "#1e293b" : "#fcfbf8",
+            "line-opacity": 0.72,
           },
         });
 
@@ -785,9 +912,9 @@ export const MapCanvas: React.FC = () => {
           layout: { "line-cap": "butt", "line-join": "round" },
           paint: {
             "line-width": 2.8,
-            "line-color": "#b86b35",
-            "line-dasharray": [4, 3],
-            "line-opacity": 0.88,
+            "line-color": isDuskRef.current ? "#f59e0b" : "#b86b35",
+            "line-dasharray": [10, 6],
+            "line-opacity": 0.92,
           },
         });
 
@@ -832,7 +959,7 @@ export const MapCanvas: React.FC = () => {
           },
         });
 
-        // Ward centroid name labels (offline canvas-rendered sprites, zero glyphs CDN needed)
+        // Ward centroid name labels
         map.addSource("ward-labels", { type: "geojson", data: EMPTY_FC });
         map.addLayer({
           id: "ward-labels-symbol",
@@ -847,8 +974,6 @@ export const MapCanvas: React.FC = () => {
         });
 
         // POI markers (Hospital = H, School = S, Market = M for colorblind accessibility)
-        // Primary layer stays visible at all zoom levels (synthetic_pilot + active ER/destination);
-        // secondary Bengaluru pins wait until zoom >= 12.6 so zone labels stay clean.
         map.addSource("pois", {
           type: "geojson",
           data: EMPTY_FC,
@@ -901,9 +1026,24 @@ export const MapCanvas: React.FC = () => {
           filter: buildSecondaryPoiFilter(null),
           layout: {
             "icon-image": poiLetterIcon,
-            "icon-allow-overlap": false,
-            "icon-ignore-placement": false,
-            "icon-padding": 3,
+            "icon-allow-overlap": true,
+            "icon-ignore-placement": true,
+          },
+        });
+
+        // Active ER / destination highlight ring
+        map.addLayer({
+          id: "pois-active-ring",
+          type: "circle",
+          source: "pois",
+          minzoom: 0,
+          filter: ["==", ["get", "id"], "__none__"],
+          paint: {
+            "circle-radius": 15,
+            "circle-color": isDuskRef.current ? "#34d399" : "#2c5e4f",
+            "circle-opacity": 0.24,
+            "circle-stroke-width": 2.5,
+            "circle-stroke-color": isDuskRef.current ? "#34d399" : "#2c5e4f",
           },
         });
 
@@ -943,13 +1083,58 @@ export const MapCanvas: React.FC = () => {
           },
         });
 
+        // Always-on label for the active destination / nearest ER
+        map.addLayer({
+          id: "pois-active-label",
+          type: "symbol",
+          source: "pois",
+          minzoom: 0,
+          filter: ["==", ["get", "id"], "__none__"],
+          layout: {
+            "icon-image": ["get", isDuskRef.current ? "labelDusk" : "labelDay"],
+            "icon-anchor": "top",
+            "icon-offset": [0, 1.2],
+            "icon-allow-overlap": true,
+            "icon-ignore-placement": true,
+          },
+        });
+
+        // Route A -> B start/end pins
+        map.addLayer({
+          id: "route-pins-circle",
+          type: "circle",
+          source: "route-pins",
+          paint: {
+            "circle-radius": 10.5,
+            "circle-color": ["match", ["get", "role"], "start", "#2c5e4f", "#9a2c20"],
+            "circle-stroke-width": 2.5,
+            "circle-stroke-color": "#fcfbf8",
+          },
+        });
+
+        map.addLayer({
+          id: "route-pins-symbol",
+          type: "symbol",
+          source: "route-pins",
+          layout: {
+            "icon-image": ["match", ["get", "role"], "start", "pin-letter-a", "pin-letter-b"],
+            "icon-allow-overlap": true,
+            "icon-ignore-placement": true,
+          },
+        });
+
         map.on("mouseenter", "corridors-hit", () => {
           map.getCanvas().style.cursor = "pointer";
         });
         map.on("mouseleave", "corridors-hit", () => {
           map.getCanvas().style.cursor = "";
         });
-        for (const layerId of ["pois-circle", "pois-primary-circle"]) {
+        for (const layerId of [
+          "pois-circle",
+          "pois-symbol",
+          "pois-primary-circle",
+          "pois-primary-symbol",
+        ]) {
           map.on("mouseenter", layerId, () => {
             map.getCanvas().style.cursor = "pointer";
           });
@@ -972,7 +1157,7 @@ export const MapCanvas: React.FC = () => {
           setSelectedPoi({
             cityId: poiCityId,
             id,
-            name: String(props.poi_name ?? props.name ?? id),
+            name: cleanPoiName(String(props.poi_name ?? props.name ?? id)),
             type: String(props.poi_type ?? "hospital"),
             erCapacity: props.er_capacity != null ? Number(props.er_capacity) : undefined,
           });
@@ -1002,7 +1187,7 @@ export const MapCanvas: React.FC = () => {
           setSelectedPoi(null);
           setSelectedEdge({
             id,
-            name: String(props.name ?? props.display_name ?? `Road ${id}`),
+            name: formatBusLinkLabel(String(props.name ?? props.display_name ?? `Road ${id}`)),
             mode: props.mode ?? props.ui_mode ?? "road",
             lit: Boolean(props.lit),
             lit_source: props.lit_source ?? "highway_proxy",
@@ -1030,33 +1215,41 @@ export const MapCanvas: React.FC = () => {
         canvas.removeEventListener("webglcontextlost", onContextLost);
       }
       resizeObserver?.disconnect();
-      mapRef.current?.remove();
-      mapRef.current = null;
+      if (mapRef.current) {
+        clearDynamicImages(mapRef.current, dynamicImagesRef.current);
+        mapRef.current.remove();
+        mapRef.current = null;
+      }
       loadedCityRef.current = null;
       loadedGeoJsonRef.current = null;
+      lastFitKeyRef.current = null;
       setMapLoaded(false);
     };
   }, [setSelectedEdge, webglFailed]);
 
-  // Clear all stale city sources immediately when cityId transitions
+  // Clear stale city sources immediately when cityId transitions
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapLoaded) return;
     if (loadedCityRef.current && loadedCityRef.current !== cityId) {
       clearAllMapSources(map);
+      clearDynamicImages(map, dynamicImagesRef.current);
       loadedCityRef.current = null;
       loadedGeoJsonRef.current = null;
+      lastFitKeyRef.current = null;
     }
   }, [mapLoaded, cityId]);
 
-  // Replace base sources whenever the city OR GeoJSON reference changes (e.g. mock -> live retry)
+  // Replace base sources whenever the city OR GeoJSON reference changes
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapLoaded) return;
     if (!baseMap || !baseGeoJson) {
       clearAllMapSources(map);
+      clearDynamicImages(map, dynamicImagesRef.current);
       loadedCityRef.current = null;
       loadedGeoJsonRef.current = null;
+      lastFitKeyRef.current = null;
       return;
     }
     if (
@@ -1073,17 +1266,21 @@ export const MapCanvas: React.FC = () => {
     const wardLabelsSrc = map.getSource("ward-labels") as maplibregl.GeoJSONSource | undefined;
     if (!corridorsSrc) return;
 
-    // Bulk-clear ALL stale sources and feature-states before replacing data
     clearAllMapSources(map);
+    clearDynamicImages(map, dynamicImagesRef.current);
     loadedGeoJsonRef.current = null;
 
     const split = splitBaseGeoJson(baseGeoJson);
 
     corridorsSrc.setData(split.corridors as unknown as GeoJSON.FeatureCollection);
     wardsSrc?.setData(split.wards as unknown as GeoJSON.FeatureCollection);
-    poisSrc?.setData(annotatePoiLabelImages(map, baseMap.city_id, split.pois));
+    poisSrc?.setData(
+      annotatePoiLabelImages(map, baseMap.city_id, split.pois, dynamicImagesRef.current)
+    );
     pilotContextSrc?.setData(baseMap.city_id === "synthetic_pilot" ? PILOT_CONTEXT_FC : EMPTY_FC);
-    wardLabelsSrc?.setData(buildWardLabelCollection(map, baseMap, split.wards));
+    wardLabelsSrc?.setData(
+      buildWardLabelCollection(map, baseMap, split.wards, dynamicImagesRef.current)
+    );
 
     loadedCityRef.current = baseMap.city_id;
     loadedGeoJsonRef.current = baseGeoJson;
@@ -1103,11 +1300,13 @@ export const MapCanvas: React.FC = () => {
     const activeSrc = map.getSource("active-route") as maplibregl.GeoJSONSource | undefined;
     const naiveSrc = map.getSource("naive-route") as maplibregl.GeoJSONSource | undefined;
     const disruptedSrc = map.getSource("disrupted-edges") as maplibregl.GeoJSONSource | undefined;
+    const pinsSrc = map.getSource("route-pins") as maplibregl.GeoJSONSource | undefined;
 
     if (!simulation || simulation.city_id !== loadedCityRef.current) {
       activeSrc?.setData(EMPTY_FC);
       naiveSrc?.setData(EMPTY_FC);
       disruptedSrc?.setData(EMPTY_FC);
+      pinsSrc?.setData(EMPTY_FC);
       return;
     }
 
@@ -1132,26 +1331,52 @@ export const MapCanvas: React.FC = () => {
       }
     }
 
-    if (activeSrc) {
-      activeSrc.setData(
-        (simulation.routes_geojson ?? EMPTY_FC) as unknown as GeoJSON.FeatureCollection
-      );
-    }
-    if (naiveSrc) {
-      naiveSrc.setData(
-        (showNaiveOverlay && simulation.naive_routes_geojson
-          ? simulation.naive_routes_geojson
-          : EMPTY_FC) as unknown as GeoJSON.FeatureCollection
-      );
-    }
-    if (disruptedSrc) {
-      disruptedSrc.setData(
-        (simulation.disrupted_geojson ?? EMPTY_FC) as unknown as GeoJSON.FeatureCollection
-      );
-    }
-  }, [mapLoaded, baseMap, baseGeoJson, simulation, showNaiveOverlay]);
+    const activeFc = (simulation.routes_geojson ?? EMPTY_FC) as unknown as GeoJSON.FeatureCollection;
+    activeSrc?.setData(activeFc);
+    naiveSrc?.setData(
+      (showNaiveOverlay && simulation.naive_routes_geojson
+        ? simulation.naive_routes_geojson
+        : EMPTY_FC) as unknown as GeoJSON.FeatureCollection
+    );
+    disruptedSrc?.setData(
+      (simulation.disrupted_geojson ?? EMPTY_FC) as unknown as GeoJSON.FeatureCollection
+    );
 
-  // Keep active hospital / destination pin always visible even when secondary Bengaluru pins are zoom-gated
+    const { start, end, bounds } = extractRouteEndpoints(activeFc);
+    const pinFeatures: GeoJSON.Feature[] = [];
+    if (queryKind !== "city_sweep" && start) {
+      pinFeatures.push({
+        type: "Feature",
+        geometry: { type: "Point", coordinates: start },
+        properties: { role: "start" },
+      });
+    }
+    if (queryKind !== "city_sweep" && end) {
+      pinFeatures.push({
+        type: "Feature",
+        geometry: { type: "Point", coordinates: end },
+        properties: { role: "end" },
+      });
+    }
+    pinsSrc?.setData({ type: "FeatureCollection", features: pinFeatures });
+
+    const fitKey = `${simulation.city_id}:${queryKind}:${originWard}:${destinationId}`;
+    if (queryKind !== "city_sweep" && bounds && lastFitKeyRef.current !== fitKey) {
+      lastFitKeyRef.current = fitKey;
+      const isNarrow = typeof window !== "undefined" && window.innerWidth <= 900;
+      map.fitBounds(bounds, {
+        padding: isNarrow
+          ? { top: 80, right: 54, bottom: 180, left: 32 }
+          : { top: 84, right: 80, bottom: 110, left: 390 },
+        maxZoom: 15,
+        duration: prefersReducedMotion() ? 0 : 450,
+      });
+    } else if (queryKind === "city_sweep") {
+      lastFitKeyRef.current = fitKey;
+    }
+  }, [mapLoaded, simulation, showNaiveOverlay, queryKind, originWard, destinationId]);
+
+  // Keep active hospital / destination pin & label always visible
   const erOverlay = simulation?.overlays.simulated_er_pre_alert;
   const activePoiId =
     queryKind === "custom_od" && destinationId
@@ -1163,13 +1388,18 @@ export const MapCanvas: React.FC = () => {
     if (!map || !mapLoaded) return;
     const primaryFilter = buildPrimaryPoiFilter(activePoiId);
     const secondaryFilter = buildSecondaryPoiFilter(activePoiId);
+    const activeOnlyFilter: maplibregl.FilterSpecification = activePoiId
+      ? ["==", ["get", "id"], activePoiId]
+      : ["==", ["get", "id"], "__none__"];
     if (map.getLayer("pois-primary-circle")) map.setFilter("pois-primary-circle", primaryFilter);
     if (map.getLayer("pois-primary-symbol")) map.setFilter("pois-primary-symbol", primaryFilter);
     if (map.getLayer("pois-circle")) map.setFilter("pois-circle", secondaryFilter);
     if (map.getLayer("pois-symbol")) map.setFilter("pois-symbol", secondaryFilter);
-  }, [mapLoaded, activePoiId, baseMap]);
+    if (map.getLayer("pois-active-ring")) map.setFilter("pois-active-ring", activeOnlyFilter);
+    if (map.getLayer("pois-active-label")) map.setFilter("pois-active-label", activeOnlyFilter);
+  }, [mapLoaded, activePoiId]);
 
-  // Subtle flowing route dash animation (respects prefers-reduced-motion: reduce)
+  // Subtle flowing route dash animation (pauses when tab hidden or reduced-motion active)
   const hasActiveRoute =
     Array.isArray((simulation?.routes_geojson as { features?: unknown[] } | undefined)?.features) &&
     ((simulation?.routes_geojson as { features?: unknown[] }).features?.length ?? 0) > 0;
@@ -1177,19 +1407,39 @@ export const MapCanvas: React.FC = () => {
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapLoaded || !map.getLayer("active-route-flow")) return;
-    if (prefersReducedMotion() || !hasActiveRoute) {
+    if (reducedMotion || !hasActiveRoute) {
       map.setLayoutProperty("active-route-flow", "visibility", "none");
       return;
     }
     map.setLayoutProperty("active-route-flow", "visibility", "visible");
     let step = 0;
-    const timer = window.setInterval(() => {
-      if (!map.getLayer("active-route-flow")) return;
-      step = (step + 1) % ROUTE_DASH_SEQUENCE.length;
-      map.setPaintProperty("active-route-flow", "line-dasharray", ROUTE_DASH_SEQUENCE[step]);
-    }, 180);
-    return () => window.clearInterval(timer);
-  }, [mapLoaded, hasActiveRoute]);
+    let timer: number | null = null;
+
+    const start = () => {
+      if (timer !== null || document.hidden) return;
+      timer = window.setInterval(() => {
+        if (document.hidden || !map.getLayer("active-route-flow")) return;
+        step = (step + 1) % ROUTE_DASH_SEQUENCE.length;
+        map.setPaintProperty("active-route-flow", "line-dasharray", ROUTE_DASH_SEQUENCE[step]);
+      }, 180);
+    };
+    const stop = () => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+    const onVisibility = () => {
+      if (document.hidden) stop();
+      else start();
+    };
+    start();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [mapLoaded, hasActiveRoute, reducedMotion]);
 
   // Map-only Dusk Tint when policyMode === "safe_lit" ("Safe at Night") + basemap styling
   useEffect(() => {
@@ -1211,14 +1461,14 @@ export const MapCanvas: React.FC = () => {
       map.setPaintProperty("wards-fill", "fill-color", [
         "case",
         ["boolean", ["feature-state", "isolated"], false],
-        isDusk ? "#9a2c20" : "#c2410c",
+        isDusk ? "#e05a47" : "#c2410c",
         isDusk ? "#31404f" : "#e4ddd0",
       ]);
       map.setPaintProperty("wards-fill", "fill-opacity", [
         "case",
         ["boolean", ["feature-state", "isolated"], false],
-        0.24,
-        isLargeGraph ? 0.1 : 0.24,
+        0.12,
+        isLargeGraph ? 0.08 : 0.2,
       ]);
     }
     if (map.getLayer("wards-outline")) {
@@ -1229,12 +1479,26 @@ export const MapCanvas: React.FC = () => {
         isDusk ? "#4b5d70" : "#c4bba8",
       ]);
     }
+    if (map.getLayer("disrupted-line")) {
+      map.setPaintProperty("disrupted-line", "line-color", isDusk ? "#e05a47" : "#9a2c20");
+      map.setPaintProperty("disrupted-line", "line-width", isLargeGraph ? 2.6 : 3.2);
+    }
+    if (map.getLayer("naive-route-casing")) {
+      map.setPaintProperty("naive-route-casing", "line-color", isDusk ? "#1e293b" : "#fcfbf8");
+    }
+    if (map.getLayer("naive-route-line")) {
+      map.setPaintProperty("naive-route-line", "line-color", isDusk ? "#f59e0b" : "#b86b35");
+    }
     if (map.getLayer("corridors-line")) {
       map.setPaintProperty(
         "corridors-line",
         "line-color",
         buildCorridorColorExpr(isDusk, layers.disrupted)
       );
+    }
+    if (map.getLayer("pois-active-ring")) {
+      map.setPaintProperty("pois-active-ring", "circle-color", isDusk ? "#34d399" : "#2c5e4f");
+      map.setPaintProperty("pois-active-ring", "circle-stroke-color", isDusk ? "#34d399" : "#2c5e4f");
     }
     if (map.getLayer("active-route-halo")) {
       map.setPaintProperty("active-route-halo", "line-width", isDusk ? 10.5 : 9.5);
@@ -1259,22 +1523,35 @@ export const MapCanvas: React.FC = () => {
         isDusk ? "labelDusk" : "labelDay",
       ]);
     }
+    if (map.getLayer("pois-active-label")) {
+      map.setLayoutProperty("pois-active-label", "icon-image", [
+        "get",
+        isDusk ? "labelDusk" : "labelDay",
+      ]);
+    }
     map.triggerRepaint();
   }, [mapLoaded, isDusk, isLargeGraph, layers.disrupted]);
 
-  // Keep prior route visible at softer opacity while updating
+  // Keep prior route (and halo) softer while recalculating
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapLoaded) return;
     if (map.getLayer("active-route-line")) {
-      map.setPaintProperty("active-route-line", "line-opacity", loadingSim ? 0.55 : 1);
+      map.setPaintProperty("active-route-line", "line-opacity", loadingSim ? 0.5 : 1);
+    }
+    if (map.getLayer("active-route-halo")) {
+      map.setPaintProperty(
+        "active-route-halo",
+        "line-opacity",
+        loadingSim ? (isDusk ? 0.16 : 0.45) : isDusk ? 0.36 : 0.96
+      );
     }
     if (map.getLayer("active-route-flow")) {
-      map.setPaintProperty("active-route-flow", "line-opacity", loadingSim ? 0.35 : 0.9);
+      map.setPaintProperty("active-route-flow", "line-opacity", loadingSim ? 0.25 : 0.9);
     }
-  }, [mapLoaded, loadingSim]);
+  }, [mapLoaded, loadingSim, isDusk]);
 
-  // Wire all Map Layer visibility toggles & gently dim bus connectors and background roads
+  // Wire all Map Layer visibility toggles
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapLoaded) return;
@@ -1283,22 +1560,16 @@ export const MapCanvas: React.FC = () => {
     };
     toggle("corridors-unlit", layers.unlit);
     toggle("corridors-stairs", layers.stairs);
-    toggle("corridors-transit", layers.transit);
+    toggle("corridors-transit", layers.transit && gtfsMode !== "road_only");
     toggle("disrupted-line", layers.disrupted);
-    toggle("naive-route-line", layers.naive && showNaiveOverlay);
+    toggle("naive-route-casing", showNaiveOverlay);
+    toggle("naive-route-line", showNaiveOverlay);
 
-    if (map.getLayer("corridors-transit")) {
-      map.setPaintProperty(
-        "corridors-transit",
-        "line-opacity",
-        gtfsMode === "road_only" ? 0.06 : 0.16
-      );
-    }
     if (map.getLayer("corridors-unlit")) {
-      map.setPaintProperty("corridors-unlit", "line-opacity", isLargeGraph ? 0.14 : 0.25);
+      map.setPaintProperty("corridors-unlit", "line-opacity", isLargeGraph ? 0.12 : 0.22);
     }
     if (map.getLayer("corridors-stairs")) {
-      map.setPaintProperty("corridors-stairs", "line-opacity", isLargeGraph ? 0.18 : 0.3);
+      map.setPaintProperty("corridors-stairs", "line-opacity", isLargeGraph ? 0.15 : 0.26);
     }
     if (map.getLayer("corridors-line")) {
       map.setPaintProperty(
@@ -1321,7 +1592,7 @@ export const MapCanvas: React.FC = () => {
 
   const topRoi = simulation?.overlays.simulated_planning_roi.top3?.[0];
   const policeOverlay = simulation?.overlays.simulated_police_a9f2;
-  const erHospitalLabel = erOverlay?.hospital_name ?? "Hospital";
+  const erHospitalLabel = cleanPoiName(erOverlay?.hospital_name) || "Hospital";
   const erEtaText = !simulation
     ? simError
       ? "Unavailable"
@@ -1341,18 +1612,18 @@ export const MapCanvas: React.FC = () => {
     ? (simulation?.overlays.simulated_planning_roi.top3.find((r) => r.repair_id === previewRepairId) ??
       baseMap?.repairs.find((r) => r.repair_id === previewRepairId))
     : undefined;
-  const activeRepairName = activeRepair?.display_name ?? previewRepairId;
+  const activeRepairName = formatBusLinkLabel(activeRepair?.display_name ?? previewRepairId ?? "");
 
   const loadingCityLabel = cityShortLabel(cityId);
   const rawBreadcrumb = (simulation?.route_breadcrumb ?? ["Start", "Bus Stop", "Hospital"]).join(
     " → "
   );
   const originWardMeta = baseMap?.wards.find((w) => w.ward_id === originWard);
-  const originPlain = originWardMeta ? cleanWardName(originWardMeta.ward_name) : originWard;
+  const originPlain = originWardMeta ? cleanWardZoneName(originWardMeta.ward_name) : originWard;
   const destPoiMeta = destinationId
     ? baseMap?.pois.find((p) => p.poi_id === destinationId)
     : undefined;
-  const destPlain = destPoiMeta?.poi_name ?? erOverlay?.hospital_name ?? "Destination";
+  const destPlain = cleanPoiName(destPoiMeta?.poi_name ?? erOverlay?.hospital_name ?? "Destination");
   const plainRoutePill =
     queryKind === "nearest_er"
       ? !simulation
@@ -1361,6 +1632,15 @@ export const MapCanvas: React.FC = () => {
       : queryKind === "custom_od"
         ? `My Trip: ${originPlain} → ${destPlain}`
         : `Best Safe Route Across City · ${loadingCityLabel} · ${Math.round(severityPct)}% Flood`;
+
+  const tipText =
+    severityPct >= 40
+      ? "Tip: tap any road to inspect it or report a blockage, or press Reset to clear."
+      : "Tip: tap Major Flood to watch roads reroute, or tap any road to inspect it.";
+
+  const safeRouteSwatch = isDusk ? "#34d399" : "#2c5e4f";
+  const naiveRouteSwatch = isDusk ? "#f59e0b" : "#b86b35";
+  const blockedSwatch = isDusk ? "#e05a47" : "#9a2c20";
 
   return (
     <div className="map-stage" data-map-theme={isDusk ? "dusk" : "daylight"}>
@@ -1462,9 +1742,11 @@ export const MapCanvas: React.FC = () => {
                 gap: 8,
               }}
             >
-              <span className="badge-simulated">Simulated Patrol #A9F2</span>
+              <span className="badge-simulated">
+                {engineerView ? "Simulated Patrol #A9F2" : "Simulated Patrol"}
+              </span>
               <span>
-                {policeOverlay.display_name ?? policeOverlay.corridor_segment ?? "Active Road"} ·{" "}
+                {formatBusLinkLabel(policeOverlay.display_name ?? policeOverlay.corridor_segment ?? "Active Road")} ·{" "}
                 {engineerView ? "0 Persistent IDs" : "No IDs stored"}
               </span>
             </div>
@@ -1485,7 +1767,7 @@ export const MapCanvas: React.FC = () => {
                 color: "var(--text-primary)",
               }}
             >
-              <span>Tip: tap Major Flood to watch roads reroute, or tap any road to inspect it.</span>
+              <span>{tipText}</span>
               <button
                 type="button"
                 className="icon-btn"
@@ -1499,65 +1781,105 @@ export const MapCanvas: React.FC = () => {
         </div>
       </div>
 
-      {/* Compact 4-Item Map Legend */}
+      {/* Dusk-aware Honest Map Legend (split H / S / M colors) */}
       <div className="map-legend frosted-pill" aria-label="Map key">
         <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontWeight: 600 }}>
-          <svg width="22" height="10" aria-hidden="true">
-            <line x1="2" y1="5" x2="20" y2="5" stroke="#2c5e4f" strokeWidth="4" strokeLinecap="round" />
+          <svg width="20" height="10" aria-hidden="true">
+            <line x1="2" y1="5" x2="18" y2="5" stroke={safeRouteSwatch} strokeWidth="4" strokeLinecap="round" />
           </svg>
           Safe route
         </span>
         <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontWeight: 600 }}>
-          <svg width="22" height="10" aria-hidden="true">
+          <svg width="20" height="10" aria-hidden="true">
             <line
               x1="2"
               y1="5"
-              x2="20"
+              x2="18"
               y2="5"
-              stroke="#b86b35"
+              stroke={naiveRouteSwatch}
               strokeWidth="2.8"
-              strokeDasharray="4 3"
+              strokeDasharray="6 3"
             />
           </svg>
           Normal GPS
         </span>
         <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontWeight: 600 }}>
-          <svg width="22" height="10" aria-hidden="true">
+          <svg width="20" height="10" aria-hidden="true">
             <line
               x1="2"
               y1="5"
-              x2="20"
+              x2="18"
               y2="5"
-              stroke="#9a2c20"
-              strokeWidth="3.5"
-              strokeDasharray="3 2"
+              stroke={blockedSwatch}
+              strokeWidth="3"
+              strokeDasharray="3 2.5"
             />
           </svg>
           Blocked
         </span>
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontWeight: 600 }}>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontWeight: 600 }}>
           <span
             aria-hidden="true"
             style={{
               display: "inline-flex",
               alignItems: "center",
               justifyContent: "center",
-              padding: "1px 5px",
+              width: 17,
+              height: 17,
               borderRadius: 999,
               background: "#9a2c20",
               color: "#fcfbf8",
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 700,
-              letterSpacing: "0.02em",
             }}
           >
-            H/S/M
+            H
           </span>
-          Places
+          Hospital
+        </span>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontWeight: 600 }}>
+          <span
+            aria-hidden="true"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              width: 17,
+              height: 17,
+              borderRadius: 999,
+              background: "#1e3a5f",
+              color: "#fcfbf8",
+              fontSize: 11,
+              fontWeight: 700,
+            }}
+          >
+            S
+          </span>
+          School
+        </span>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontWeight: 600 }}>
+          <span
+            aria-hidden="true"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              width: 17,
+              height: 17,
+              borderRadius: 999,
+              background: "#b45309",
+              color: "#fcfbf8",
+              fontSize: 11,
+              fontWeight: 700,
+            }}
+          >
+            M
+          </span>
+          Market
         </span>
       </div>
 
-      {/* Compact Map Layers icon button floating right below zoom controls */}
+      {/* Compact Map Layers button floating right below zoom controls */}
       {!webglFailed && (
         <div
           style={{
@@ -1572,10 +1894,19 @@ export const MapCanvas: React.FC = () => {
           }}
         >
           <button
+            ref={layersBtnRef}
             type="button"
-            className="frosted-pill"
-            onClick={() => setLayersOpen((prev) => !prev)}
+            className="frosted-pill map-layers-btn"
+            onClick={() => {
+              const next = !layersOpen;
+              setLayersOpen(next);
+              if (next) {
+                setSelectedEdge(null);
+                setSelectedPoi(null);
+              }
+            }}
             aria-expanded={layersOpen}
+            aria-controls="map-layers-panel"
             aria-label="Map layers"
             title="Map layers"
             style={{
@@ -1595,11 +1926,12 @@ export const MapCanvas: React.FC = () => {
           </button>
           {layersOpen && (
             <div
+              id="map-layers-panel"
               className="frosted-panel"
               role="region"
               aria-label="Map layer toggles"
               style={{
-                width: 196,
+                width: 206,
                 borderRadius: 14,
                 padding: 10,
                 display: "flex",
@@ -1613,24 +1945,37 @@ export const MapCanvas: React.FC = () => {
               </div>
               {(
                 [
-                  ["unlit", "Dark streets"],
-                  ["stairs", "Stairs"],
-                  ["transit", "Bus & metro"],
-                  ["disrupted", "Blocked roads"],
-                  ["naive", "Normal GPS"],
+                  ["unlit", "Dark streets", "#78716c", true],
+                  ["stairs", "Stairs", "#b86b35", true],
+                  ["transit", "Bus & metro", "#1e3a5f", true],
+                  ["disrupted", "Blocked roads", blockedSwatch, true],
                 ] as const
-              ).map(([key, label]) => (
+              ).map(([key, label, swatch, dashed]) => (
                 <label
                   key={key}
                   style={{
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
+                    gap: 8,
                     cursor: "pointer",
-                    minHeight: 24,
+                    minHeight: 26,
                   }}
                 >
-                  <span>{label}</span>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+                    <svg width="16" height="8" aria-hidden="true">
+                      <line
+                        x1="1"
+                        y1="4"
+                        x2="15"
+                        y2="4"
+                        stroke={swatch}
+                        strokeWidth="2.5"
+                        strokeDasharray={dashed ? "3 2" : undefined}
+                      />
+                    </svg>
+                    {label}
+                  </span>
                   <input
                     type="checkbox"
                     checked={layers[key]}
@@ -1638,21 +1983,56 @@ export const MapCanvas: React.FC = () => {
                   />
                 </label>
               ))}
+              <label
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  cursor: "pointer",
+                  minHeight: 26,
+                  borderTop: "1px solid var(--border-subtle)",
+                  paddingTop: 6,
+                }}
+              >
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+                  <svg width="16" height="8" aria-hidden="true">
+                    <line
+                      x1="1"
+                      y1="4"
+                      x2="15"
+                      y2="4"
+                      stroke={naiveRouteSwatch}
+                      strokeWidth="2.5"
+                      strokeDasharray="5 2.5"
+                    />
+                  </svg>
+                  Normal GPS
+                </span>
+                <input
+                  type="checkbox"
+                  checked={showNaiveOverlay}
+                  onChange={(e) => setShowNaiveOverlay(e.target.checked)}
+                />
+              </label>
             </div>
           )}
         </div>
       )}
 
-      {/* Compact Expandable Bottom-Right Operational Pill (ER Pre-Alert + #1 Repair ROI) */}
+      {/* Compact Expandable Bottom-Right Operational Pill */}
       <div
         className="console-right-stack"
-        style={{ width: "auto", maxWidth: 300, alignItems: "flex-end" }}
+        style={{ width: "auto", maxWidth: 320, alignItems: "flex-end" }}
       >
         {opsOpen && (
           <div
+            id="ops-insights-panel"
             className="frosted-panel"
+            role="region"
+            aria-label="Hospital and repair details"
             style={{
-              width: 276,
+              width: 280,
               maxWidth: "calc(100vw - 28px)",
               borderRadius: 16,
               padding: 12,
@@ -1663,19 +2043,33 @@ export const MapCanvas: React.FC = () => {
             }}
           >
             <div>
-              <span className="badge-simulated">Simulated ER Pre-Alert</span>
+              <span className="badge-simulated">
+                {engineerView ? "Simulated ER Pre-Alert" : "Simulated Hospital Alert"}
+              </span>
               <div style={{ marginTop: 6, fontWeight: 700 }}>
                 {erHospitalLabel} · {erEtaText}
               </div>
+              {simError && !simulation && (
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ width: "100%", marginTop: 8, minHeight: 34, fontSize: 12.5 }}
+                  onClick={() => void runSimulation()}
+                >
+                  Retry Live Server
+                </button>
+              )}
             </div>
 
             {topRoi ? (
               <div style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: 10 }}>
-                <span className="badge-simulated">Simulated #1 Repair ROI</span>
+                <span className="badge-simulated">
+                  {engineerView ? "Simulated #1 Repair ROI" : "Simulated Top Repair"}
+                </span>
                 <div style={{ marginTop: 6, fontWeight: 700 }}>
-                  {topRoi.display_name}{" "}
+                  {formatBusLinkLabel(topRoi.display_name)}{" "}
                   {topRoi.delta_access_pp > 0
-                    ? `helps +${topRoi.delta_access_pp}% more people`
+                    ? `helps +${topRoi.delta_access_pp}% more reached`
                     : topRoi.delta_access_pp < 0
                       ? `changes access by ${topRoi.delta_access_pp}%`
                       : "no net access change (0%)"}
@@ -1737,11 +2131,13 @@ export const MapCanvas: React.FC = () => {
             </button>
           )}
           <button
+            ref={opsBtnRef}
             type="button"
-            className="frosted-pill"
+            className="frosted-pill ops-pill-btn"
             onClick={() => setOpsOpen((prev) => !prev)}
             aria-expanded={opsOpen}
-            aria-label="Simulated emergency and repair insights"
+            aria-controls="ops-insights-panel"
+            aria-label="Simulated hospital and top repair insights"
             style={{
               display: "inline-flex",
               alignItems: "center",
@@ -1756,9 +2152,13 @@ export const MapCanvas: React.FC = () => {
               whiteSpace: "nowrap",
             }}
           >
-            <span>
-              ER: {erEtaCompact}
-              {topRoi ? ` · #1 Fix: ${formatSignedPp(topRoi.delta_access_pp)}%` : ""}
+            <span className="tabular-plain">
+              {!simulation && simError
+                ? "Hospital: Unavailable"
+                : queryKind === "custom_od"
+                  ? `This ward: ${erEtaCompact}`
+                  : `Hospital: ${erEtaCompact}`}
+              {topRoi ? ` · Top fix: ${formatSignedPp(topRoi.delta_access_pp)}% reached` : ""}
             </span>
             {opsOpen ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
           </button>
@@ -1772,13 +2172,11 @@ export const MapCanvas: React.FC = () => {
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
             <div>
               <div style={{ fontSize: 12, fontWeight: 700, color: "var(--text-secondary)", textTransform: "uppercase" }}>
-                {visiblePoi.type === "hospital"
-                  ? "Hospital (H)"
-                  : visiblePoi.type === "school"
-                    ? "School (S)"
-                    : "Market (M)"}
+                {formatPoiTypeLabel(visiblePoi.type)}
               </div>
-              <div style={{ fontSize: 16, fontWeight: 700, marginTop: 2 }}>{visiblePoi.name}</div>
+              <div style={{ fontSize: 16, fontWeight: 700, marginTop: 2 }}>
+                {cleanPoiName(visiblePoi.name)}
+              </div>
               {visiblePoi.erCapacity ? (
                 <div style={{ fontSize: 12.5, color: "var(--text-secondary)", marginTop: 4 }}>
                   Emergency capacity: {visiblePoi.erCapacity} beds

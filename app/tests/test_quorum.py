@@ -109,30 +109,31 @@ class TestQuorumGuard(unittest.TestCase):
         self.assertEqual(summary["pii_stored_bytes"], 0)
 
     def test_session_burst_five_reaches_edge_block(self) -> None:
-        res = self.guard.submit_fault(
-            city_id="synthetic_pilot",
-            corridor_id="S8_South_Underpass",
-            corridor_idx=17,
-            display_name="S8 South Underpass",
-            category="waterlogging",
-            ephemeral_nonce="burst-nonce-abc",
-            session_burst=5,
-        )
-        self.assertEqual(res["raw_confirmations"], 5)
-        self.assertEqual(res["unique_ephemeral_sessions"], 5)
-        self.assertEqual(res["status"], "EDGE_BLOCK")
+        with patch("app.backend.quorum_guard.ALLOW_DEMO_BURST", True):
+            res = self.guard.submit_fault(
+                city_id="synthetic_pilot",
+                corridor_id="S8_South_Underpass",
+                corridor_idx=17,
+                display_name="S8 South Underpass",
+                category="waterlogging",
+                ephemeral_nonce="burst-nonce-abc",
+                session_burst=5,
+            )
+            self.assertEqual(res["raw_confirmations"], 5)
+            self.assertEqual(res["unique_ephemeral_sessions"], 5)
+            self.assertEqual(res["status"], "EDGE_BLOCK")
 
-        res2 = self.guard.submit_fault(
-            city_id="synthetic_pilot",
-            corridor_id="S8_South_Underpass",
-            corridor_idx=17,
-            display_name="S8 South Underpass",
-            category="waterlogging",
-            ephemeral_nonce="burst-nonce-abc",
-            session_burst=2,
-        )
-        self.assertEqual(res2["raw_confirmations"], 7)
-        self.assertEqual(res2["unique_ephemeral_sessions"], 7)
+            res2 = self.guard.submit_fault(
+                city_id="synthetic_pilot",
+                corridor_id="S8_South_Underpass",
+                corridor_idx=17,
+                display_name="S8 South Underpass",
+                category="waterlogging",
+                ephemeral_nonce="burst-nonce-abc",
+                session_burst=2,
+            )
+            self.assertEqual(res2["raw_confirmations"], 7)
+            self.assertEqual(res2["unique_ephemeral_sessions"], 7)
 
     def test_raw_nonce_is_hashed_never_stored(self) -> None:
         raw_nonce = "secret-raw-ephemeral-token-xyz"
@@ -149,43 +150,46 @@ class TestQuorumGuard(unittest.TestCase):
         self.assertNotIn(raw_nonce, rec.nonces)
         self.assertTrue(all(raw_nonce not in stored for stored in rec.nonces))
         # Burst entries also never embed raw nonce
-        self.guard.submit_fault(
-            city_id="synthetic_pilot",
-            corridor_id="C_HASH",
-            corridor_idx=4,
-            display_name="Hash Test",
-            category="lane_cut",
-            ephemeral_nonce=raw_nonce,
-            session_burst=3,
-        )
+        with patch("app.backend.quorum_guard.ALLOW_DEMO_BURST", True):
+            self.guard.submit_fault(
+                city_id="synthetic_pilot",
+                corridor_id="C_HASH",
+                corridor_idx=4,
+                display_name="Hash Test",
+                category="lane_cut",
+                ephemeral_nonce=raw_nonce,
+                session_burst=3,
+            )
         self.assertTrue(all(raw_nonce not in stored for stored in rec.nonces))
 
     def test_repeated_burst_is_capped_and_fast(self) -> None:
-        for _ in range(12):
-            res = self.guard.submit_fault(
-                city_id="synthetic_pilot",
-                corridor_id="C_CAP",
-                corridor_idx=5,
-                display_name="Cap Test",
-                category="waterlogging",
-                ephemeral_nonce="burst-spam-nonce",
-                session_burst=10,
-            )
+        with patch("app.backend.quorum_guard.ALLOW_DEMO_BURST", True):
+            for _ in range(12):
+                res = self.guard.submit_fault(
+                    city_id="synthetic_pilot",
+                    corridor_id="C_CAP",
+                    corridor_idx=5,
+                    display_name="Cap Test",
+                    category="waterlogging",
+                    ephemeral_nonce="burst-spam-nonce",
+                    session_burst=10,
+                )
         self.assertEqual(res["raw_confirmations"], 120)
         self.assertEqual(res["unique_ephemeral_sessions"], 64)
         self.assertEqual(res["status"], "EDGE_BLOCK")
 
     def test_threshold_persists_when_snapshot_threshold_is_none(self) -> None:
-        self.guard.submit_fault(
-            city_id="synthetic_pilot",
-            corridor_id="C_T3",
-            corridor_idx=6,
-            display_name="Threshold 3",
-            category="lane_cut",
-            ephemeral_nonce="t3-nonce",
-            session_burst=3,
-            threshold=3,
-        )
+        with patch("app.backend.quorum_guard.ALLOW_DEMO_BURST", True):
+            self.guard.submit_fault(
+                city_id="synthetic_pilot",
+                corridor_id="C_T3",
+                corridor_idx=6,
+                display_name="Threshold 3",
+                category="lane_cut",
+                ephemeral_nonce="t3-nonce",
+                session_burst=3,
+                threshold=3,
+            )
         blocked, caution, cards, summary, _ = self.guard.get_city_fault_states("synthetic_pilot")
         self.assertIn(6, blocked)
         self.assertNotIn(6, caution)
@@ -221,7 +225,7 @@ class TestQuorumGuard(unittest.TestCase):
         self.assertFalse(self.guard.is_pristine("synthetic_pilot"))
         self.assertEqual(self.guard.get_fault_version("synthetic_pilot"), 1)
 
-        reset_res = self.guard.reset_city("bengaluru")
+        reset_res = self.guard.reset_city("bengaluru", restore_auto_gate=False)
         parsed = ResetFaultsResponse.model_validate(reset_res)
         self.assertEqual(parsed.status, "ok")
         self.assertEqual(parsed.all_faults, [])
@@ -231,13 +235,13 @@ class TestQuorumGuard(unittest.TestCase):
         self.assertTrue(self.guard.is_gate_overridden("bengaluru"))
         self.assertFalse(self.guard.is_pristine("bengaluru"))
 
-        reset_pilot = self.guard.reset_city("synthetic_pilot")
+        reset_pilot = self.guard.reset_city("synthetic_pilot", restore_auto_gate=False)
         self.assertEqual(reset_pilot["fault_version"], 2)
         self.assertEqual(reset_pilot["all_faults"], [])
         self.assertTrue(reset_pilot["summary"]["gate_overridden"])
         self.assertEqual(reset_pilot["pii_stored_bytes"], 0)
 
-        restored = self.guard.reset_city("synthetic_pilot", restore_auto_gate=True)
+        restored = self.guard.reset_city("synthetic_pilot")
         self.assertEqual(restored["fault_version"], 3)
         self.assertFalse(restored["summary"]["gate_overridden"])
         self.assertFalse(self.guard.is_gate_overridden("synthetic_pilot"))
@@ -310,15 +314,16 @@ class TestQuorumGuard(unittest.TestCase):
             for p in DATA_DIR.rglob("*")
             if p.is_file()
         }
-        self.guard.submit_fault(
-            city_id="synthetic_pilot",
-            corridor_id="S8_South_Underpass",
-            corridor_idx=17,
-            display_name="S8 South Underpass",
-            category="waterlogging",
-            ephemeral_nonce="mem-only-nonce",
-            session_burst=5,
-        )
+        with patch("app.backend.quorum_guard.ALLOW_DEMO_BURST", True):
+            self.guard.submit_fault(
+                city_id="synthetic_pilot",
+                corridor_id="S8_South_Underpass",
+                corridor_idx=17,
+                display_name="S8 South Underpass",
+                category="waterlogging",
+                ephemeral_nonce="mem-only-nonce",
+                session_burst=5,
+            )
         self.guard.reset_city("synthetic_pilot")
         after_snapshot = {
             p.relative_to(DATA_DIR).as_posix(): (p.stat().st_size, p.stat().st_mtime_ns)
@@ -360,6 +365,7 @@ class TestQuorumGuard(unittest.TestCase):
         self.assertEqual(cards[0]["quorum_threshold"], 5)
 
     def test_fault_capacity_limit_per_city(self) -> None:
+        # Fill city with verified (2-nonce) faults -> FaultCapacityError on overflow
         for i in range(MAX_TRACKED_FAULTS_PER_CITY):
             self.guard.submit_fault(
                 city_id="synthetic_pilot",
@@ -367,7 +373,15 @@ class TestQuorumGuard(unittest.TestCase):
                 corridor_idx=i,
                 display_name=f"Cap {i}",
                 category="lane_cut",
-                ephemeral_nonce=f"cap-nonce-{i}",
+                ephemeral_nonce=f"cap-nonce-{i}-a",
+            )
+            self.guard.submit_fault(
+                city_id="synthetic_pilot",
+                corridor_id=f"C_CAP_{i}",
+                corridor_idx=i,
+                display_name=f"Cap {i}",
+                category="lane_cut",
+                ephemeral_nonce=f"cap-nonce-{i}-b",
             )
 
         with self.assertRaises(FaultCapacityError):
@@ -389,7 +403,7 @@ class TestQuorumGuard(unittest.TestCase):
             category="lane_cut",
             ephemeral_nonce="cap-nonce-extra",
         )
-        self.assertEqual(existing["unique_ephemeral_sessions"], 2)
+        self.assertEqual(existing["unique_ephemeral_sessions"], 3)
 
         # Another city has its own independent capacity bucket
         other = self.guard.submit_fault(

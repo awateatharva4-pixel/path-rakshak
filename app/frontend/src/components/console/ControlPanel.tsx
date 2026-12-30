@@ -14,6 +14,9 @@ import {
 import { useApp } from "../../state/AppContext";
 import type { GtfsMode, PolicyMode, QueryKind, SimulateResponse } from "../../types/api";
 import {
+  cleanPoiName,
+  cleanWardZoneName,
+  formatPoiTypeLabel,
   GTFS_LABELS,
   isolateReasonPlain,
   POLICY_LABELS,
@@ -60,7 +63,7 @@ function buildWhyThisRoute(
   }
 
   const parts: string[] = [];
-  parts.push(`Avoids ${closedCount} closed road${closedCount === 1 ? "" : "s"}`);
+  parts.push(`Avoids ${closedCount.toLocaleString()} closed road${closedCount === 1 ? "" : "s"}`);
   if (policyMode === "safe_lit") parts.push("and dark lanes");
   else if (policyMode === "step_free") parts.push("and stairs");
 
@@ -73,7 +76,7 @@ function buildWhyThisRoute(
     transitClause = "; spreads traffic to avoid bottlenecks";
   }
 
-  const savedClause = erSavedMin >= 1 ? ` (saves ~${erSavedMin} min to ER)` : "";
+  const savedClause = erSavedMin >= 1 ? ` (saves ~${erSavedMin} min city avg)` : "";
   return `${parts.join(" ")}${transitClause}${savedClause}.`;
 }
 
@@ -104,6 +107,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
     baseMap,
     loadingSim,
     simError,
+    runSimulation,
   } = useApp();
 
   const navigate = useNavigate();
@@ -156,12 +160,13 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
   };
 
   const handleReset = () => {
-    setSeverityPct(0);
+    setSeverityPct(0, true);
     setPolicyMode("combined");
-    setGtfsMode("full_gtfs");
+    setGtfsMode(hasFullGtfs ? "full_gtfs" : "osm_bus_fallback");
     setQueryKind("city_sweep");
     setDestinationId(null);
     setPreviewRepairId(null);
+    setPolicePing(false);
     dismissFirstHint();
   };
 
@@ -186,14 +191,16 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
       ? `Example: Major Flood (${Math.round(severityPct)}% closed) — tap Normal to clear.`
       : severityPct >= 5
         ? `Example: ${severityPresetName(severityPct)} (${Math.round(severityPct)}% closed) — tap Normal to clear.`
-        : quorumBlockedCount > 0
-          ? `0% flood — ${quorumBlockedCount} road${quorumBlockedCount === 1 ? "" : "s"} closed by neighbor reports.`
-          : "Normal conditions — all roads open.";
+        : !simulation && loadingSim
+          ? "Checking road status…"
+          : quorumBlockedCount > 0
+            ? `0% flood — ${quorumBlockedCount} road${quorumBlockedCount === 1 ? "" : "s"} closed by neighbor reports.`
+            : "Normal conditions — all roads open.";
 
   const peekSummary = simError
     ? "Couldn't load routes"
     : kpis
-      ? `${reachedWards ?? "—"} of ${totalWards ?? "—"} reach help · ${Math.round(kpis.effective_er_min)}m ER`
+      ? `${reachedWards ?? "—"} of ${totalWards ?? "—"} reach help · ${Math.round(kpis.effective_er_min)}m avg hospital`
       : "Loading routes…";
 
   const whyThisRoute = buildWhyThisRoute(
@@ -231,27 +238,29 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
             setSeverityPct(Number(e.target.value));
             dismissFirstHint();
           }}
-          aria-label="Closed roads percentage"
+          aria-valuetext={`${severityPresetName(severityPct)}, ${severityPct.toFixed(1)} percent closed`}
           style={{ width: "100%", accentColor: "#2c5e4f", minHeight: 24 }}
         />
-        <div style={{ fontSize: 11.5, color: "var(--text-secondary)", marginTop: 1 }}>
-          Closed: {simulation?.scenario.corridors_cut ?? "—"} of {corridorsTotal}
-          {realizedCutPct != null ? ` (${realizedCutPct.toFixed(1)}% realized)` : ""}
+        <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 1 }}>
+          Closed: {simulation?.scenario.corridors_cut?.toLocaleString() ?? "—"} of{" "}
+          {typeof corridorsTotal === "number" ? corridorsTotal.toLocaleString() : corridorsTotal}
+          {realizedCutPct != null ? ` (${realizedCutPct.toFixed(1)}% actually closed)` : ""}
           {engineerView && simulation
             ? ` · Quorum: ${simulation.scenario.corridors_blocked_quorum}`
             : ""}
         </div>
         {cityId === "bengaluru" && severityPct >= 10 && (
-          <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 2 }}>
+          <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
             Elevated flyovers &amp; bridges stay shielded from surface flooding.
           </div>
         )}
       </div>
 
-      <div>
+      <div role="group" aria-labelledby="buses-group-label">
         <div
+          id="buses-group-label"
           style={{
-            fontSize: 11.5,
+            fontSize: 12,
             fontWeight: 700,
             color: "var(--text-secondary)",
             marginBottom: 4,
@@ -271,13 +280,12 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
                 disabled={unavailable}
                 className={active ? "glass-tile-active" : "glass-tile"}
                 style={{
-                  minHeight: 34,
+                  minHeight: 36,
                   padding: "4px 5px",
-                  fontSize: 11.5,
+                  fontSize: 12,
                   fontWeight: 600,
                   lineHeight: 1.15,
                   cursor: unavailable ? "not-allowed" : "pointer",
-                  opacity: unavailable ? 0.5 : 1,
                 }}
                 onClick={() => {
                   if (!unavailable) setGtfsMode(slug);
@@ -285,7 +293,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
                 aria-pressed={active}
                 title={
                   unavailable
-                    ? "Full GTFS feed is not available for this city"
+                    ? "Full bus & metro schedule isn't available for this city yet"
                     : engineerView
                       ? g.engineerLabel
                       : g.label
@@ -293,7 +301,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
               >
                 {g.label}
                 {engineerView && (
-                  <div className="mono" style={{ fontSize: 10.5, fontWeight: 400, marginTop: 2 }}>
+                  <div className="mono" style={{ fontSize: 11, fontWeight: 400, marginTop: 2 }}>
                     {g.engineerLabel}
                   </div>
                 )}
@@ -344,7 +352,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
           <button
             type="button"
             className={`btn ${policePing ? "btn-primary" : ""}`}
-            style={{ minHeight: 28, padding: "2px 10px", fontSize: 11.5, borderRadius: 999 }}
+            style={{ minHeight: 30, padding: "2px 10px", fontSize: 12, borderRadius: 999 }}
             onClick={() => setPolicePing(!policePing)}
             aria-pressed={policePing}
           >
@@ -353,9 +361,11 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
         </div>
         <div style={{ marginTop: 4 }}>
           {policePing ? (
-            <span className="badge-simulated">SIMULATED · Patrol #A9F2 · 0B PII</span>
+            <span className="badge-simulated">
+              {engineerView ? "SIMULATED · Patrol #A9F2 · 0B PII" : "Practice alert ON · Private"}
+            </span>
           ) : (
-            <span style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+            <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
               Off — private routing on your device only
             </span>
           )}
@@ -364,8 +374,8 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
     </div>
   );
 
-  const activeMoreCount =
-    (showNaiveOverlay ? 1 : 0) + (policePing ? 1 : 0) + (gtfsMode !== "full_gtfs" ? 1 : 0);
+  // Only count user-modified non-default toggles so "More options" doesn't show "1 on" on first open.
+  const activeMoreCount = (policePing ? 1 : 0) + (gtfsMode !== "full_gtfs" ? 1 : 0);
 
   return (
     <aside
@@ -397,6 +407,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
           className="mobile-sheet-toggle"
           onClick={() => setSheetExpanded((prev) => !prev)}
           aria-expanded={sheetExpanded}
+          aria-controls="console-panel-body"
         >
           {sheetExpanded ? (
             <>
@@ -411,7 +422,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
       </div>
 
       {/* Mobile Quick Actions (visible <=900px inside collapsed peek) */}
-      <div className="mobile-quick-actions" aria-label="Quick actions">
+      <div className="mobile-quick-actions" role="group" aria-label="Quick actions">
         <button
           type="button"
           className={`btn ${queryKind === "nearest_er" ? "btn-danger" : ""}`}
@@ -419,7 +430,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
           onClick={() => setQueryKind("nearest_er")}
           aria-pressed={queryKind === "nearest_er"}
         >
-          <Siren size={13} aria-hidden="true" /> Hospital ER
+          <Siren size={13} aria-hidden="true" /> Hospital
         </button>
         <button
           type="button"
@@ -445,9 +456,10 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
         </button>
       </div>
 
-      {/* Calm Scenario Banner + Reset */}
-      <div
-        className="glass-well"
+      <div id="console-panel-body" className="console-panel-body">
+        {/* Calm Scenario Banner + Reset */}
+        <div
+          className="glass-well"
         style={{
           display: "flex",
           alignItems: "center",
@@ -457,14 +469,14 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
           borderRadius: 11,
         }}
       >
-        <span style={{ fontSize: 11.5, fontWeight: 600, color: "var(--text-primary)", lineHeight: 1.25 }}>
+        <span style={{ fontSize: 12, fontWeight: 600, color: "var(--text-primary)", lineHeight: 1.25 }}>
           {scenarioSummaryText}
         </span>
         <button
           type="button"
           className="btn"
           onClick={handleReset}
-          style={{ minHeight: 28, padding: "2px 8px", fontSize: 11.5, flexShrink: 0, borderRadius: 8 }}
+          style={{ minHeight: 30, padding: "2px 8px", fontSize: 12, flexShrink: 0, borderRadius: 8 }}
           aria-label="Reset map to normal conditions"
         >
           <RotateCcw size={12} aria-hidden="true" /> Reset
@@ -472,8 +484,8 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
       </div>
 
       {/* 1. Where? */}
-      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-        <div style={{ fontSize: 11.5, fontWeight: 700, color: "var(--text-secondary)" }}>
+      <div role="group" aria-labelledby="where-group-label" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+        <div id="where-group-label" style={{ fontSize: 12, fontWeight: 700, color: "var(--text-secondary)" }}>
           Where?
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 4 }}>
@@ -509,21 +521,20 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
 
         {(queryKind === "custom_od" || queryKind === "nearest_er") && (
           <div className="glass-well" style={{ display: "flex", flexDirection: "column", gap: 6, padding: 8 }}>
-            <label style={{ fontSize: 11.5, fontWeight: 700, color: "var(--text-secondary)" }}>
+            <label style={{ fontSize: 12, fontWeight: 700, color: "var(--text-secondary)" }}>
               From neighborhood
               <select
                 value={originWard}
                 onChange={(e) => setOriginWard(e.target.value)}
-                aria-label="Starting neighborhood"
                 style={{
                   width: "100%",
                   marginTop: 3,
-                  minHeight: 32,
+                  minHeight: 34,
                   padding: "4px 8px",
                   borderRadius: 8,
                   border: "1px solid var(--border-strong)",
                   background: "#fff",
-                  fontSize: 12.5,
+                  fontSize: 13,
                 }}
               >
                 {wards.length === 0 ? (
@@ -531,7 +542,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
                 ) : (
                   wards.map((w) => (
                     <option key={w.ward_id} value={w.ward_id}>
-                      {w.ward_name}
+                      {cleanWardZoneName(w.ward_name)}
                       {engineerView ? ` (${w.ward_id})` : ""}
                     </option>
                   ))
@@ -541,21 +552,20 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
 
             {queryKind === "custom_od" && (
               <div style={{ display: "flex", alignItems: "flex-end", gap: 6 }}>
-                <label style={{ flex: 1, fontSize: 11.5, fontWeight: 700, color: "var(--text-secondary)" }}>
+                <label style={{ flex: 1, minWidth: 0, fontSize: 12, fontWeight: 700, color: "var(--text-secondary)" }}>
                   To destination
                   <select
                     value={destinationId ?? ""}
                     onChange={(e) => setDestinationId(e.target.value || null)}
-                    aria-label="Destination"
                     style={{
                       width: "100%",
                       marginTop: 3,
-                      minHeight: 32,
+                      minHeight: 34,
                       padding: "4px 8px",
                       borderRadius: 8,
                       border: "1px solid var(--border-strong)",
                       background: "#fff",
-                      fontSize: 12.5,
+                      fontSize: 13,
                     }}
                   >
                     <option value="">Select destination…</option>
@@ -563,7 +573,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
                       <optgroup label="Hospitals, Schools & Markets">
                         {pois.map((p) => (
                           <option key={p.poi_id} value={p.poi_id}>
-                            {p.poi_name} ({p.poi_type})
+                            {cleanPoiName(p.poi_name)} ({formatPoiTypeLabel(p.poi_type)})
                           </option>
                         ))}
                       </optgroup>
@@ -572,7 +582,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
                       <optgroup label="Neighborhoods">
                         {wards.map((w) => (
                           <option key={w.ward_id} value={w.ward_id}>
-                            {w.ward_name}
+                            {cleanWardZoneName(w.ward_name)}
                             {engineerView ? ` (${w.ward_id})` : ""}
                           </option>
                         ))}
@@ -598,7 +608,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
               </div>
             )}
             {queryKind === "custom_od" && !destinationId && (
-              <div style={{ fontSize: 11, color: "var(--accent-amber)", fontWeight: 600 }}>
+              <div role="alert" style={{ fontSize: 12, color: "var(--accent-terracotta-text, #8f4e1f)", fontWeight: 600 }}>
                 Pick a destination
               </div>
             )}
@@ -607,10 +617,11 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
       </div>
 
       {/* 2. What matters most? */}
-      <div>
+      <div role="group" aria-labelledby="policy-group-label">
         <div
+          id="policy-group-label"
           style={{
-            fontSize: 11.5,
+            fontSize: 12,
             fontWeight: 700,
             color: "var(--text-secondary)",
             marginBottom: 4,
@@ -643,7 +654,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
                 </div>
                 <div
                   style={{
-                    fontSize: 11,
+                    fontSize: 12,
                     color: "var(--text-secondary)",
                     marginTop: 1,
                     lineHeight: 1.2,
@@ -658,8 +669,13 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
       </div>
 
       {/* 3. How bad is the flood? (tight 4-button flood bar) */}
-      <div className="glass-well" style={{ display: "flex", flexDirection: "column", gap: 5, padding: "7px 8px", borderRadius: 12 }}>
-        <div style={{ fontSize: 11.5, fontWeight: 700, color: "var(--text-secondary)" }}>
+      <div
+        role="group"
+        aria-labelledby="flood-group-label"
+        className="glass-well"
+        style={{ display: "flex", flexDirection: "column", gap: 5, padding: "7px 8px", borderRadius: 12 }}
+      >
+        <div id="flood-group-label" style={{ fontSize: 12, fontWeight: 700, color: "var(--text-secondary)" }}>
           How bad is the flood?
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 4 }}>
@@ -670,15 +686,15 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
                 key={preset.label}
                 type="button"
                 onClick={() => {
-                  setSeverityPct(preset.cut);
+                  setSeverityPct(preset.cut, true);
                   dismissFirstHint();
                 }}
                 aria-pressed={active}
                 className={active ? "glass-tile-active" : "glass-tile"}
                 style={{
-                  minHeight: 38,
+                  minHeight: 40,
                   padding: "4px 2px",
-                  fontSize: 11,
+                  fontSize: 12,
                   fontWeight: 700,
                   lineHeight: 1.15,
                   cursor: "pointer",
@@ -692,9 +708,9 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
               >
                 <span>{preset.label}</span>
                 <span
-                  className="mono"
+                  className="tabular-plain"
                   style={{
-                    fontSize: 10.5,
+                    fontSize: 12,
                     color: active ? "var(--accent-sage)" : "var(--text-secondary)",
                     fontWeight: 600,
                     marginTop: 1,
@@ -761,8 +777,29 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
       )}
 
       {simError && (
-        <div className="error-alert" role="alert">
-          {simError}
+        <div
+          className="error-alert"
+          role="alert"
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 8,
+            flexWrap: "wrap",
+          }}
+        >
+          <span>
+            {engineerView ? simError : "Couldn't update routes right now."}
+          </span>
+          <button
+            type="button"
+            className="btn"
+            style={{ minHeight: 30, padding: "2px 10px", fontSize: 12 }}
+            disabled={loadingSim}
+            onClick={() => void runSimulation()}
+          >
+            {loadingSim ? "Retrying…" : "Retry"}
+          </button>
         </div>
       )}
 
@@ -770,38 +807,38 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
       {engineerView ? (
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 5 }}>
           <div className="glass-tile" style={{ padding: "7px 9px" }}>
-            <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>Essential Access</div>
-            <div className="tabular" style={{ fontSize: 16, fontWeight: 700, lineHeight: 1.2 }}>
+            <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>Essential Access</div>
+            <div className="tabular-plain" style={{ fontSize: 16, fontWeight: 700, lineHeight: 1.2 }}>
               {kpis ? `${kpis.essential_access_pct}%` : "--"}
             </div>
-            <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>
+            <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
               Naive: {kpis?.naive_access_pct != null ? `${kpis.naive_access_pct}%` : "--"}
             </div>
           </div>
           <div className="glass-tile" style={{ padding: "7px 9px" }}>
-            <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>Isolated Wards</div>
-            <div className="tabular" style={{ fontSize: 16, fontWeight: 700, lineHeight: 1.2 }}>
+            <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>Isolated Wards</div>
+            <div className="tabular-plain" style={{ fontSize: 16, fontWeight: 700, lineHeight: 1.2 }}>
               {kpis ? `${kpis.isolated_wards} / ${totalWards ?? "—"}` : "--"}
             </div>
-            <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>
+            <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
               Peak Load: {kpis ? `${kpis.max_edge_load_ratio.toFixed(2)}×` : "--"}
             </div>
           </div>
           <div className="glass-tile" style={{ padding: "7px 9px" }}>
-            <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>ER Time</div>
-            <div className="tabular" style={{ fontSize: 16, fontWeight: 700, lineHeight: 1.2 }}>
+            <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>City Avg ER</div>
+            <div className="tabular-plain" style={{ fontSize: 16, fontWeight: 700, lineHeight: 1.2 }}>
               {kpis ? `${kpis.effective_er_min.toFixed(1)}m` : "--"}
             </div>
-            <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>
-              Naive: {kpis?.naive_er_min != null ? `${kpis.naive_er_min.toFixed(1)}m` : "--"}
+            <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+              Reachable: {kpis ? `${kpis.avg_er_reachable_min.toFixed(1)}m` : "--"}
             </div>
           </div>
           <div className="glass-tile" style={{ padding: "7px 9px" }}>
-            <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>Lit / Step-Free</div>
-            <div className="tabular" style={{ fontSize: 14, fontWeight: 700, lineHeight: 1.2 }}>
+            <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>Lit / Step-Free</div>
+            <div className="tabular-plain" style={{ fontSize: 14, fontWeight: 700, lineHeight: 1.2 }}>
               {kpis ? `${kpis.safe_lit_share_pct}% / ${kpis.step_free_share_pct}%` : "--"}
             </div>
-            <div className="mono" style={{ fontSize: 10.5, color: "var(--text-secondary)" }}>
+            <div className="mono" style={{ fontSize: 11, color: "var(--text-secondary)" }}>
               {loadingSim
                 ? "Solving…"
                 : `${simulation?.solve_latency_ms ?? 0} ms · ${simulation?.source ?? ""}`}
@@ -811,30 +848,33 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
       ) : (
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 5 }}>
           <div className="glass-tile" style={{ padding: "7px 9px" }}>
-            <div style={{ fontSize: 11.5, color: "var(--text-secondary)", fontWeight: 600, lineHeight: 1.2 }}>
+            <div style={{ fontSize: 12, color: "var(--text-secondary)", fontWeight: 600, lineHeight: 1.2 }}>
               Reach help
             </div>
-            <div className="tabular" style={{ fontSize: 16, fontWeight: 700, marginTop: 2, lineHeight: 1.2 }}>
+            <div className="tabular-plain" style={{ fontSize: 16, fontWeight: 700, marginTop: 2, lineHeight: 1.2 }}>
               {kpis && reachedWards != null && totalWards != null
                 ? `${reachedWards} of ${totalWards}`
                 : "--"}
             </div>
-            <div style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 2, lineHeight: 1.2 }}>
+            <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2, lineHeight: 1.2 }}>
               {kpis?.naive_access_pct != null
                 ? `Normal GPS: ${kpis.naive_access_pct}%`
                 : "City access"}
             </div>
           </div>
-          <div className="glass-tile" style={{ padding: "7px 9px" }}>
-            <div style={{ fontSize: 11.5, color: "var(--text-secondary)", fontWeight: 600, lineHeight: 1.2 }}>
-              Hospital trip
+          <div
+            className="glass-tile"
+            style={{ padding: "7px 9px" }}
+            title="Demand-weighted city average across all areas (cut-off areas count as 60 min)."
+          >
+            <div style={{ fontSize: 12, color: "var(--text-secondary)", fontWeight: 600, lineHeight: 1.2 }}>
+              City avg hospital
             </div>
-            <div className="tabular" style={{ fontSize: 16, fontWeight: 700, marginTop: 2, lineHeight: 1.2 }}>
+            <div className="tabular-plain" style={{ fontSize: 16, fontWeight: 700, marginTop: 2, lineHeight: 1.2 }}>
               {kpis ? `${Math.round(kpis.effective_er_min)} min` : "--"}
             </div>
-            <div style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 2, lineHeight: 1.2 }}>
-              Lit/flat:{" "}
-              {kpis ? `${kpis.safe_lit_share_pct}% / ${kpis.step_free_share_pct}%` : "--"}
+            <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2, lineHeight: 1.2 }}>
+              {kpis ? `${kpis.safe_lit_share_pct}% lit · ${kpis.step_free_share_pct}% flat` : "Lit / flat: --"}
             </div>
           </div>
         </div>
@@ -847,20 +887,20 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
           borderRadius: 11,
           background: "rgba(255, 255, 255, 0.85)",
           border: "1px solid var(--border-subtle)",
-          fontSize: 11.5,
+          fontSize: 12,
           lineHeight: 1.32,
           color: "var(--text-secondary)",
         }}
       >
         <strong style={{ color: "var(--text-primary)" }}>Why this route?</strong> {whyThisRoute}
-        {cityId === "bengaluru" && policyMode === "step_free" && (
+        {cityId === "bengaluru" && (policyMode === "step_free" || policyMode === "combined") && (
           <span
             className="caveat-chip"
             role="note"
-            title="Most step-free data is best-guess estimated from road type"
+            title="Most step-free tags are estimated from road type rather than mapped on street"
           >
             <Info size={11} aria-hidden="true" />
-            {baseMap?.step_osm_pct != null ? `${baseMap.step_osm_pct.toFixed(2)}% mapped` : "—"}
+            {baseMap?.step_osm_pct != null ? `${baseMap.step_osm_pct.toFixed(2)}% step-mapped` : "—"}
           </span>
         )}
       </div>
@@ -876,7 +916,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
         </div>
       ) : (
         <details className="panel-more-details">
-          <summary>
+          <summary className="pr-disclosure-summary">
             <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
               More options
               {activeMoreCount > 0 && (
@@ -885,14 +925,14 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
                 </span>
               )}
             </span>
-            <ChevronDown size={14} aria-hidden="true" />
+            <ChevronDown size={14} aria-hidden="true" className="pr-disclosure-chevron" />
           </summary>
           {fineTuneControls}
           {secondaryToggles}
         </details>
       )}
 
-      <div aria-live="polite" style={{ fontSize: 11, color: "var(--text-muted)", lineHeight: 1.2 }}>
+      <div className="sr-only" aria-live="polite">
         {loadingSim
           ? simError
             ? "Retrying routes…"
@@ -900,7 +940,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
           : simError
             ? "Couldn't update routes"
             : kpis
-              ? `${reachedWards ?? "—"} of ${totalWards ?? "—"} neighborhoods connected · ${Math.round(kpis.effective_er_min)} min hospital trip`
+              ? `${reachedWards ?? "—"} of ${totalWards ?? "—"} neighborhoods connected, ${Math.round(kpis.effective_er_min)} min city average hospital trip`
               : "Ready"}
       </div>
 
@@ -913,6 +953,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
         >
           <ListOrdered size={15} aria-hidden="true" /> See Turn-by-Turn Steps
         </button>
+      </div>
       </div>
     </aside>
   );

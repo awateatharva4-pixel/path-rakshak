@@ -12,6 +12,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from fastapi import HTTPException
+from unittest import mock
+
 from fastapi.testclient import TestClient
 
 import app.backend.main as main_mod
@@ -39,6 +41,13 @@ class TestPathRakshakAPI(unittest.TestCase):
         )
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()
+
+    def tearDown(self) -> None:
+        from app.backend.rate_limit import get_limiter
+
+        get_limiter().reset()
+        self.client.post("/api/reset-faults", json={"city_id": "synthetic_pilot", "restore_auto_gate": True})
+        self.client.post("/api/reset-faults", json={"city_id": "bengaluru", "restore_auto_gate": True})
 
     def test_01_health_endpoints(self) -> None:
         for path in ("/health", "/api/health"):
@@ -343,42 +352,43 @@ class TestPathRakshakAPI(unittest.TestCase):
         self.assertEqual(last["raw_confirmations"], 6)
         self.assertGreater(last["fault_version"], v0)
 
-        # Custom quorum_threshold=3 persists on GET /api/base-map
+        # Custom quorum_threshold=3 persists on GET /api/base-map (explicitly enable demo burst)
         cid2 = bm["corridors"][1]["corridor_id"]
-        r_t3 = self.client.post(
-            "/api/report-fault",
-            json={
-                "city_id": "synthetic_pilot",
-                "corridor_id": cid2,
-                "category": "dark_street",
-                "ephemeral_nonce": "thresh3_seed",
-                "session_burst": 3,
-                "quorum_threshold": 3,
-            },
-        )
-        self.assertEqual(r_t3.status_code, 200, r_t3.text)
-        self.assertEqual(r_t3.json()["status"], "EDGE_BLOCK")
-        bm_after = self.client.get("/api/base-map?city_id=synthetic_pilot").json()
-        card2 = next(c for c in bm_after["active_faults"] if c["corridor_id"] == cid2)
-        self.assertEqual(card2["quorum_threshold"], 3)
-        self.assertEqual(card2["status"], "EDGE_BLOCK")
+        with mock.patch("app.backend.quorum_guard.ALLOW_DEMO_BURST", True):
+            r_t3 = self.client.post(
+                "/api/report-fault",
+                json={
+                    "city_id": "synthetic_pilot",
+                    "corridor_id": cid2,
+                    "category": "dark_street",
+                    "ephemeral_nonce": "thresh3_seed",
+                    "session_burst": 3,
+                    "quorum_threshold": 3,
+                },
+            )
+            self.assertEqual(r_t3.status_code, 200, r_t3.text)
+            self.assertEqual(r_t3.json()["status"], "EDGE_BLOCK")
+            bm_after = self.client.get("/api/base-map?city_id=synthetic_pilot").json()
+            card2 = next(c for c in bm_after["active_faults"] if c["corridor_id"] == cid2)
+            self.assertEqual(card2["quorum_threshold"], 3)
+            self.assertEqual(card2["status"], "EDGE_BLOCK")
 
-        # session_burst=5 -> EDGE_BLOCK
-        v_before = r_t3.json()["fault_version"]
-        r_block = self.client.post(
-            "/api/report-fault",
-            json={
-                "city_id": "synthetic_pilot",
-                "corridor_id": cid,
-                "category": "waterlogging",
-                "ephemeral_nonce": "burst_seed_xyz",
-                "session_burst": 5,
-            },
-        )
-        self.assertEqual(r_block.status_code, 200, r_block.text)
-        b = r_block.json()
-        self.assertEqual(b["status"], "EDGE_BLOCK")
-        self.assertGreater(b["fault_version"], v_before)
+            # session_burst=5 -> EDGE_BLOCK
+            v_before = r_t3.json()["fault_version"]
+            r_block = self.client.post(
+                "/api/report-fault",
+                json={
+                    "city_id": "synthetic_pilot",
+                    "corridor_id": cid,
+                    "category": "waterlogging",
+                    "ephemeral_nonce": "burst_seed_xyz",
+                    "session_burst": 5,
+                },
+            )
+            self.assertEqual(r_block.status_code, 200, r_block.text)
+            b = r_block.json()
+            self.assertEqual(b["status"], "EDGE_BLOCK")
+            self.assertGreater(b["fault_version"], v_before)
 
         # PII rejected with 400 (email and phone)
         for bad_note in ("contact user@example.com now", "call +91 98765 43210 asap"):
@@ -406,13 +416,13 @@ class TestPathRakshakAPI(unittest.TestCase):
         )
         self.assertEqual(r_unknown.status_code, 404)
 
-        # Reset faults (default restore_auto_gate=False) sets gate_overridden=True
+        # Explicit restore_auto_gate=False sets gate_overridden=True
         reset_res = self._reset_city("synthetic_pilot", restore_auto_gate=False)
         self.assertEqual(reset_res["all_faults"], [])
         self.assertTrue(reset_res["summary"]["gate_overridden"])
         self.assertGreater(reset_res["fault_version"], b["fault_version"])
 
-        # Reset faults with restore_auto_gate=True clears gate_overridden
+        # Default reset (restore_auto_gate=True) clears gate_overridden
         reset_auto = self._reset_city("synthetic_pilot", restore_auto_gate=True)
         self.assertEqual(reset_auto["all_faults"], [])
         self.assertFalse(reset_auto["summary"]["gate_overridden"])
@@ -469,20 +479,21 @@ class TestPathRakshakAPI(unittest.TestCase):
         self.assertEqual(r_downgrade.json()["quorum_threshold"], 5)
         self.assertEqual(r_downgrade.json()["status"], "CAUTION")
 
-        # Fault capacity limit returns HTTP 429
+        # Fault capacity limit returns HTTP 429 when filled with verified (2-nonce) faults
         self._reset_city("synthetic_pilot", restore_auto_gate=True)
         with patch("app.backend.quorum_guard.MAX_TRACKED_FAULTS_PER_CITY", 2):
             for cid, nonce in ((c0, "cap_a"), (c1, "cap_b")):
-                r_ok = self.client.post(
-                    "/api/report-fault",
-                    json={
-                        "city_id": "synthetic_pilot",
-                        "corridor_id": cid,
-                        "category": "waterlogging",
-                        "ephemeral_nonce": nonce,
-                    },
-                )
-                self.assertEqual(r_ok.status_code, 200, r_ok.text)
+                for suffix in ("_1", "_2"):
+                    r_ok = self.client.post(
+                        "/api/report-fault",
+                        json={
+                            "city_id": "synthetic_pilot",
+                            "corridor_id": cid,
+                            "category": "waterlogging",
+                            "ephemeral_nonce": f"{nonce}{suffix}",
+                        },
+                    )
+                    self.assertEqual(r_ok.status_code, 200, r_ok.text)
             r_429 = self.client.post(
                 "/api/report-fault",
                 json={

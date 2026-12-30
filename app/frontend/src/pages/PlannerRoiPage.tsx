@@ -1,30 +1,40 @@
-import React, { useEffect } from "react";
+import React from "react";
+import { ChevronDown } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useApp } from "../state/AppContext";
-import { prunedReasonPlain } from "../utils/plainLabels";
+import {
+  cleanPoiName,
+  cleanWardZoneName,
+  prunedReasonPlain,
+  SEVERITY_PRESETS,
+} from "../utils/plainLabels";
 
 function formatDeltaMin(
   deltaMin: number | null | undefined,
-  reachable: boolean
+  reachable: boolean,
+  naiveEtaMin: number | null | undefined,
+  isSafetyMode: boolean
 ): string {
+  if (reachable && naiveEtaMin == null) return "Saved from cut-off";
   if (!reachable || deltaMin == null) return "—";
   const rounded = Number(deltaMin.toFixed(1));
   if (rounded < 0) return `${Math.abs(rounded).toFixed(1)} min faster`;
-  if (rounded > 0) return `${rounded.toFixed(1)} min slower (safer)`;
+  if (rounded > 0) return `${rounded.toFixed(1)} min slower${isSafetyMode ? " (safer)" : ""}`;
   return "Same time";
 }
 
-function formatSigned(val: number, decimals?: number): string {
-  const num = decimals !== undefined ? Number(val.toFixed(decimals)) : val;
-  const text = decimals !== undefined ? num.toFixed(decimals) : String(num);
-  return num >= 0 ? `+${text}` : text;
+function formatCostTier(tier: string): string {
+  const up = tier.toUpperCase();
+  if (up === "LOW") return "Low cost";
+  if (up === "MEDIUM") return "Medium cost";
+  if (up === "HIGH") return "High cost";
+  return tier;
 }
 
-function formatWardZoneName(name: string): string {
-  return name.replace(/\((\d+)w\)/gi, (_, count: string) => {
-    const n = Number(count);
-    return `(${n} ${n === 1 ? "ward" : "wards"})`;
-  });
+function formatSigned(val: number, decimals = 1): string {
+  const num = Number(val.toFixed(decimals));
+  const text = num.toFixed(decimals);
+  return num >= 0 ? `+${text}` : text;
 }
 
 export const PlannerRoiPage: React.FC = () => {
@@ -32,20 +42,15 @@ export const PlannerRoiPage: React.FC = () => {
     simulation,
     loadingSim,
     simError,
-    healthResolved,
-    forceMock,
+    policyMode,
     runSimulation,
     setPreviewRepairId,
     setSeverityPct,
     engineerView,
   } = useApp();
   const navigate = useNavigate();
-
-  useEffect(() => {
-    if ((healthResolved || forceMock) && !simulation && !loadingSim && !simError) {
-      void runSimulation();
-    }
-  }, [healthResolved, forceMock, simulation, loadingSim, simError, runSimulation]);
+  const isSafetyMode = policyMode === "safe_lit" || policyMode === "step_free" || policyMode === "combined";
+  const majorFloodCut = SEVERITY_PRESETS[SEVERITY_PRESETS.length - 1]?.cut ?? 44.8;
 
   const planning = simulation?.overlays.simulated_planning_roi;
   const topRoi = planning?.top3 ?? [];
@@ -69,14 +74,14 @@ export const PlannerRoiPage: React.FC = () => {
       }}
     >
       <header>
-        <h1 className="page-title">Best Fixes First &amp; Hospital Triage</h1>
+        <h1 className="page-title">Best Fixes First &amp; Hospital Times</h1>
         <p style={{ margin: 0, fontSize: 14, color: "var(--text-secondary)" }}>
           If crews can fix only one road today, start at #1 to reconnect the most people.
         </p>
       </header>
 
       <div className="card">
-        <span className="badge-simulated">Simulated Planning Queue</span>
+        <span className="badge-simulated">Practice Repair List</span>
         <h2 style={{ margin: "8px 0 12px", fontSize: 19 }}>
           Top-3 Repairs by Impact
         </h2>
@@ -93,7 +98,11 @@ export const PlannerRoiPage: React.FC = () => {
               gap: 10,
             }}
           >
-            <span>Failed to load repair priorities: {simError}</span>
+            <span>
+              {engineerView
+                ? `Failed to load repair priorities: ${simError}`
+                : "Couldn't load repair priorities right now."}
+            </span>
             <button
               type="button"
               className="btn"
@@ -104,7 +113,7 @@ export const PlannerRoiPage: React.FC = () => {
             </button>
           </div>
         ) : !simulation ? (
-          <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0 }}>
+          <p role="status" aria-live="polite" style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0 }}>
             Loading repair priority simulation...
           </p>
         ) : simulation !== null && topRoi.length === 0 ? (
@@ -126,7 +135,7 @@ export const PlannerRoiPage: React.FC = () => {
               type="button"
               className="btn btn-primary"
               onClick={() => {
-                setSeverityPct(44.8, true);
+                setSeverityPct(majorFloodCut, true);
                 navigate("/console");
               }}
             >
@@ -144,9 +153,11 @@ export const PlannerRoiPage: React.FC = () => {
             {topRoi.map((r) => (
               <div
                 key={r.repair_id}
-                className="card"
                 style={{
                   padding: 14,
+                  borderRadius: 12,
+                  background: "var(--bg-muted)",
+                  border: "1px solid var(--border-subtle)",
                   display: "flex",
                   flexDirection: "column",
                   justifyContent: "space-between",
@@ -172,10 +183,10 @@ export const PlannerRoiPage: React.FC = () => {
                     >
                       #{r.rank} PRIORITY
                     </span>
-                    <span className="badge-proxy">Cost: {r.est_cost_tier}</span>
+                    <span className="badge-proxy">{formatCostTier(r.est_cost_tier)}</span>
                   </div>
                   <div style={{ fontWeight: 700, fontSize: 15, marginTop: 6 }}>
-                    {r.display_name}
+                    {cleanPoiName(r.display_name)}
                   </div>
                   <div
                     style={{
@@ -187,18 +198,23 @@ export const PlannerRoiPage: React.FC = () => {
                   >
                     <div>
                       Access gain:{" "}
-                      <strong>{formatSigned(r.delta_access_pp)}%</strong>
+                      <strong>{formatSigned(r.delta_access_pp, 1)}%</strong>
                       {engineerView ? ` (${r.delta_access_pp}pp)` : ""}
                     </div>
                     <div>
-                      Wards reconnected:{" "}
-                      <strong>{formatSigned(r.delta_isolated_wards)}</strong>
+                      Areas reconnected:{" "}
+                      <strong>{formatSigned(r.delta_isolated_wards, 0)}</strong>
                     </div>
                     <div>
-                      {r.delta_effective_time_min < 0 ? "Time added: " : "Time saved: "}
-                      <strong>
-                        {formatSigned(r.delta_effective_time_min, 1)} min
-                      </strong>
+                      {r.delta_effective_time_min >= 0 ? (
+                        <>
+                          Saves <strong>{r.delta_effective_time_min.toFixed(1)} min</strong>
+                        </>
+                      ) : (
+                        <>
+                          Adds <strong>{Math.abs(r.delta_effective_time_min).toFixed(1)} min</strong>
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -222,6 +238,7 @@ export const PlannerRoiPage: React.FC = () => {
         {pruned.length > 0 && (
           <details style={{ marginTop: 14 }}>
             <summary
+              className="pr-disclosure-summary"
               style={{
                 cursor: "pointer",
                 fontSize: 13,
@@ -229,11 +246,16 @@ export const PlannerRoiPage: React.FC = () => {
                 minHeight: 36,
                 display: "flex",
                 alignItems: "center",
+                justifyContent: "space-between",
+                gap: 8,
               }}
             >
-              {engineerView
-                ? `Skipped Candidates (Algorithmic Pruning Log — ${pruned.length})`
-                : `Roads skipped (${pruned.length})`}
+              <span>
+                {engineerView
+                  ? `Skipped Candidates (Algorithmic Pruning Log — ${pruned.length})`
+                  : `Roads skipped (${pruned.length})`}
+              </span>
+              <ChevronDown size={14} aria-hidden="true" className="pr-disclosure-chevron" />
             </summary>
             <ul
               style={{
@@ -259,28 +281,29 @@ export const PlannerRoiPage: React.FC = () => {
       </div>
 
       <div className="card">
-        <span className="badge-simulated">Simulated ER Pre-Alert</span>
+        <span className="badge-simulated">Practice Hospital Times</span>
         <h2 style={{ margin: "8px 0 12px", fontSize: 19 }}>
           Hospital Trip Times
         </h2>
 
         {simError !== null ? (
           <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0 }}>
-            Hospital trip times unavailable until the simulation succeeds.
+            Hospital trip times unavailable until routes finish updating.
           </p>
         ) : !simulation ? (
-          <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0 }}>
+          <p role="status" aria-live="polite" style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0 }}>
             Loading hospital trip table...
           </p>
         ) : triage.length === 0 ? (
           <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0 }}>
-            No hospital trip data available yet. Run a simulation from the Live Map.
+            Open the Map first to see trip times.
           </p>
         ) : (
           <div style={{ overflowX: "auto" }}>
             <table
               style={{
                 width: "100%",
+                minWidth: 560,
                 borderCollapse: "collapse",
                 fontSize: 13,
               }}
@@ -316,9 +339,9 @@ export const PlannerRoiPage: React.FC = () => {
                       key={row.ward_id}
                       style={{ borderBottom: "1px solid var(--border-subtle)" }}
                     >
-                      <td style={{ padding: 8 }}>{formatWardZoneName(row.ward_name)}</td>
+                      <td style={{ padding: 8 }}>{cleanWardZoneName(row.ward_name)}</td>
                       <td style={{ padding: 8, fontWeight: 600 }}>
-                        {row.hospital_name ?? "—"}
+                        {cleanPoiName(row.hospital_name) || "—"}
                       </td>
                       <td style={{ padding: 8 }}>
                         {row.reachable ? "Yes" : "No"}
@@ -369,7 +392,7 @@ export const PlannerRoiPage: React.FC = () => {
                         }}
                         className="mono"
                       >
-                        {formatDeltaMin(row.delta_min, row.reachable)}
+                        {formatDeltaMin(row.delta_min, row.reachable, row.naive_eta_min, isSafetyMode)}
                       </td>
                     </tr>
                   );

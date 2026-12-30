@@ -86,8 +86,8 @@ class FaultSummary(BaseModel):
 
 
 class ReportFaultRequest(BaseModel):
-    city_id: str = "synthetic_pilot"
-    corridor_id: str
+    city_id: str = Field(default="synthetic_pilot", max_length=128)
+    corridor_id: str = Field(..., max_length=128)
     category: FaultCategory
     ephemeral_nonce: str = Field(..., min_length=4, max_length=128)
     note: Optional[str] = Field(default=None, max_length=80)
@@ -110,8 +110,8 @@ class ReportFaultResponse(BaseModel):
 
 
 class ResetFaultsRequest(BaseModel):
-    city_id: str = "synthetic_pilot"
-    restore_auto_gate: bool = False
+    city_id: str = Field(default="synthetic_pilot", max_length=128)
+    restore_auto_gate: bool = True
 
 
 class ResetFaultsResponse(BaseModel):
@@ -217,18 +217,18 @@ class BaseMapResponse(BaseModel):
 # Simulation Request & Response
 # ---------------------------------------------------------------------------
 class SimulateRequest(BaseModel):
-    city_id: str = "synthetic_pilot"
+    city_id: str = Field(default="synthetic_pilot", max_length=128)
     mode: PolicyMode = "combined"
     gtfs_mode: GtfsMode = "full_gtfs"
     severity_pct: float = Field(default=44.8, ge=0.0, le=50.0, allow_inf_nan=False)
     query_kind: QueryKind = "city_sweep"
-    origin_ward: str = "W1"
-    destination_id: Optional[str] = None
+    origin_ward: str = Field(default="W1", max_length=128)
+    destination_id: Optional[str] = Field(default=None, max_length=128)
     police_opt_in: bool = True
     compare_naive_gps: bool = True
     use_crowding: bool = True
     use_caution: bool = True
-    preview_repair_id: Optional[str] = None
+    preview_repair_id: Optional[str] = Field(default=None, max_length=128)
     msa_iters: int = Field(default=4, ge=1, le=8)
     quorum_threshold: int = Field(default=5, ge=2, le=10)
     disconnected_penalty_min: float = Field(default=60.0, ge=10.0, le=300.0, allow_inf_nan=False)
@@ -393,6 +393,11 @@ class BenchmarkRow(BaseModel):
     safe_lit_share_pct: float
     step_free_share_pct: float
     max_edge_load_ratio: float
+
+
+class BenchmarksResponse(BaseModel):
+    city_id: str
+    benchmark_rows: list[BenchmarkRow] = Field(default_factory=list)
 
 
 class ScenarioEcho(BaseModel):

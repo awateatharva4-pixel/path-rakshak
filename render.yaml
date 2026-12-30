@@ -20,7 +20,7 @@ services:
       - key: PR_FRONTEND_DIST
         value: /app/app/frontend/dist
       - key: PR_ALLOW_DEMO_BURST
-        value: "1"
+        value: "0"
       - key: PR_STARTUP_BENCHMARK
         value: "0"
       - key: PR_MAX_CONCURRENT_SOLVES

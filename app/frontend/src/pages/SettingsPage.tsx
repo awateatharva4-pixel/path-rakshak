@@ -1,7 +1,7 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { ApiHttpError, apiClient, normalizeBaseUrl } from "../api/client";
 import { useApp } from "../state/AppContext";
-import type { CityId } from "../types/api";
 import { cityPlainName } from "../utils/plainLabels";
 
 interface AdvancedToolsProps {
@@ -21,6 +21,7 @@ const AdvancedToolsFold: React.FC<AdvancedToolsProps> = ({
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
       <summary
+        className="pr-disclosure-summary"
         style={{
           cursor: "pointer",
           fontSize: 16,
@@ -28,9 +29,12 @@ const AdvancedToolsFold: React.FC<AdvancedToolsProps> = ({
           minHeight: 36,
           display: "flex",
           alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
         }}
       >
-        Advanced &amp; Developer Tools
+        <span>Advanced &amp; Developer Tools</span>
+        <ChevronDown size={15} aria-hidden="true" className="pr-disclosure-chevron" />
       </summary>
       <div
         style={{
@@ -49,12 +53,13 @@ const AdvancedToolsFold: React.FC<AdvancedToolsProps> = ({
 export const SettingsPage: React.FC = () => {
   const {
     cityId,
-    setCityId,
-    cities,
+    baseMap,
     apiBaseUrl,
     setApiBaseUrl,
     forceMock,
     setForceMock,
+    isOfflineMock,
+    loadingMap,
     ephemeralNonce,
     rotateNonce,
     engineerView,
@@ -67,8 +72,37 @@ export const SettingsPage: React.FC = () => {
   const [urlDraft, setUrlDraft] = useState<string>(apiBaseUrl);
   const [actionMsg, setActionMsg] = useState<string>("");
   const [actionErr, setActionErr] = useState<string>("");
+  const [testingConn, setTestingConn] = useState<boolean>(false);
   const [resetting, setResetting] = useState<boolean>(false);
   const [confirmReset, setConfirmReset] = useState<boolean>(false);
+  const resetBtnRef = useRef<HTMLButtonElement | null>(null);
+  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
+  const refocusResetRef = useRef(false);
+
+  useEffect(() => {
+    setUrlDraft(apiBaseUrl);
+  }, [apiBaseUrl]);
+
+  useEffect(() => {
+    if (!confirmReset) return;
+    queueMicrotask(() => cancelBtnRef.current?.focus());
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      if (e.key === "Escape") {
+        setConfirmReset(false);
+        resetBtnRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [confirmReset]);
+
+  useEffect(() => {
+    if (!resetting && !confirmReset && refocusResetRef.current) {
+      refocusResetRef.current = false;
+      resetBtnRef.current?.focus();
+    }
+  }, [resetting, confirmReset]);
 
   const applyUrl = () => {
     const clean = normalizeBaseUrl(urlDraft);
@@ -77,12 +111,41 @@ export const SettingsPage: React.FC = () => {
     return clean;
   };
 
+  const handleTestConnection = async () => {
+    setTestingConn(true);
+    setActionErr("");
+    setActionMsg("");
+    try {
+      const clean = normalizeBaseUrl(urlDraft);
+      if (clean !== apiBaseUrl) {
+        applyUrl();
+      }
+      await refreshAll();
+      setActionMsg(
+        forceMock
+          ? "Practice Mode is ON — turn it off above to connect to the live server."
+          : "Connection check finished. See the status dot at the top of the app."
+      );
+    } catch {
+      setActionErr("Couldn't reach the server right now. Check the URL or try again.");
+    } finally {
+      setTestingConn(false);
+    }
+  };
+
   const handleResetHazards = async () => {
     setResetting(true);
     setActionErr("");
     setActionMsg("");
     try {
       const res = await apiClient.resetFaults(cityId, apiBaseUrl, forceMock, true);
+      if (!forceMock && !isOfflineMock && res.isMock) {
+        setActionErr(
+          "Server disconnected during reset — live reports were not cleared. Please try again."
+        );
+        return;
+      }
+      refocusResetRef.current = true;
       setConfirmReset(false);
       setActionMsg(
         engineerView
@@ -93,11 +156,9 @@ export const SettingsPage: React.FC = () => {
       await runSimulation();
     } catch (err) {
       setActionErr(
-        err instanceof ApiHttpError
+        engineerView && err instanceof ApiHttpError
           ? `HTTP ${err.status}: ${err.detail}`
-          : err instanceof Error
-            ? err.message
-            : "Failed to reset hazards."
+          : "Failed to reset road reports right now. Please try again."
       );
     } finally {
       setResetting(false);
@@ -118,7 +179,7 @@ export const SettingsPage: React.FC = () => {
       <header>
         <h1 className="page-title">App Settings</h1>
         <p style={{ margin: 0, fontSize: 14, color: "var(--text-secondary)" }}>
-          Choose your city map or switch on Practice Mode when you have no internet.
+          Switch on Practice Mode when you have no internet, or adjust technical options below.
         </p>
       </header>
 
@@ -127,60 +188,32 @@ export const SettingsPage: React.FC = () => {
 
         <div>
           <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>
-            City Map
+            Active City Map
           </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            {cities.map((c) => (
-              <label
-                key={c.city_id}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 10,
-                  minHeight: 44,
-                  padding: "10px 12px",
-                  borderRadius: 10,
-                  border:
-                    cityId === c.city_id
-                      ? "1.5px solid var(--accent-sage)"
-                      : "1px solid var(--border-subtle)",
-                  background:
-                    cityId === c.city_id
-                      ? "var(--accent-sage-soft)"
-                      : "var(--bg-surface)",
-                  opacity: c.available ? 1 : 0.6,
-                  cursor: c.available ? "pointer" : "not-allowed",
-                }}
-              >
-                <span
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 8,
-                    fontSize: 14,
-                    fontWeight: 600,
-                  }}
-                >
-                  <input
-                    type="radio"
-                    name="cityId"
-                    checked={cityId === c.city_id}
-                    disabled={!c.available}
-                    onChange={() => setCityId(c.city_id as CityId)}
-                  />
-                  <span>
-                    {cityPlainName(c.city_id, c.display_name)}
-                    {engineerView ? ` (${c.city_id})` : ""}
-                  </span>
-                </span>
-                <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                  {c.available
-                    ? `${(c.corridor_count ?? 0).toLocaleString()} roads`
-                    : "Coming soon"}
-                </span>
-              </label>
-            ))}
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 10,
+              minHeight: 44,
+              padding: "10px 12px",
+              borderRadius: 10,
+              border: "1.5px solid var(--accent-sage)",
+              background: "var(--accent-sage-soft)",
+            }}
+          >
+            <span style={{ fontSize: 14, fontWeight: 700 }}>
+              {cityPlainName(cityId, "Bengaluru")}
+              {engineerView ? ` (${cityId})` : ""}
+            </span>
+            <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+              {baseMap?.corridors_total
+                ? `${baseMap.corridors_total.toLocaleString()} streets`
+                : loadingMap
+                  ? "Loading…"
+                  : "14,376 streets"}
+            </span>
           </div>
         </div>
 
@@ -213,26 +246,17 @@ export const SettingsPage: React.FC = () => {
         </label>
       </div>
 
-      <AdvancedToolsFold
-        key={engineerView ? "adv-eng" : "adv-human"}
-        defaultOpen={engineerView}
-      >
+      <AdvancedToolsFold defaultOpen={engineerView}>
         <label style={{ fontSize: 13, fontWeight: 600 }}>
-          API Base URL (leave blank for default `/api` proxy)
+          API Base URL (leave blank for default /api proxy)
           <input
             type="text"
+            className="pr-input"
             value={urlDraft}
             onChange={(e) => setUrlDraft(e.target.value)}
             onBlur={applyUrl}
-            placeholder="http://127.0.0.1:8000"
-            style={{
-              width: "100%",
-              marginTop: 4,
-              padding: "8px 10px",
-              borderRadius: 8,
-              border: "1px solid var(--border-strong)",
-              fontSize: 14,
-            }}
+            placeholder="https://your-backend.onrender.com"
+            style={{ marginTop: 4 }}
           />
         </label>
 
@@ -269,26 +293,22 @@ export const SettingsPage: React.FC = () => {
           </span>
         </div>
 
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "space-between", alignItems: "center" }}>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={testingConn || loadingMap}
+              onClick={() => void handleTestConnection()}
+            >
+              {testingConn || loadingMap ? "Checking…" : "Test Connection"}
+            </button>
+            <button type="button" className="btn" onClick={rotateNonce}>
+              New Temporary Code
+            </button>
+          </div>
           <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => {
-              const clean = normalizeBaseUrl(urlDraft);
-              if (clean !== apiBaseUrl) {
-                applyUrl();
-              } else {
-                void refreshAll();
-                void runSimulation();
-              }
-            }}
-          >
-            Test Connection
-          </button>
-          <button type="button" className="btn" onClick={rotateNonce}>
-            New Temporary Code
-          </button>
-          <button
+            ref={resetBtnRef}
             type="button"
             className="btn btn-danger"
             disabled={resetting}
@@ -325,10 +345,14 @@ export const SettingsPage: React.FC = () => {
                 {resetting ? "Resetting..." : "Yes, reset hazards"}
               </button>
               <button
+                ref={cancelBtnRef}
                 type="button"
                 className="btn"
                 disabled={resetting}
-                onClick={() => setConfirmReset(false)}
+                onClick={() => {
+                  setConfirmReset(false);
+                  resetBtnRef.current?.focus();
+                }}
               >
                 Cancel
               </button>
@@ -353,7 +377,7 @@ export const SettingsPage: React.FC = () => {
       </AdvancedToolsFold>
 
       <div className="card">
-        <span className="badge-simulated">Sandbox Compliance &amp; Disclosures</span>
+        <span className="badge-simulated">Practice Mode &amp; Privacy</span>
         <p
           style={{
             fontSize: 13,
@@ -362,15 +386,13 @@ export const SettingsPage: React.FC = () => {
             lineHeight: 1.55,
           }}
         >
-          Police #A9F2, ER Pre-Alert, and Planning Queue are SIMULATED sandbox
-          overlays — no live emergency dispatch is connected. Team Shadow ·
-          KIT&apos;s College of Engineering, Kolhapur · MIT License · 0 B PII.
+          This is a practice app — no real police or ambulance alerts are sent. It never asks for your name, phone number, or login. Built by Team Shadow, KIT&apos;s College of Engineering, Kolhapur (MIT License).
         </p>
       </div>
 
       <div className="card">
         <h2 style={{ margin: "0 0 8px", fontSize: 17 }}>
-          Credits, Open-Source Licenses &amp; AI Disclosure (Guideline #05)
+          Credits, Open Data &amp; Licenses
         </h2>
         <ul
           style={{
@@ -382,21 +404,13 @@ export const SettingsPage: React.FC = () => {
           }}
         >
           <li>
-            <strong>MapLibre GL JS</strong> (BSD-3-Clause) ·{" "}
-            <strong>React &amp; React Router</strong> (MIT) ·{" "}
-            <strong>Lucide Icons</strong> (ISC) ·{" "}
-            <strong>FastAPI / Pydantic / Uvicorn</strong> (MIT / BSD-3-Clause).
+            <strong>Open Source:</strong> MapLibre GL JS (BSD-3-Clause) · React &amp; React Router (MIT) · Lucide Icons (ISC) · FastAPI / Pydantic / Uvicorn (MIT / BSD-3-Clause).
           </li>
           <li>
-            <strong>Open Data Sources:</strong> OpenStreetMap contributors (ODbL
-            1.0) for road/path geometry, lighting, and step-free tags where
-            available; proxy estimates are labeled explicitly.
+            <strong>Open Data Sources:</strong> OpenStreetMap contributors (ODbL 1.0) for road/path geometry, lighting, and step-free tags where mapped; Karnataka GIS (K-GIS) for streetlight &amp; municipal layers; BMTC &amp; Namma Metro (BMRCL) GTFS schedules for transit links. Estimated values are labeled clearly.
           </li>
           <li>
-            <strong>AI Disclosure (Guideline #05):</strong> AI coding assistants
-            were used to help scaffold boilerplate, refine TypeScript/Python
-            integration, and accelerate QA review. Core routing policy, quorum
-            logic, and final verification are owned and audited by Team Shadow.
+            <strong>AI Disclosure:</strong> AI coding assistants helped scaffold code, refine TypeScript/Python integration, and accelerate QA review. Core routing policy, quorum logic, and final checks are owned and verified by Team Shadow.
           </li>
         </ul>
       </div>

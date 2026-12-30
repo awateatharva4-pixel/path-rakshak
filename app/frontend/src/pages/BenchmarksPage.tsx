@@ -1,13 +1,22 @@
 import React, { useEffect, useState } from "react";
-import { WifiOff } from "lucide-react";
+import { ChevronDown, WifiOff } from "lucide-react";
 import { ApiHttpError, apiClient } from "../api/client";
 import { useApp } from "../state/AppContext";
-import { cityPlainName, GTFS_LABELS, POLICY_LABELS, simSourcePlain } from "../utils/plainLabels";
+import {
+  cityPlainName,
+  cleanPoiName,
+  formatCrowdingLabel,
+  GTFS_LABELS,
+  POLICY_LABELS,
+  simSourcePlain,
+} from "../utils/plainLabels";
 import type { BenchmarkRow, GtfsMode, PolicyMode } from "../types/api";
 
-const TechnicalNotesDetails: React.FC<{ defaultOpen: boolean }> = ({
-  defaultOpen,
-}) => {
+const TechnicalNotesDetails: React.FC<{
+  defaultOpen: boolean;
+  corridorsTotal: number;
+  rssMb: number | null;
+}> = ({ defaultOpen, corridorsTotal, rssMb }) => {
   const [open, setOpen] = useState<boolean>(defaultOpen);
   return (
     <details
@@ -16,18 +25,23 @@ const TechnicalNotesDetails: React.FC<{ defaultOpen: boolean }> = ({
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
       <summary
+        className="pr-disclosure-summary"
         style={{
           cursor: "pointer",
           fontSize: 14,
           fontWeight: 700,
           display: "flex",
           alignItems: "center",
+          justifyContent: "space-between",
           gap: 8,
           minHeight: 36,
         }}
       >
-        <span className="badge-verified">v5</span>
-        <span>Round 1 → Round 2 Technical &amp; Math Notes</span>
+        <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <span className="badge-verified">v5</span>
+          <span>Technical &amp; Math Notes</span>
+        </span>
+        <ChevronDown size={14} aria-hidden="true" className="pr-disclosure-chevron" />
       </summary>
       <ul
         style={{
@@ -39,23 +53,26 @@ const TechnicalNotesDetails: React.FC<{ defaultOpen: boolean }> = ({
         }}
       >
         <li>
-          <strong>Dark-Corridor Safety Penalty:</strong> Calibrated{" "}
+          <strong>Dark-Street Safety Penalty:</strong> Calibrated{" "}
           <code>4.0×bt</code> night-time multiplier on unlit stretches so Safe at Night
-          &amp; Balanced policies reliably prefer verified lit paths.
+          &amp; Balanced modes prefer well-lit paths.
         </li>
         <li>
-          <strong>Bounded Congestion (BPR):</strong>{" "}
-          <code>MAX_BPR_RATIO=2.5</code> cap prevents runaway MSA oscillations
-          under extreme 44.8% corridor cuts.
+          <strong>Congestion Curve (BPR):</strong> The volume-to-capacity input{" "}
+          <code>r</code> is capped at <code>MAX_BPR_RATIO=2.5</code> (max road
+          travel-time multiplier <strong>6.625×</strong> at α=0.90, β=2.0; transit{" "}
+          <strong>3.81×</strong>) to prevent MSA oscillations. The table&apos;s{" "}
+          <em>Peak Load / Crowding</em> column reports uncapped raw <code>v/c</code>.
         </li>
         <li>
-          <strong>Pilot Graph Accounting:</strong> <strong>49</strong> total
-          corridors (including feeder/transit links) vs <strong>29</strong>{" "}
-          primary arterial corridors reported in Round 1.
+          <strong>Active Road Graph:</strong>{" "}
+          <strong>{corridorsTotal.toLocaleString()}</strong> logical corridors
+          (directed edges shown in the card above).
         </li>
         <li>
-          <strong>Memory Footprint:</strong> ~55 MB FastAPI live service (pure
-          stdlib + Pydantic + Uvicorn) vs &lt;25 MB standalone CSR solver runtime.
+          <strong>Server Memory:</strong>{" "}
+          {rssMb != null ? `${rssMb} MB live RSS` : "Measured on server"}{" "}
+          inside a 512 MB free-tier container using pure-stdlib CSR arrays.
         </li>
       </ul>
     </details>
@@ -78,7 +95,6 @@ export const BenchmarksPage: React.FC = () => {
     loadingMap,
     loadingSim,
     simError,
-    healthResolved,
     refreshAll,
     runSimulation,
     isOfflineMock,
@@ -93,19 +109,13 @@ export const BenchmarksPage: React.FC = () => {
   } | null>(null);
   const [benchError, setBenchError] = useState<{
     key: string;
-    message: string;
+    rawMessage: string;
   } | null>(null);
   const [benchRetryTick, setBenchRetryTick] = useState<number>(0);
   const [loadingBench, setLoadingBench] = useState<boolean>(false);
 
-  const benchKey = `${apiBaseUrl}::${cityId}::${forceMock ? "mock" : "live"}`;
+  const benchKey = `${apiBaseUrl}::${cityId}::${forceMock ? "mock" : "live"}::${benchRetryTick}`;
   const simRows = simulation?.benchmark_rows ?? [];
-
-  useEffect(() => {
-    if ((healthResolved || forceMock) && !simulation && !loadingSim && !simError) {
-      void runSimulation();
-    }
-  }, [healthResolved, forceMock, simulation, loadingSim, simError, runSimulation]);
 
   useEffect(() => {
     if (simRows.length > 0) return;
@@ -127,7 +137,7 @@ export const BenchmarksPage: React.FC = () => {
         if (!controller.signal.aborted) {
           setBenchError({
             key: benchKey,
-            message:
+            rawMessage:
               err instanceof ApiHttpError
                 ? `HTTP ${err.status}: ${err.detail}`
                 : err instanceof Error
@@ -143,7 +153,7 @@ export const BenchmarksPage: React.FC = () => {
       });
 
     return () => controller.abort();
-  }, [apiBaseUrl, benchKey, benchRetryTick, cityId, fetchedBench?.key, forceMock, simRows.length]);
+  }, [apiBaseUrl, benchKey, cityId, fetchedBench?.key, forceMock, simRows.length]);
 
   const rows =
     simRows.length > 0
@@ -151,10 +161,15 @@ export const BenchmarksPage: React.FC = () => {
       : fetchedBench?.key === benchKey
         ? fetchedBench.rows
         : [];
-  const activeBenchError = benchError?.key === benchKey ? benchError.message : null;
+  const activeBenchError =
+    benchError?.key === benchKey
+      ? engineerView
+        ? `Failed to load scenario sweep rows: ${benchError.rawMessage}`
+        : "Couldn't load scenario sweep rows right now. Please try again."
+      : null;
   const fetchedIsMock = fetchedBench?.key === benchKey && fetchedBench.isMock;
   const kpis = simulation?.kpis;
-  const offlineActive = isOfflineMock || forceMock || fetchedIsMock;
+  const showLocalOfflineBanner = fetchedIsMock && !isOfflineMock && !forceMock;
 
   const accessPr = kpis?.essential_access_pct ?? 0;
   const accessNaive = kpis?.naive_access_pct ?? null;
@@ -192,14 +207,19 @@ export const BenchmarksPage: React.FC = () => {
         <button
           type="button"
           className="btn btn-primary"
-          disabled={loadingMap}
-          onClick={() => void refreshAll()}
+          disabled={loadingMap || loadingSim}
+          onClick={() => {
+            setBenchError(null);
+            setBenchRetryTick((t) => t + 1);
+            void refreshAll();
+            void runSimulation();
+          }}
         >
-          {loadingMap ? "Pinging..." : "Refresh Metrics"}
+          {loadingMap || loadingSim ? "Refreshing…" : "Refresh Metrics"}
         </button>
       </header>
 
-      {offlineActive && (
+      {showLocalOfflineBanner && (
         <div
           role="status"
           style={{
@@ -246,11 +266,11 @@ export const BenchmarksPage: React.FC = () => {
             Road Graph
           </div>
           <div style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }} className="tabular">
-            {baseMap ? baseMap.edges_count.toLocaleString() : "—"}
+            {baseMap ? baseMap.corridors_total.toLocaleString() : "—"}
           </div>
           <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
             {baseMap
-              ? `${baseMap.nodes_count.toLocaleString()} intersections`
+              ? `${baseMap.edges_count.toLocaleString()} directed · ${baseMap.nodes_count.toLocaleString()} nodes`
               : "Loading graph..."}
           </div>
         </div>
@@ -260,7 +280,11 @@ export const BenchmarksPage: React.FC = () => {
             Solve Speed
           </div>
           <div style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }} className="tabular">
-            {simulation ? `${simulation.solve_latency_ms} ms` : "—"}
+            {simulation
+              ? simulation.source === "preset_cache" && simulation.solve_latency_ms === 0
+                ? "<1 ms"
+                : `${simulation.solve_latency_ms} ms`
+              : "—"}
           </div>
           <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
             {simSourcePlain(simulation?.source)}
@@ -274,15 +298,17 @@ export const BenchmarksPage: React.FC = () => {
           <div style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }} className="tabular">
             {health?.benchmark_50k_ms != null
               ? `${health.benchmark_50k_ms.toFixed(1)} ms`
-              : "—"}
+              : "Off"}
           </div>
           <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
-            50,000-road stress test
+            {health?.benchmark_50k_ms != null
+              ? "50,000-road stress test"
+              : "Disabled on free tier"}
           </div>
         </div>
       </div>
 
-      {simError && !simulation && (
+      {simError && (
         <div
           className="error-alert"
           role="alert"
@@ -294,7 +320,13 @@ export const BenchmarksPage: React.FC = () => {
             gap: 10,
           }}
         >
-          <span>Simulation unavailable: {simError}</span>
+          <span>
+            {simulation
+              ? "Couldn't refresh routes — showing last successful run."
+              : engineerView
+                ? `Simulation unavailable: ${simError}`
+                : "Routes couldn't load right now."}
+          </span>
           <button
             type="button"
             className="btn"
@@ -544,7 +576,7 @@ export const BenchmarksPage: React.FC = () => {
               gap: 10,
             }}
           >
-            <span>Failed to load scenario sweep rows: {activeBenchError}</span>
+            <span>{activeBenchError}</span>
             <button
               type="button"
               className="btn"
@@ -558,18 +590,19 @@ export const BenchmarksPage: React.FC = () => {
             </button>
           </div>
         ) : rows.length === 0 ? (
-          <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0 }}>
+          <p role="status" aria-live="polite" style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0 }}>
             {loadingBench
-              ? "Loading full scenario sweep rows..."
+              ? "Loading scenario sweep rows..."
               : simulation
                 ? "No precomputed sweep rows returned for this scenario yet."
-                : "Connecting to backend to load benchmark rows..."}
+                : "Connecting to server to load benchmark rows..."}
           </p>
         ) : (
-          <div style={{ overflowX: "auto" }}>
+          <div style={{ overflowX: "auto", maxHeight: 520, overflowY: "auto" }}>
             <table
               style={{
                 width: "100%",
+                minWidth: 760,
                 borderCollapse: "collapse",
                 fontSize: 13,
               }}
@@ -579,6 +612,10 @@ export const BenchmarksPage: React.FC = () => {
                   style={{
                     textAlign: "left",
                     borderBottom: "1px solid var(--border-subtle)",
+                    position: "sticky",
+                    top: 0,
+                    background: "var(--bg-surface)",
+                    whiteSpace: "nowrap",
                   }}
                 >
                   <th style={{ padding: 8 }}>Flood &amp; Mode</th>
@@ -601,20 +638,30 @@ export const BenchmarksPage: React.FC = () => {
                   const gtfsText = engineerView
                     ? r.gtfs_mode
                     : (gtfsMeta?.label ?? r.gtfs_mode);
+                  const repairObj =
+                    r.repair_id && r.repair_id !== "none"
+                      ? baseMap?.repairs.find((rep) => rep.repair_id === r.repair_id)
+                      : undefined;
+                  const repairText =
+                    r.repair_id && r.repair_id !== "none"
+                      ? engineerView
+                        ? r.repair_id
+                        : cleanPoiName(repairObj?.display_name ?? "Fix preview")
+                      : "—";
                   return (
                     <tr
                       key={`${r.sweep_key}-${r.mode}-${r.gtfs_mode}-${r.repair_id}-${r.use_crowding ? "c1" : "c0"}`}
                       style={{ borderBottom: "1px solid var(--border-subtle)" }}
                     >
-                      <td style={{ padding: 8 }} className="mono">
+                      <td style={{ padding: 8, whiteSpace: "nowrap" }} className={engineerView ? "mono" : undefined}>
                         {r.severity_pct.toFixed(1)}% ·{" "}
                         {policyPlainLabel(r.mode, engineerView)}
                       </td>
-                      <td style={{ padding: 8 }} className={engineerView ? "mono" : undefined}>
+                      <td style={{ padding: 8, whiteSpace: "nowrap" }} className={engineerView ? "mono" : undefined}>
                         {gtfsText}
                       </td>
-                      <td style={{ padding: 8 }} className="mono">
-                        {r.repair_id && r.repair_id !== "none" ? r.repair_id : "—"}
+                      <td style={{ padding: 8 }} className={engineerView ? "mono" : undefined}>
+                        {repairText}
                       </td>
                       <td style={{ padding: 8 }}>
                         {r.use_crowding ? "On" : "Off"}
@@ -623,11 +670,13 @@ export const BenchmarksPage: React.FC = () => {
                         <strong>{r.essential_access_pct.toFixed(1)}%</strong>
                       </td>
                       <td style={{ padding: 8 }}>{r.isolated_wards}</td>
-                      <td style={{ padding: 8 }} className="mono">
-                        {r.effective_er_min.toFixed(2)}m
+                      <td style={{ padding: 8, whiteSpace: "nowrap" }} className="mono">
+                        {r.effective_er_min.toFixed(1)} min
                       </td>
-                      <td style={{ padding: 8 }} className="mono">
-                        {r.max_edge_load_ratio.toFixed(2)}×
+                      <td style={{ padding: 8, whiteSpace: "nowrap" }} className={engineerView ? "mono" : undefined}>
+                        {engineerView
+                          ? `${r.max_edge_load_ratio.toFixed(2)}×`
+                          : formatCrowdingLabel(r.max_edge_load_ratio)}
                       </td>
                       <td style={{ padding: 8 }} className="mono">
                         {r.safe_lit_share_pct.toFixed(1)}%
@@ -645,8 +694,9 @@ export const BenchmarksPage: React.FC = () => {
       </div>
 
       <TechnicalNotesDetails
-        key={engineerView ? "notes-eng" : "notes-human"}
         defaultOpen={engineerView}
+        corridorsTotal={baseMap?.corridors_total ?? 14376}
+        rssMb={health?.rss_mb ?? null}
       />
     </div>
   );

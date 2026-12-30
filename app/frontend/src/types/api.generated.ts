@@ -406,6 +406,11 @@ export interface WardMeta {
   ward_name: string;
 }
 
+export interface BenchmarksResponse {
+  benchmark_rows: BenchmarkRow[];
+  city_id: string;
+}
+
 export interface WardRuntimeState {
   best_er_id?: string | null;
   best_er_name?: string | null;

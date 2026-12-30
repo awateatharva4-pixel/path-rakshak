@@ -159,13 +159,23 @@ def run_measurements() -> dict[str, Any]:
 
         for city_id in ("synthetic_pilot", "bengaluru"):
             # Reset faults for deterministic pristine state
-            client.post("/api/reset-faults", json={"city_id": city_id, "restore_auto_gate": True})
+            rst = client.post("/api/reset-faults", json={"city_id": city_id, "restore_auto_gate": True})
+            if rst.status_code != 200:
+                record("POST /api/reset-faults", city_id, "reset", rst.status_code, 0.0, 0, 0, "identity", "reset failed")
 
             # /api/base-map cold, warm, 304
-            st, ms, raw_b, wire_b, enc, hdrs, _ = _send_measured(
+            st, ms, raw_b, wire_b, enc, hdrs, bm_decoded = _send_measured(
                 client, "GET", f"/api/base-map?city_id={city_id}"
             )
             etag = hdrs.get("etag", "")
+            origin_ward = "W1"
+            try:
+                bm_json = json.loads(bm_decoded.decode("utf-8")) if bm_decoded else {}
+                wards = bm_json.get("wards") or []
+                if wards:
+                    origin_ward = str(wards[0]["ward_id"])
+            except ValueError:
+                pass
             record("GET /api/base-map (cold)", city_id, "default", st, ms, raw_b, wire_b, enc)
 
             st, ms, raw_b, wire_b, enc, _, _ = _send_measured(
@@ -181,6 +191,8 @@ def run_measurements() -> dict[str, Any]:
                     headers={"If-None-Match": etag},
                 )
                 record("GET /api/base-map (304)", city_id, "etag", st, ms, raw_b, wire_b, enc)
+            else:
+                record("GET /api/base-map (304)", city_id, "etag", 0, 0.0, 0, 0, "identity", "missing ETag")
 
             # /api/base-map/geojson
             st, ms, raw_b, wire_b, enc, hdrs, _ = _send_measured(
@@ -194,7 +206,7 @@ def run_measurements() -> dict[str, Any]:
                 "gtfs_mode": "full_gtfs",
                 "severity_pct": 44.8,
                 "query_kind": "city_sweep",
-                "origin_ward": "W1",
+                "origin_ward": origin_ward,
             }
             # full (cold + warm)
             st, ms, raw_b, wire_b, enc, _, _ = _send_measured(
@@ -260,12 +272,18 @@ def _print_table(report: dict[str, Any]) -> None:
 
 
 def main() -> int:
+    enforce = "--enforce" in sys.argv[1:]
     report = run_measurements()
     _print_table(report)
     out_path = REPO_ROOT / ".plan3_metrics" / "budgets.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(f"\nSaved JSON report to {out_path}")
+    if enforce:
+        failures = [r for r in report["measurements"] if r["status"] not in (200, 304)]
+        if failures:
+            print(f"Budget enforcement failed on {len(failures)} checks.")
+            return 1
     return 0
 
 

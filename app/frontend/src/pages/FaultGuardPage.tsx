@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ApiHttpError, apiClient } from "../api/client";
 import { useApp } from "../state/AppContext";
 import { FAULT_LABELS, quorumPlainLabel } from "../utils/plainLabels";
@@ -15,6 +15,9 @@ export const FaultGuardPage: React.FC = () => {
     apiBaseUrl,
     forceMock,
     isOfflineMock,
+    loadingMap,
+    simError,
+    refreshAll,
     refreshMetadata,
     runSimulation,
     engineerView,
@@ -27,40 +30,80 @@ export const FaultGuardPage: React.FC = () => {
   const [busy, setBusy] = useState<boolean>(false);
   const [confirmReset, setConfirmReset] = useState<boolean>(false);
 
+  const mountedRef = useRef(true);
+  const resetBtnRef = useRef<HTMLButtonElement | null>(null);
+  const cancelResetRef = useRef<HTMLButtonElement | null>(null);
+  const refocusResetRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!confirmReset) return;
+    queueMicrotask(() => cancelResetRef.current?.focus());
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      if (e.key === "Escape") {
+        setConfirmReset(false);
+        resetBtnRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [confirmReset]);
+
+  useEffect(() => {
+    if (!busy && !confirmReset && refocusResetRef.current) {
+      refocusResetRef.current = false;
+      resetBtnRef.current?.focus();
+    }
+  }, [busy, confirmReset]);
+
   const summary = baseMap?.fault_summary;
   const allCorridors = useMemo(() => baseMap?.corridors ?? [], [baseMap?.corridors]);
+  const corridorIndex = useMemo(
+    () =>
+      allCorridors.map((c) => ({
+        c,
+        nameLower: c.display_name.toLowerCase(),
+        idLower: c.corridor_id.toLowerCase(),
+      })),
+    [allCorridors]
+  );
   const defaultCorridorId =
     baseMap?.dynamic_gate_corridor_id ||
     allCorridors[0]?.corridor_id ||
     "";
 
-  const targetCorridorId =
-    selectedCorridorId &&
-    allCorridors.some((c) => c.corridor_id === selectedCorridorId)
-      ? selectedCorridorId
-      : defaultCorridorId;
+  const targetCorridorId = useMemo(() => {
+    if (selectedCorridorId && allCorridors.some((c) => c.corridor_id === selectedCorridorId)) {
+      return selectedCorridorId;
+    }
+    return defaultCorridorId;
+  }, [selectedCorridorId, allCorridors, defaultCorridorId]);
 
-  const targetCorridorObj =
-    allCorridors.find((c) => c.corridor_id === targetCorridorId) ?? null;
+  const targetCorridorObj = useMemo(
+    () => allCorridors.find((c) => c.corridor_id === targetCorridorId) ?? null,
+    [allCorridors, targetCorridorId]
+  );
 
-  const filteredCorridors = useMemo(() => {
+  const { filteredCorridors, totalMatchCount } = useMemo(() => {
     const q = roadSearch.trim().toLowerCase();
     const matches = q
-      ? allCorridors.filter(
-          (c) =>
-            c.display_name.toLowerCase().includes(q) ||
-            c.corridor_id.toLowerCase().includes(q)
-        )
+      ? corridorIndex.filter((e) => e.nameLower.includes(q) || e.idLower.includes(q)).map((e) => e.c)
       : allCorridors;
     const limited = matches.slice(0, 100);
     if (
       targetCorridorObj &&
       !limited.some((c) => c.corridor_id === targetCorridorObj.corridor_id)
     ) {
-      return [targetCorridorObj, ...limited];
+      return { filteredCorridors: [targetCorridorObj, ...limited], totalMatchCount: matches.length };
     }
-    return limited;
-  }, [allCorridors, roadSearch, targetCorridorObj]);
+    return { filteredCorridors: limited, totalMatchCount: matches.length };
+  }, [allCorridors, corridorIndex, roadSearch, targetCorridorObj]);
 
   const handleSpamTest = async () => {
     if (!targetCorridorId) return;
@@ -73,6 +116,7 @@ export const FaultGuardPage: React.FC = () => {
       let sawLive = false;
       let startedMock = false;
       for (let i = 0; i < 6; i += 1) {
+        if (!mountedRef.current) return;
         const res = await apiClient.reportFault(
           {
             city_id: cityId,
@@ -84,46 +128,46 @@ export const FaultGuardPage: React.FC = () => {
           apiBaseUrl,
           forceMock
         );
+        if (!mountedRef.current) return;
         if (!forceMock) {
           if (i === 0) {
             startedMock = res.isMock;
             sawLive = !res.isMock;
           } else if (res.isMock && sawLive) {
             setErrorMsg(
-              "Live server disconnected or timed out during the spam test. Stopped early to avoid mixing live and offline reports. Please retry."
+              "Connection dropped during the test. Stopped early so reports stay consistent. Please retry."
             );
             return;
           } else if (!res.isMock && startedMock) {
             setErrorMsg(
-              "Live server reconnected during the spam test. Stopped early to avoid mixing offline and live reports. Please retry."
+              "Server reconnected during the test. Stopped early so reports stay consistent. Please retry."
             );
             return;
           }
         }
         lastResData = res.data;
       }
-      const roadLabel = targetCorridorObj?.display_name ?? targetCorridorId;
+      const roadLabel = targetCorridorObj?.display_name ?? "Selected road";
       const mockSuffixEng = startedMock || forceMock ? " (Offline Mock)" : "";
       const mockSuffixHuman = startedMock || forceMock ? " (Practice Mode)" : "";
-      if (lastResData) {
+      if (lastResData && mountedRef.current) {
         setSpamLog(
           engineerView
             ? `6× spam from ${ephemeralNonce} on ${targetCorridorId} → held at ${lastResData.unique_ephemeral_sessions}/${lastResData.quorum_threshold} ${lastResData.status} (0B PII)${mockSuffixEng}`
-            : `Spam blocked! 6 taps from 1 device on "${roadLabel}" stayed at ${lastResData.unique_ephemeral_sessions} of ${lastResData.quorum_threshold} (${quorumPlainLabel(lastResData.status)}) · 0 B personal data${mockSuffixHuman}.`
+            : `Spam blocked! 6 taps from 1 device on "${roadLabel}" stayed at ${lastResData.unique_ephemeral_sessions} of ${lastResData.quorum_threshold} (${quorumPlainLabel(lastResData.status)}) · nothing personal saved${mockSuffixHuman}.`
         );
       }
       await refreshMetadata();
       await runSimulation();
     } catch (err) {
+      if (!mountedRef.current) return;
       setErrorMsg(
-        err instanceof ApiHttpError
+        engineerView && err instanceof ApiHttpError
           ? `HTTP ${err.status}: ${err.detail}`
-          : err instanceof Error
-            ? err.message
-            : "Spam test failed."
+          : "Couldn't run the spam test right now. Please try again."
       );
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   };
 
@@ -161,12 +205,11 @@ export const FaultGuardPage: React.FC = () => {
       await refreshMetadata();
       await runSimulation();
     } catch (err) {
+      if (!mountedRef.current) return;
       setErrorMsg(
-        err instanceof ApiHttpError
+        engineerView && err instanceof ApiHttpError
           ? `HTTP ${err.status}: ${err.detail}`
-          : err instanceof Error
-            ? err.message
-            : "5-neighbor demo failed."
+          : "Couldn't run the 5-neighbor demo right now. Please try again."
       );
     } finally {
       setBusy(false);
@@ -190,6 +233,7 @@ export const FaultGuardPage: React.FC = () => {
         );
         return;
       }
+      refocusResetRef.current = true;
       setConfirmReset(false);
       const mockSuffixEng = res.isMock ? " (Offline Mock)" : "";
       const mockSuffixHuman = res.isMock ? " (Practice Mode)" : "";
@@ -205,12 +249,11 @@ export const FaultGuardPage: React.FC = () => {
       await refreshMetadata();
       await runSimulation();
     } catch (err) {
+      if (!mountedRef.current) return;
       setErrorMsg(
-        err instanceof ApiHttpError
+        engineerView && err instanceof ApiHttpError
           ? `HTTP ${err.status}: ${err.detail}`
-          : err instanceof Error
-            ? err.message
-            : "Reset failed."
+          : "Couldn't reset reports right now. Please try again."
       );
     } finally {
       setBusy(false);
@@ -238,7 +281,7 @@ export const FaultGuardPage: React.FC = () => {
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
+          gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
           gap: 12,
         }}
       >
@@ -247,15 +290,15 @@ export const FaultGuardPage: React.FC = () => {
             Roads Monitored
           </div>
           <div style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }} className="tabular">
-            {baseMap?.corridors_total?.toLocaleString() ?? "—"}
+            {baseMap?.corridors_total?.toLocaleString() ?? (loadingMap ? "…" : "—")}
           </div>
         </div>
         <div className="card">
           <div style={{ fontSize: 12, color: "var(--text-muted)", fontWeight: 600 }}>
-            {engineerView ? "EDGE_BLOCK (≥5)" : "Closed by 5+ Neighbors"}
+            {engineerView ? "EDGE_BLOCK (≥5)" : "Closed (5+ People)"}
           </div>
           <div style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }} className="tabular">
-            {summary?.blocked_count ?? "—"}
+            {summary?.blocked_count ?? (loadingMap ? "…" : "—")}
           </div>
         </div>
         <div className="card">
@@ -263,16 +306,45 @@ export const FaultGuardPage: React.FC = () => {
             {engineerView ? "CAUTION (2–4)" : "Warning (2–4 People)"}
           </div>
           <div style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }} className="tabular">
-            {summary?.caution_count ?? "—"}
+            {summary?.caution_count ?? (loadingMap ? "…" : "—")}
           </div>
         </div>
         <div className="card">
           <div style={{ fontSize: 12, color: "var(--text-muted)", fontWeight: 600 }}>
-            Personal Info Stored
+            {engineerView ? "UNVERIFIED (1)" : "Noted (1 Person)"}
           </div>
-          <div style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>0 B</div>
+          <div style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }} className="tabular">
+            {summary?.unverified_count ?? (loadingMap ? "…" : "—")}
+          </div>
+        </div>
+        <div className="card">
+          <div style={{ fontSize: 12, color: "var(--text-muted)", fontWeight: 600 }}>
+            Personal Info Saved
+          </div>
+          <div style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>
+            {engineerView ? "0 B" : "Nothing"}
+          </div>
         </div>
       </div>
+
+      {(!baseMap || simError) && (
+        <div
+          className={simError ? "error-alert" : "card"}
+          role={simError ? "alert" : "status"}
+          style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}
+        >
+          <span>
+            {loadingMap
+              ? "Loading road list…"
+              : simError
+                ? "Couldn't refresh road status right now."
+                : "Road list hasn't loaded yet."}
+          </span>
+          <button type="button" className="btn" onClick={() => void refreshAll()}>
+            Retry
+          </button>
+        </div>
+      )}
 
       <div
         style={{
@@ -315,7 +387,15 @@ export const FaultGuardPage: React.FC = () => {
                 const isBlocked = f.status === "EDGE_BLOCK";
                 const faultMeta = FAULT_LABELS[f.category];
                 return (
-                  <div key={f.corridor_id} className="card" style={{ padding: 12 }}>
+                  <div
+                    key={f.corridor_id}
+                    style={{
+                      padding: 12,
+                      borderRadius: 12,
+                      background: "var(--bg-muted)",
+                      border: "1px solid var(--border-subtle)",
+                    }}
+                  >
                     <div
                       style={{
                         display: "flex",
@@ -329,7 +409,10 @@ export const FaultGuardPage: React.FC = () => {
                     >
                       <span>{f.display_name}</span>
                       <span className="pill">
-                        {quorumPlainLabel(f.status)} ({f.unique_ephemeral_sessions}/{threshold})
+                        {quorumPlainLabel(f.status)} ·{" "}
+                        {f.unique_ephemeral_sessions >= threshold
+                          ? `${f.unique_ephemeral_sessions} confirmed (min ${threshold})`
+                          : `${f.unique_ephemeral_sessions} of ${threshold}`}
                       </span>
                     </div>
 
@@ -403,26 +486,20 @@ export const FaultGuardPage: React.FC = () => {
               Test the Anti-Spam Guard
             </h2>
             <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: "4px 0 0" }}>
-              1 person: noted · 2–4 people: warning · 5+ different people: closed
+              Tap below to see how one device can&apos;t falsely close a road.
             </p>
           </div>
 
           {allCorridors.length > 12 && (
             <label style={{ fontSize: 13, fontWeight: 600 }}>
-              Filter Roads
+              Filter Roads ({filteredCorridors.length} shown of {totalMatchCount.toLocaleString()})
               <input
                 type="search"
+                className="pr-input"
                 value={roadSearch}
                 onChange={(e) => setRoadSearch(e.target.value)}
                 placeholder="Search road name..."
-                style={{
-                  width: "100%",
-                  marginTop: 4,
-                  padding: "8px 10px",
-                  borderRadius: 8,
-                  border: "1px solid var(--border-subtle)",
-                  fontSize: 14,
-                }}
+                style={{ marginTop: 4 }}
               />
             </label>
           )}
@@ -430,26 +507,24 @@ export const FaultGuardPage: React.FC = () => {
           <label style={{ fontSize: 13, fontWeight: 600 }}>
             Choose Road to Test
             <select
+              className="pr-input"
               value={targetCorridorId}
               onChange={(e) => setSelectedCorridorId(e.target.value)}
-              style={{
-                width: "100%",
-                marginTop: 4,
-                padding: "9px 10px",
-                borderRadius: 8,
-                border: "1px solid var(--border-strong)",
-                fontSize: 14,
-              }}
+              style={{ marginTop: 4 }}
             >
               {filteredCorridors.map((c) => (
                 <option key={c.corridor_id} value={c.corridor_id}>
-                  {`${c.display_name} · ${engineerView ? c.corridor_id : shortCorridorId(c.corridor_id)}`}
+                  {engineerView
+                    ? `${c.display_name} · ${c.corridor_id}`
+                    : c.display_name}
                 </option>
               ))}
             </select>
           </label>
 
           <div
+            role="status"
+            aria-live="polite"
             style={{
               padding: "8px 12px",
               borderRadius: 10,
@@ -457,15 +532,16 @@ export const FaultGuardPage: React.FC = () => {
               fontSize: 13,
               fontWeight: 600,
               color: "var(--text-primary)",
+              overflowWrap: "anywhere",
             }}
           >
             Selected road:{" "}
             <span style={{ color: "var(--accent-sage)" }}>
               {targetCorridorObj?.display_name ?? "Loading road list..."}
             </span>
-            {targetCorridorObj && (
+            {engineerView && targetCorridorObj && (
               <span className="mono" style={{ marginLeft: 8, fontSize: 12, color: "var(--text-muted)" }}>
-                · {engineerView ? targetCorridorObj.corridor_id : shortCorridorId(targetCorridorObj.corridor_id)}
+                · {shortCorridorId(targetCorridorObj.corridor_id)}
               </span>
             )}
           </div>
@@ -485,10 +561,11 @@ export const FaultGuardPage: React.FC = () => {
             disabled={busy || !targetCorridorId}
             onClick={() => void handleFiveSessions()}
           >
-            Demo: 5 different neighbors confirm
+            Practice: 5 different neighbors confirm
           </button>
 
           <button
+            ref={resetBtnRef}
             type="button"
             className="btn btn-danger"
             style={{ width: "100%" }}
@@ -525,10 +602,14 @@ export const FaultGuardPage: React.FC = () => {
                   Yes, reset all
                 </button>
                 <button
+                  ref={cancelResetRef}
                   type="button"
                   className="btn"
                   disabled={busy}
-                  onClick={() => setConfirmReset(false)}
+                  onClick={() => {
+                    setConfirmReset(false);
+                    resetBtnRef.current?.focus();
+                  }}
                 >
                   Cancel
                 </button>

@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from "react";
-import { Shield } from "lucide-react";
+import React, { useMemo, useState } from "react";
+import { ChevronDown, Shield } from "lucide-react";
 import { useApp } from "../state/AppContext";
-import { sourcePlainInfo } from "../utils/plainLabels";
+import { cleanPoiName, sourcePlainInfo } from "../utils/plainLabels";
 
 interface PayloadDetailsProps {
   defaultOpen: boolean;
@@ -20,6 +20,7 @@ const TechnicalPayloadDetails: React.FC<PayloadDetailsProps> = ({
       style={{ marginTop: 12 }}
     >
       <summary
+        className="pr-disclosure-summary"
         style={{
           cursor: "pointer",
           fontSize: 13,
@@ -28,9 +29,12 @@ const TechnicalPayloadDetails: React.FC<PayloadDetailsProps> = ({
           minHeight: 36,
           display: "flex",
           alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
         }}
       >
-        Technical payload (for engineers)
+        <span>Technical payload (for engineers)</span>
+        <ChevronDown size={14} aria-hidden="true" className="pr-disclosure-chevron" />
       </summary>
       <pre
         className="mono"
@@ -61,37 +65,43 @@ export const WomenSafetyPage: React.FC = () => {
     baseMap,
     loadingSim,
     simError,
-    healthResolved,
-    forceMock,
     runSimulation,
     engineerView,
   } = useApp();
 
-  useEffect(() => {
-    if ((healthResolved || forceMock) && !simulation && !loadingSim && !simError) {
-      void runSimulation();
-    }
-  }, [healthResolved, forceMock, simulation, loadingSim, simError, runSimulation]);
-
   const policeOverlay = simulation?.overlays.simulated_police_a9f2;
-  const routeAwareDark = policeOverlay?.dark_corridors_in_city ?? [];
+  const routeAwareDark = useMemo(
+    () => policeOverlay?.dark_corridors_in_city ?? [],
+    [policeOverlay?.dark_corridors_in_city]
+  );
   const activeDarkCorridor =
     routeAwareDark.find((c) => c.on_active_route) ?? routeAwareDark[0] ?? null;
   const patrolAlertActive =
     policePing &&
     (routeAwareDark.length > 0 || Boolean(policeOverlay?.corridor_segment));
-  const allUnlitCorridors =
-    routeAwareDark.length > 0
-      ? routeAwareDark
-      : (baseMap?.corridors ?? [])
-          .filter((c) => !c.lit)
-          .map((c) => ({
+  const { unlitCorridors, totalUnlitCount } = useMemo(() => {
+    if (routeAwareDark.length > 0) {
+      return { unlitCorridors: routeAwareDark.slice(0, 8), totalUnlitCount: routeAwareDark.length };
+    }
+    const list = baseMap?.corridors ?? [];
+    const sample: typeof routeAwareDark = [];
+    let count = 0;
+    for (let i = 0; i < list.length; i += 1) {
+      const c = list[i];
+      if (!c.lit) {
+        count += 1;
+        if (sample.length < 8) {
+          sample.push({
             corridor_id: c.corridor_id,
             display_name: c.display_name,
             lit_source: c.lit_source,
             on_active_route: false,
-          }));
-  const unlitCorridors = allUnlitCorridors.slice(0, 8);
+          });
+        }
+      }
+    }
+    return { unlitCorridors: sample, totalUnlitCount: count };
+  }, [routeAwareDark, baseMap?.corridors]);
   const usingRouteAwareList = routeAwareDark.length > 0;
   const payload = {
     active: patrolAlertActive,
@@ -151,7 +161,7 @@ export const WomenSafetyPage: React.FC = () => {
           <div>
             <div style={{ fontWeight: 700, marginBottom: 4 }}>Privacy Guarantee</div>
             <div style={{ fontSize: 13 }}>
-              ✓ Street name only when shared · ✗ No name · ✗ No phone · ✗ No sign-in · ✗ No location history · 0 B stored
+              ✓ Street name only when shared · ✗ No name · ✗ No phone · ✗ No sign-in · ✗ No history · Nothing saved
             </div>
           </div>
         </div>
@@ -180,7 +190,9 @@ export const WomenSafetyPage: React.FC = () => {
             }}
           >
             <span style={{ fontSize: 14, fontWeight: 600 }}>
-              Share anonymous alert with simulated patrol (#A9F2)
+              {engineerView
+                ? "Share anonymous alert with simulated patrol (#A9F2)"
+                : "Share anonymous dark-street alert (practice mode)"}
             </span>
             <button
               type="button"
@@ -193,15 +205,22 @@ export const WomenSafetyPage: React.FC = () => {
             </button>
           </div>
 
-          <div className="card" style={{ background: "var(--bg-muted)", padding: 12 }}>
+          <div
+            style={{
+              background: "var(--bg-muted)",
+              padding: 12,
+              borderRadius: 12,
+              border: "1px solid var(--border-subtle)",
+            }}
+          >
             <div style={{ fontSize: 13, fontWeight: 600, color: "var(--text-primary)" }}>
               Your temporary code (never shared)
             </div>
-            {engineerView && (
-              <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
-                Local Ephemeral Session Nonce (kept strictly in browser memory · 0 B PII)
-              </div>
-            )}
+            <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
+              {engineerView
+                ? "Local Ephemeral Session Nonce (kept strictly in browser memory · 0 B PII)"
+                : "Only kept temporarily in your browser to block spam reports."}
+            </div>
             <div
               style={{
                 display: "flex",
@@ -248,13 +267,38 @@ export const WomenSafetyPage: React.FC = () => {
               <span style={{ fontSize: 13, fontWeight: 700 }}>
                 Unlit Streets Avoided at Night
               </span>
-              {allUnlitCorridors.length > 8 && (
+              {totalUnlitCount > 8 && (
                 <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                  Showing 8 of {allUnlitCorridors.length}
+                  Showing 8 of {totalUnlitCount}
                 </span>
               )}
             </div>
-            {unlitCorridors.length === 0 ? (
+            {simError ? (
+              <div
+                className="error-alert"
+                role="alert"
+                style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}
+              >
+                <span>Couldn&apos;t check street lighting right now.</span>
+                <button type="button" className="btn" onClick={() => void runSimulation()}>
+                  Retry
+                </button>
+              </div>
+            ) : !simulation || loadingSim ? (
+              <div
+                role="status"
+                aria-live="polite"
+                style={{
+                  fontSize: 13,
+                  color: "var(--text-secondary)",
+                  padding: 12,
+                  borderRadius: 10,
+                  background: "var(--bg-muted)",
+                }}
+              >
+                Checking streetlights along your route…
+              </div>
+            ) : unlitCorridors.length === 0 ? (
               <div
                 style={{
                   fontSize: 13,
@@ -277,6 +321,7 @@ export const WomenSafetyPage: React.FC = () => {
                         display: "flex",
                         justifyContent: "space-between",
                         alignItems: "center",
+                        flexWrap: "wrap",
                         gap: 8,
                         fontSize: 13,
                         padding: "8px 10px",
@@ -284,14 +329,14 @@ export const WomenSafetyPage: React.FC = () => {
                         background: "var(--bg-muted)",
                       }}
                     >
-                      <span style={{ fontWeight: 600 }}>
-                        {c.display_name}
+                      <span style={{ fontWeight: 600, minWidth: 0, overflowWrap: "anywhere" }}>
+                        {cleanPoiName(c.display_name)}
                         {usingRouteAwareList && (
                           <span
                             className={c.on_active_route ? "badge-verified" : "badge-proxy"}
                             style={{ marginLeft: 8 }}
                           >
-                            {c.on_active_route ? "On route" : "Off-route watch"}
+                            {c.on_active_route ? "On route" : "Nearby dark street"}
                           </span>
                         )}
                       </span>
@@ -307,12 +352,16 @@ export const WomenSafetyPage: React.FC = () => {
         </div>
 
         <div className="card">
-          <span className="badge-simulated">Simulated Patrol #A9F2</span>
+          <span className="badge-simulated">
+            {engineerView ? "Simulated Patrol #A9F2" : "Practice Patrol Alert"}
+          </span>
           <h2 className="serif-title" style={{ margin: "8px 0 10px", fontSize: 22 }}>
             What Gets Shared
           </h2>
           {policePing ? (
             <div
+              role="status"
+              aria-live="polite"
               style={{
                 background: "var(--accent-sage-soft)",
                 border: "1px solid #2c5e4f33",
@@ -326,24 +375,27 @@ export const WomenSafetyPage: React.FC = () => {
               <div style={{ fontWeight: 700, color: "var(--accent-sage)", marginBottom: 4 }}>
                 {patrolAlertActive
                   ? "Anonymous alert is ON"
-                  : "Anonymous alert is ON (standby)"}
+                  : "Waiting — no dark streets on your route"}
               </div>
-              <div>
-                Street shared:{" "}
-                <strong>
-                  {policeOverlay?.display_name ??
-                    activeDarkCorridor?.display_name ??
-                    policeOverlay?.corridor_segment ??
-                    "No dark corridor on current route"}
-                </strong>
-              </div>
+              {patrolAlertActive && (
+                <div>
+                  Street shared:{" "}
+                  <strong>
+                    {cleanPoiName(
+                      policeOverlay?.display_name ??
+                        activeDarkCorridor?.display_name ??
+                        (engineerView ? policeOverlay?.corridor_segment : null)
+                    ) || "Dark street nearby"}
+                  </strong>
+                </div>
+              )}
               <div style={{ color: "var(--text-secondary)", marginTop: 4 }}>
-                Your name, phone number, and temporary code are never sent (0 B stored).
+                Your name, phone number, and temporary code are never sent.
               </div>
             </div>
           ) : (
-            <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0, lineHeight: 1.55 }}>
-              Alert is OFF — all night routing stays on your device with nothing sent to patrol.
+            <p role="status" aria-live="polite" style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0, lineHeight: 1.55 }}>
+              Alert is OFF — all night routing stays on your device with nothing sent.
             </p>
           )}
 

@@ -2,11 +2,12 @@ import React, { useMemo } from "react";
 import { splitBaseGeoJson } from "../../api/client";
 import { useApp } from "../../state/AppContext";
 import type { GeoJsonFeature, GeoJsonFeatureCollection, PoiType } from "../../types/api";
-import { cityShortLabel } from "../../utils/plainLabels";
+import { cityShortLabel, cleanPoiName, formatBusLinkLabel } from "../../utils/plainLabels";
 
 const VIEW_W = 800;
 const VIEW_H = 520;
 const MAX_BG_CORRIDORS = 600;
+const DEFAULT_CENTER: [number, number] = [77.58, 12.96];
 
 function collectCoords(coords: unknown, out: Array<[number, number]>): void {
   if (!Array.isArray(coords) || coords.length === 0) return;
@@ -17,7 +18,11 @@ function collectCoords(coords: unknown, out: Array<[number, number]>): void {
   for (const item of coords) collectCoords(item, out);
 }
 
-function ringToD(ring: number[][], project: (lon: number, lat: number) => [number, number], close: boolean): string {
+function ringToD(
+  ring: number[][],
+  project: (lon: number, lat: number) => [number, number],
+  close: boolean
+): string {
   if (ring.length === 0) return "";
   const cmds = ring.map((pt, idx) => {
     const [x, y] = project(pt[0], pt[1]);
@@ -128,7 +133,7 @@ export const SvgFallbackMap: React.FC<{ isDusk: boolean; showBlocked?: boolean }
     }
 
     if (!Number.isFinite(minLon)) {
-      const [cLon, cLat] = baseMap?.center ?? [74.24, 16.701];
+      const [cLon, cLat] = baseMap?.center ?? DEFAULT_CENTER;
       minLon = cLon - 0.02;
       maxLon = cLon + 0.02;
       minLat = cLat - 0.015;
@@ -164,12 +169,51 @@ export const SvgFallbackMap: React.FC<{ isDusk: boolean; showBlocked?: boolean }
     return set;
   }, [simulation?.ward_states]);
 
+  const wardPaths = useMemo(
+    () =>
+      split.wards.features
+        .map((w) => ({
+          id: String(w.properties.ward_id ?? w.id),
+          d: geometryToPath(w.geometry, project),
+        }))
+        .filter((x) => Boolean(x.d)),
+    [split.wards.features, project]
+  );
+
+  const corridorPaths = useMemo(
+    () =>
+      sampledCorridors
+        .map((f) => ({
+          id: String(f.properties.id ?? f.properties.corridor_id ?? f.id),
+          d: geometryToPath(f.geometry, project),
+          props: f.properties,
+          label: formatBusLinkLabel(String(f.properties.name ?? f.properties.display_name ?? "")),
+        }))
+        .filter((x) => Boolean(x.d)),
+    [sampledCorridors, project]
+  );
+
+  const disruptedPaths = useMemo(
+    () => disruptedFeatures.map((f) => geometryToPath(f.geometry, project)).filter(Boolean),
+    [disruptedFeatures, project]
+  );
+
+  const naivePaths = useMemo(
+    () => naiveFeatures.map((f) => geometryToPath(f.geometry, project)).filter(Boolean),
+    [naiveFeatures, project]
+  );
+
+  const activePaths = useMemo(
+    () => activeFeatures.map((f) => geometryToPath(f.geometry, project)).filter(Boolean),
+    [activeFeatures, project]
+  );
+
   const basePois = baseMap?.pois;
   const poiList = useMemo(() => {
     if (basePois && basePois.length > 0) {
       return basePois.map((p) => ({
         id: p.poi_id,
-        name: p.poi_name,
+        name: cleanPoiName(p.poi_name),
         type: p.poi_type,
         lon: p.lon,
         lat: p.lat,
@@ -181,7 +225,7 @@ export const SvgFallbackMap: React.FC<{ isDusk: boolean; showBlocked?: boolean }
         const coords = f.geometry.coordinates as number[];
         return {
           id: String(f.properties.poi_id ?? f.id),
-          name: String(f.properties.poi_name ?? f.properties.name ?? f.id),
+          name: cleanPoiName(String(f.properties.poi_name ?? f.properties.name ?? f.id)),
           type: f.properties.poi_type ?? "hospital",
           lon: coords[0],
           lat: coords[1],
@@ -190,6 +234,9 @@ export const SvgFallbackMap: React.FC<{ isDusk: boolean; showBlocked?: boolean }
   }, [basePois, split.pois.features]);
 
   const cityName = cityShortLabel(baseMap?.city_id);
+  const isLarge = sampledCorridors.length > 200;
+  const blockedStroke = isDusk ? "#e05a47" : "#9a2c20";
+  const naiveStroke = isDusk ? "#f59e0b" : "#b86b35";
 
   return (
     <div
@@ -231,140 +278,140 @@ export const SvgFallbackMap: React.FC<{ isDusk: boolean; showBlocked?: boolean }
       >
         <rect width={VIEW_W} height={VIEW_H} fill={isDusk ? "#26323e" : "#f4f0e6"} />
 
-        {split.wards.features.map((w) => {
-          const wardId = String(w.properties.ward_id ?? w.id);
-          const isolated = isolatedWardSet.has(wardId);
-          const d = geometryToPath(w.geometry, project);
-          if (!d) return null;
+        {wardPaths.map(({ id, d }) => {
+          const isolated = isolatedWardSet.has(id);
           return (
             <path
-              key={wardId}
+              key={id}
               d={d}
-              fill={isolated ? "#9a2c20" : isDusk ? "#31404f" : "#e4ddd0"}
-              fillOpacity={isolated ? 0.24 : 0.28}
-              stroke={isolated ? (isDusk ? "#e05a47" : "#9a2c20") : isDusk ? "#4b5d70" : "#c4bba8"}
-              strokeWidth={1.2}
+              fill={isolated ? blockedStroke : isDusk ? "#31404f" : "#e4ddd0"}
+              fillOpacity={isolated ? 0.14 : isLarge ? 0.08 : 0.2}
+              stroke={isolated ? blockedStroke : isDusk ? "#4b5d70" : "#c4bba8"}
+              strokeWidth={1.1}
             />
           );
         })}
 
-        {sampledCorridors.map((f) => {
-          const id = String(f.properties.id ?? f.properties.corridor_id ?? f.id);
-          const d = geometryToPath(f.geometry, project);
-          if (!d) return null;
+        {corridorPaths.map(({ id, d, props, label }) => {
           const st = simulation?.corridor_states?.[id];
-          const isLarge = sampledCorridors.length > 200;
           const isBlocked =
             showBlocked && (st?.status === "disrupted" || st?.status === "quorum_blocked");
           const isFlagged =
             st?.status === "repaired" || isBlocked || st?.quorum_status === "CAUTION";
-          let stroke = isDusk ? (f.properties.lit ? "#f4c95d" : "#546475") : "#b5afa2";
+          let stroke = isDusk ? (props.lit ? "#f4c95d" : "#546475") : "#b5afa2";
           if (st?.status === "repaired") stroke = isDusk ? "#4ade80" : "#2c5e4f";
-          else if (isBlocked) stroke = isDusk ? "#e05a47" : "#9a2c20";
+          else if (isBlocked) stroke = blockedStroke;
           else if (st?.quorum_status === "CAUTION") stroke = isDusk ? "#e08e45" : "#b86b35";
-          else if (!isDusk && f.properties.mode === "bus") stroke = "#2c5e4f";
-          else if (!isDusk && f.properties.mode === "bridge") stroke = "#1e3a5f";
+          else if (!isDusk && props.mode === "bus") stroke = "#2c5e4f";
+          else if (!isDusk && props.mode === "bridge") stroke = "#1e3a5f";
+
+          const roadName = label || `Road ${id}`;
+          const openEdge = () =>
+            setSelectedEdge({
+              id,
+              name: roadName,
+              mode: props.mode ?? props.ui_mode ?? "road",
+              lit: Boolean(props.lit),
+              lit_source: props.lit_source ?? "highway_proxy",
+              step_free: Boolean(props.step_free ?? true),
+              step_source: props.step_source ?? "osm_tag",
+              static_caution_tier: Number(props.static_caution_tier ?? 0),
+              dynamic_gate_tag: props.dynamic_gate_tag ?? null,
+              default_fault_type: props.default_fault_type,
+              repair_id: props.repair_id ?? null,
+            });
 
           return (
             <path
               key={id}
               d={d}
+              role="button"
+              tabIndex={0}
+              aria-label={`Inspect ${roadName}`}
               fill="none"
               stroke={stroke}
-              strokeWidth={isFlagged ? 2.8 : isLarge ? 1.3 : 2.2}
+              strokeWidth={isBlocked ? 1.8 : isFlagged ? 2.6 : isLarge ? 1.2 : 2.1}
               strokeLinecap="round"
-              strokeOpacity={isFlagged ? 0.85 : isLarge ? 0.3 : 0.72}
+              strokeOpacity={isBlocked ? 0.45 : isFlagged ? 0.85 : isLarge ? 0.28 : 0.72}
               style={{ cursor: "pointer" }}
-              onClick={() =>
-                setSelectedEdge({
-                  id,
-                  name: String(f.properties.name ?? f.properties.display_name ?? `Road ${id}`),
-                  mode: f.properties.mode ?? f.properties.ui_mode ?? "road",
-                  lit: Boolean(f.properties.lit),
-                  lit_source: f.properties.lit_source ?? "highway_proxy",
-                  step_free: Boolean(f.properties.step_free ?? true),
-                  step_source: f.properties.step_source ?? "osm_tag",
-                  static_caution_tier: Number(f.properties.static_caution_tier ?? 0),
-                  dynamic_gate_tag: f.properties.dynamic_gate_tag ?? null,
-                  default_fault_type: f.properties.default_fault_type,
-                  repair_id: f.properties.repair_id ?? null,
-                })
-              }
+              onClick={openEdge}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  openEdge();
+                }
+              }}
             >
-              <title>{f.properties.name}</title>
+              <title>{roadName}</title>
             </path>
           );
         })}
 
-        {disruptedFeatures.map((f, idx) => {
-          const d = geometryToPath(f.geometry, project);
-          if (!d) return null;
-          return (
-            <path
-              key={`disrupted-${idx}`}
-              d={d}
-              fill="none"
-              stroke="#9a2c20"
-              strokeWidth={4}
-              strokeDasharray="6 4"
-              strokeLinecap="round"
-              pointerEvents="none"
-            />
-          );
-        })}
+        {disruptedPaths.map((d, idx) => (
+          <path
+            key={`disrupted-${idx}`}
+            d={d}
+            fill="none"
+            stroke={blockedStroke}
+            strokeWidth={2.8}
+            strokeDasharray="5 4"
+            strokeLinecap="round"
+            pointerEvents="none"
+          />
+        ))}
 
-        {naiveFeatures.map((f, idx) => {
-          const d = geometryToPath(f.geometry, project);
-          if (!d) return null;
-          return (
+        {naivePaths.map((d, idx) => (
+          <g key={`naive-${idx}`} pointerEvents="none">
             <path
-              key={`naive-${idx}`}
               d={d}
               fill="none"
-              stroke="#b86b35"
+              stroke={isDusk ? "#1e293b" : "#fcfbf8"}
+              strokeWidth={5}
+              strokeLinecap="round"
+              strokeOpacity={0.72}
+            />
+            <path
+              d={d}
+              fill="none"
+              stroke={naiveStroke}
               strokeWidth={2.8}
-              strokeDasharray="7 5"
+              strokeDasharray="10 6"
               strokeLinecap="round"
-              pointerEvents="none"
             />
-          );
-        })}
+          </g>
+        ))}
 
-        {activeFeatures.map((f, idx) => {
-          const d = geometryToPath(f.geometry, project);
-          if (!d) return null;
-          return (
-            <g key={`active-${idx}`} pointerEvents="none">
-              <path
-                d={d}
-                fill="none"
-                stroke={isDusk ? "#34d399" : "#ffffff"}
-                strokeWidth={isDusk ? 10.5 : 9.5}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeOpacity={isDusk ? 0.36 : 0.96}
-              />
-              <path
-                d={d}
-                fill="none"
-                stroke={isDusk ? "#34d399" : "#2c5e4f"}
-                strokeWidth={5}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <path
-                d={d}
-                className="route-dash"
-                fill="none"
-                stroke={isDusk ? "#ecfdf5" : "#d1fae5"}
-                strokeWidth={2.2}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeOpacity={0.9}
-              />
-            </g>
-          );
-        })}
+        {activePaths.map((d, idx) => (
+          <g key={`active-${idx}`} pointerEvents="none">
+            <path
+              d={d}
+              fill="none"
+              stroke={isDusk ? "#34d399" : "#ffffff"}
+              strokeWidth={isDusk ? 10.5 : 9.5}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeOpacity={isDusk ? 0.36 : 0.96}
+            />
+            <path
+              d={d}
+              fill="none"
+              stroke={isDusk ? "#34d399" : "#2c5e4f"}
+              strokeWidth={5}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <path
+              d={d}
+              className="route-dash"
+              fill="none"
+              stroke={isDusk ? "#ecfdf5" : "#d1fae5"}
+              strokeWidth={2.2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeOpacity={0.9}
+            />
+          </g>
+        ))}
 
         {poiList.map((poi) => {
           const [cx, cy] = project(poi.lon, poi.lat);

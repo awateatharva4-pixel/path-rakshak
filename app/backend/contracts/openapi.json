@@ -278,6 +278,26 @@
         "title": "BenchmarkRow",
         "type": "object"
       },
+      "BenchmarksResponse": {
+        "properties": {
+          "benchmark_rows": {
+            "items": {
+              "$ref": "#/components/schemas/BenchmarkRow"
+            },
+            "title": "Benchmark Rows",
+            "type": "array"
+          },
+          "city_id": {
+            "title": "City Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "city_id"
+        ],
+        "title": "BenchmarksResponse",
+        "type": "object"
+      },
       "CitiesResponse": {
         "properties": {
           "cities": {
@@ -1134,10 +1154,12 @@
           },
           "city_id": {
             "default": "synthetic_pilot",
+            "maxLength": 128,
             "title": "City Id",
             "type": "string"
           },
           "corridor_id": {
+            "maxLength": 128,
             "title": "Corridor Id",
             "type": "string"
           },
@@ -1265,11 +1287,12 @@
         "properties": {
           "city_id": {
             "default": "synthetic_pilot",
+            "maxLength": 128,
             "title": "City Id",
             "type": "string"
           },
           "restore_auto_gate": {
-            "default": false,
+            "default": true,
             "title": "Restore Auto Gate",
             "type": "boolean"
           }
@@ -1462,6 +1485,7 @@
         "properties": {
           "city_id": {
             "default": "synthetic_pilot",
+            "maxLength": 128,
             "title": "City Id",
             "type": "string"
           },
@@ -1473,6 +1497,7 @@
           "destination_id": {
             "anyOf": [
               {
+                "maxLength": 128,
                 "type": "string"
               },
               {
@@ -1530,6 +1555,7 @@
           },
           "origin_ward": {
             "default": "W1",
+            "maxLength": 128,
             "title": "Origin Ward",
             "type": "string"
           },
@@ -1541,6 +1567,7 @@
           "preview_repair_id": {
             "anyOf": [
               {
+                "maxLength": 128,
                 "type": "string"
               },
               {
@@ -2288,6 +2315,7 @@
             "required": false,
             "schema": {
               "default": "synthetic_pilot",
+              "maxLength": 128,
               "title": "City Id",
               "type": "string"
             }
@@ -2341,6 +2369,7 @@
             "required": false,
             "schema": {
               "default": "synthetic_pilot",
+              "maxLength": 128,
               "title": "City Id",
               "type": "string"
             }
@@ -2371,6 +2400,50 @@
         "summary": "Base Map Geojson",
         "tags": [
           "map"
+        ]
+      }
+    },
+    "/api/benchmarks": {
+      "get": {
+        "operationId": "get_benchmarks_api_benchmarks_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "city_id",
+            "required": false,
+            "schema": {
+              "default": "synthetic_pilot",
+              "maxLength": 128,
+              "title": "City Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BenchmarksResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Benchmarks",
+        "tags": [
+          "simulation"
         ]
       }
     },

@@ -34,6 +34,11 @@ class TestForensicBackendFixes(unittest.TestCase):
         self.client.post("/api/reset-faults", json={"city_id": "synthetic_pilot", "restore_auto_gate": True})
         self.client.post("/api/reset-faults", json={"city_id": "bengaluru", "restore_auto_gate": True})
 
+    def tearDown(self) -> None:
+        get_limiter().reset()
+        self.client.post("/api/reset-faults", json={"city_id": "synthetic_pilot", "restore_auto_gate": True})
+        self.client.post("/api/reset-faults", json={"city_id": "bengaluru", "restore_auto_gate": True})
+
     def test_a1_concurrent_identical_solves_coalesce(self) -> None:
         calls = 0
         orig = main_mod.evaluate_city_msa
@@ -119,6 +124,10 @@ class TestForensicBackendFixes(unittest.TestCase):
         ]
         r_uncrowded = self.client.post("/api/simulate", json={**base_payload, "use_crowding": False})
         self.assertEqual(r_uncrowded.status_code, 200)
+        http_uncrowded_top3 = [
+            (x["repair_id"], x["delta_access_pp"], x["delta_effective_time_min"])
+            for x in r_uncrowded.json()["overlays"]["simulated_planning_roi"]["top3"]
+        ]
 
         after = self.client.post("/api/simulate", json={**base_payload, "use_crowding": True}).json()
         after_top3 = [
@@ -127,7 +136,7 @@ class TestForensicBackendFixes(unittest.TestCase):
         ]
         self.assertEqual(clean_top3, after_top3)
 
-        # Direct solver check with use_crowding=False
+        # Direct solver check with use_crowding=False must match HTTP ROI exactly
         ctx = main_mod.app.state.store.get_city("synthetic_pilot")
         base_res = evaluate_city_msa(
             ctx,
@@ -144,7 +153,11 @@ class TestForensicBackendFixes(unittest.TestCase):
             severity_pct=44.8,
             use_crowding=False,
         )
-        self.assertIsInstance(top3, list)
+        direct_uncrowded_top3 = [
+            (x["repair_id"], x["delta_access_pp"], x["delta_effective_time_min"])
+            for x in top3
+        ]
+        self.assertEqual(http_uncrowded_top3, direct_uncrowded_top3)
         self.assertIsInstance(pruned, list)
         self.assertIn("roi_msa_iters_used", roi_meta)
 

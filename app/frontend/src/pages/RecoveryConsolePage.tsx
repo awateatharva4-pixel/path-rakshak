@@ -14,13 +14,17 @@ const VALID_MODES: ReadonlySet<PolicyMode> = new Set([
   "fastest_msa",
 ]);
 
-const VALID_CITIES: ReadonlySet<CityId> = new Set([
-  "synthetic_pilot",
-  "bengaluru",
-  "pune",
-  "kolhapur",
-  "custom_venue",
-]);
+const VALID_CITIES: ReadonlySet<CityId> = new Set(["bengaluru", "synthetic_pilot"]);
+
+function normalizeLookup(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/\u2019/g, "'")
+    .replace(/&/g, "and")
+    .replace(/[.,/()'-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 export const RecoveryConsolePage: React.FC = () => {
   const [stepsOpen, setStepsOpen] = useState<boolean>(false);
@@ -37,19 +41,7 @@ export const RecoveryConsolePage: React.FC = () => {
     setOriginWard,
     setDestinationId,
     setPreviewRepairId,
-    healthResolved,
-    forceMock,
-    simulation,
-    loadingSim,
-    simError,
-    runSimulation,
   } = useApp();
-
-  useEffect(() => {
-    if ((healthResolved || forceMock) && !simulation && !loadingSim && !simError) {
-      void runSimulation();
-    }
-  }, [healthResolved, forceMock, simulation, loadingSim, simError, runSimulation]);
 
   useEffect(() => {
     const cityParam = searchParams.get("city");
@@ -72,7 +64,6 @@ export const RecoveryConsolePage: React.FC = () => {
       return;
     }
 
-    // Switch city first before applying city-dependent params so setCityId reset doesn't wipe them
     if (cityParam) {
       const normalizedCity = cityParam.trim() as CityId;
       const isKnownAvailable =
@@ -88,8 +79,20 @@ export const RecoveryConsolePage: React.FC = () => {
 
     let changedParams = false;
     const next = new URLSearchParams(searchParams);
+    const notices: string[] = [];
 
     if (cityParam) {
+      const normalizedCity = cityParam.trim() as CityId;
+      const isKnownAvailable =
+        cities.length > 0
+          ? cities.some((c) => c.city_id === normalizedCity && c.available)
+          : VALID_CITIES.has(normalizedCity);
+      if (!isKnownAvailable) {
+        notices.push(`City '${normalizedCity}' not available — showing Bengaluru`);
+        if (cityId !== "bengaluru") {
+          setCityId("bengaluru");
+        }
+      }
       next.delete("city");
       changedParams = true;
     }
@@ -97,6 +100,8 @@ export const RecoveryConsolePage: React.FC = () => {
     if (modeParam) {
       if (VALID_MODES.has(modeParam as PolicyMode)) {
         setPolicyMode(modeParam as PolicyMode);
+      } else {
+        notices.push(`Unknown mode '${modeParam}' ignored`);
       }
       next.delete("mode");
       changedParams = true;
@@ -105,13 +110,17 @@ export const RecoveryConsolePage: React.FC = () => {
     if (cutParam !== null) {
       const parsedCut = Number(cutParam);
       if (Number.isFinite(parsedCut) && parsedCut >= 0 && parsedCut <= 50) {
-        setSeverityPct(parsedCut);
+        // Use immediate=true so the debounced timer never wipes previewRepairId 150ms later!
+        setSeverityPct(parsedCut, true);
+      } else {
+        notices.push(`Flood level '${cutParam}' out of range (0–50)`);
       }
       next.delete("cut");
       changedParams = true;
     }
 
-    if (sosParam === "1") {
+    const sosActive = sosParam === "1";
+    if (sosActive) {
       setQueryKind("nearest_er");
       setStepsOpen(true);
       next.delete("sos");
@@ -129,70 +138,93 @@ export const RecoveryConsolePage: React.FC = () => {
         const matchedRepair =
           baseMap.repairs.find((r) => r.repair_id.toLowerCase() === needle) ??
           baseMap.repairs.find((r) => r.primary_corridor.toLowerCase() === needle) ??
-          (repairParam === "B4_SouthEast_Culvert" && baseMap.repairs.length > 0
+          (cityId === "synthetic_pilot" &&
+          repairParam === "B4_SouthEast_Culvert" &&
+          baseMap.repairs.length > 0
             ? baseMap.repairs[0]
             : undefined);
         if (matchedRepair) {
           setPreviewRepairId(matchedRepair.repair_id);
+        } else {
+          notices.push(`Repair '${repairParam.trim()}' not found`);
         }
         next.delete("repair");
         changedParams = true;
       }
 
-      const missing: string[] = [];
+      let fromMatched = false;
+      let toMatched = false;
+      let missingFrom: string | null = null;
+      let missingTo: string | null = null;
 
       if (fromParam) {
-        const needle = fromParam.trim().toLowerCase();
+        const raw = fromParam.trim().toLowerCase();
+        const norm = normalizeLookup(fromParam);
         const matchedWard = baseMap.wards.find(
           (w) =>
-            w.ward_id.toLowerCase() === needle ||
-            w.ward_name.toLowerCase().includes(needle)
+            w.ward_id.toLowerCase() === raw ||
+            normalizeLookup(w.ward_name).includes(norm)
         );
         if (matchedWard) {
           setOriginWard(matchedWard.ward_id);
+          fromMatched = true;
         } else {
-          missing.push(fromParam.trim());
+          missingFrom = fromParam.trim();
         }
         next.delete("from");
         changedParams = true;
       }
 
-      if (toParam) {
-        const needle = toParam.trim().toLowerCase();
+      if (toParam && !sosActive) {
+        const raw = toParam.trim().toLowerCase();
+        const norm = normalizeLookup(toParam);
         const matchedPoi = baseMap.pois.find(
           (p) =>
-            p.poi_id.toLowerCase() === needle ||
-            p.poi_name.toLowerCase().includes(needle)
+            p.poi_id.toLowerCase() === raw ||
+            normalizeLookup(p.poi_name).includes(norm)
         );
         const matchedWard = matchedPoi
           ? undefined
           : baseMap.wards.find(
               (w) =>
-                w.ward_id.toLowerCase() === needle ||
-                w.ward_name.toLowerCase().includes(needle)
+                w.ward_id.toLowerCase() === raw ||
+                normalizeLookup(w.ward_name).includes(norm)
             );
         if (matchedPoi) {
           setDestinationId(matchedPoi.poi_id);
           setQueryKind("custom_od");
+          toMatched = true;
         } else if (matchedWard) {
           setDestinationId(matchedWard.ward_id);
           setQueryKind("custom_od");
+          toMatched = true;
         } else {
-          missing.push(toParam.trim());
-          if (sosParam !== "1") {
-            setDestinationId(null);
-            setQueryKind("city_sweep");
-          }
+          missingTo = toParam.trim();
+          setDestinationId(null);
+          setQueryKind("city_sweep");
         }
+        next.delete("to");
+        changedParams = true;
+      } else if (toParam && sosActive) {
+        // Keep nearest_er when ?sos=1 is requested.
         next.delete("to");
         changedParams = true;
       }
 
-      if (missing.length > 0) {
-        setUnmatchedNotice(
-          `Couldn't find '${missing.join("', '")}' — showing whole city`
-        );
+      if (missingFrom && missingTo) {
+        notices.push(`Couldn't find '${missingFrom}' or '${missingTo}' — showing whole city`);
+      } else if (missingFrom && toMatched) {
+        notices.push(`Couldn't find starting area '${missingFrom}' — using default start to your destination`);
+      } else if (missingFrom) {
+        notices.push(`Couldn't find starting area '${missingFrom}' — using default start`);
+      } else if (missingTo) {
+        notices.push(`Couldn't find destination '${missingTo}' — showing whole city`);
       }
+      void fromMatched;
+    }
+
+    if (notices.length > 0) {
+      setUnmatchedNotice(notices.join(" · "));
     }
 
     if (changedParams) {
@@ -219,24 +251,8 @@ export const RecoveryConsolePage: React.FC = () => {
       {unmatchedNotice && (
         <div
           role="status"
-          className="frosted-panel"
-          style={{
-            position: "absolute",
-            top: 62,
-            left: "50%",
-            transform: "translateX(-50%)",
-            width: "min(440px, calc(100% - 24px))",
-            zIndex: 28,
-            borderRadius: 14,
-            padding: "8px 12px",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 10,
-            fontSize: 13,
-            fontWeight: 600,
-            color: "var(--text-primary)",
-          }}
+          aria-live="polite"
+          className="frosted-panel console-notice-toast"
         >
           <span>{unmatchedNotice}</span>
           <button

@@ -16,7 +16,8 @@ from collections import OrderedDict
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request, Response
+import anyio
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
@@ -57,6 +58,7 @@ from app.backend.csr_solver import (
 from app.backend.data_store import CityContext, CityStoreManager
 from app.backend.models import (
     BaseMapResponse,
+    BenchmarksResponse,
     CitiesResponse,
     HealthResponse,
     ReportFaultRequest,
@@ -83,6 +85,7 @@ _PRESET_LOCK = threading.Lock()
 _ROI_FLIGHT_STRIPES: tuple[threading.Lock, ...] = tuple(threading.Lock() for _ in range(64))
 _SIM_FLIGHT_STRIPES: tuple[threading.Lock, ...] = tuple(threading.Lock() for _ in range(64))
 _STATIC_PRESET_CACHE: dict[str, bytes] = {}
+_STATIC_PRESET_PATCHED_CACHE: dict[str, tuple[int, bytes]] = {}
 _STATIC_PRESET_MODES: frozenset[str] = frozenset({"combined", "safe_lit", "step_free", "fastest_msa"})
 _TRUTHY_QUERY_VALUES: frozenset[str] = frozenset({"1", "true", "yes"})
 _GZIP_HEADER: bytes = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff"
@@ -94,17 +97,24 @@ _STATIC_ASSET_MEDIA_TYPES: dict[str, str] = {
     ".json": "application/json",
     ".svg": "image/svg+xml",
 }
-_SIM_SLOT_TIMEOUT_SEC: float = 12.0
+_SIM_SLOT_TIMEOUT_SEC: float = 8.0
+_ROI_FLIGHT_TIMEOUT_SEC: float = 15.0
+_MAX_POST_BODY_BYTES: int = 65536
 
 
 class _BoundedLRU:
-    """Thread-safe size-aware bounded LRU cache with per-city invalidation."""
+    """Thread-safe size-aware bounded LRU cache with per-city epoch invalidation."""
 
     def __init__(self, max_entries: int, large_max_entries: int | None = None) -> None:
         self._max = max(1, int(max_entries))
         self._large_max = max(1, int(large_max_entries)) if large_max_entries is not None else self._max
         self._lock = threading.Lock()
         self._data: OrderedDict[tuple[Any, ...], Any] = OrderedDict()
+        self._epochs: dict[str, int] = {}
+
+    def city_epoch(self, city_id: str) -> int:
+        with self._lock:
+            return self._epochs.get(city_id, 0)
 
     def get(self, key: tuple[Any, ...]) -> Any | None:
         with self._lock:
@@ -113,17 +123,30 @@ class _BoundedLRU:
                 self._data.move_to_end(key)
             return val
 
-    def put(self, key: tuple[Any, ...], value: Any, *, is_large: bool = False) -> None:
+    def put(
+        self,
+        key: tuple[Any, ...],
+        value: Any,
+        *,
+        is_large: bool = False,
+        expected_epoch: int | None = None,
+    ) -> bool:
         cap = self._large_max if is_large else self._max
+        city_id = key[0] if key else None
         with self._lock:
+            if expected_epoch is not None and isinstance(city_id, str):
+                if self._epochs.get(city_id, 0) != expected_epoch:
+                    return False
             if key in self._data:
                 self._data.move_to_end(key)
             self._data[key] = value
             while len(self._data) > cap:
                 self._data.popitem(last=False)
+            return True
 
     def invalidate_city(self, city_id: str) -> None:
         with self._lock:
+            self._epochs[city_id] = self._epochs.get(city_id, 0) + 1
             stale = [k for k in self._data if k and k[0] == city_id]
             for k in stale:
                 del self._data[k]
@@ -218,38 +241,53 @@ def _load_static_preset_gz(
     severity_pct: float,
     *,
     police_opt_in: bool,
+    fault_version: int = 0,
 ) -> bytes | None:
     fname = _static_preset_filename(city_id, mode, severity_pct)
-    cache_id = fname if police_opt_in else f"{fname}__nopolice"
+    base_id = fname if police_opt_in else f"{fname}__nopolice"
     with _PRESET_LOCK:
-        hit = _STATIC_PRESET_CACHE.get(cache_id)
-    if hit is not None:
+        hit = _STATIC_PRESET_CACHE.get(base_id)
+    if hit is None:
+        with _PRESET_LOCK:
+            base_gz = _STATIC_PRESET_CACHE.get(fname)
+        if base_gz is None:
+            presets_root = STATIC_PRESETS_DIR.resolve()
+            preset_path = (presets_root / fname).resolve()
+            if not preset_path.is_relative_to(presets_root) or not preset_path.is_file():
+                return None
+            base_gz = preset_path.read_bytes()
+            with _PRESET_LOCK:
+                _STATIC_PRESET_CACHE[fname] = base_gz
+
+        if police_opt_in:
+            hit = base_gz
+        else:
+            data = json.loads(gzip.decompress(base_gz))
+            police = data.get("overlays", {}).get("simulated_police_a9f2")
+            if isinstance(police, dict):
+                police["active"] = False
+                police["corridor_segment"] = None
+                police["display_name"] = None
+            hit = gzip.compress(_encode_json_bytes(data), compresslevel=4)
+            with _PRESET_LOCK:
+                _STATIC_PRESET_CACHE[base_id] = hit
+
+    if fault_version == 0:
         return hit
 
-    base_gz: bytes | None
     with _PRESET_LOCK:
-        base_gz = _STATIC_PRESET_CACHE.get(fname)
-    if base_gz is None:
-        presets_root = STATIC_PRESETS_DIR.resolve()
-        preset_path = (presets_root / fname).resolve()
-        if not preset_path.is_relative_to(presets_root) or not preset_path.is_file():
-            return None
-        base_gz = preset_path.read_bytes()
-        with _PRESET_LOCK:
-            _STATIC_PRESET_CACHE[fname] = base_gz
+        patched = _STATIC_PRESET_PATCHED_CACHE.get(base_id)
+    if patched is not None and patched[0] == fault_version:
+        return patched[1]
 
-    if police_opt_in:
-        return base_gz
-
-    data = json.loads(gzip.decompress(base_gz))
-    police = data.get("overlays", {}).get("simulated_police_a9f2")
-    if isinstance(police, dict):
-        police["active"] = False
-        police["corridor_segment"] = None
-        police["display_name"] = None
+    data = json.loads(gzip.decompress(hit))
+    data["fault_version"] = fault_version
+    scenario = data.get("scenario")
+    if isinstance(scenario, dict):
+        scenario["fault_version"] = fault_version
     patched_gz = gzip.compress(_encode_json_bytes(data), compresslevel=4)
     with _PRESET_LOCK:
-        _STATIC_PRESET_CACHE[cache_id] = patched_gz
+        _STATIC_PRESET_PATCHED_CACHE[base_id] = (fault_version, patched_gz)
     return patched_gz
 
 
@@ -388,18 +426,83 @@ async def validation_exception_handler(
     request: Request, exc: RequestValidationError
 ) -> JSONResponse:
     del request
+    sanitized: list[dict[str, Any]] = []
+    for err in exc.errors():
+        cleaned = {k: v for k, v in err.items() if k != "input"}
+        sanitized.append(_sanitize_json_value(cleaned))
     return JSONResponse(
         status_code=422,
-        content={"detail": _sanitize_json_value(exc.errors())},
+        content={"detail": sanitized},
     )
 
+
+class _MaxBodySizeMiddleware:
+    """Reject oversized JSON POST request bodies with HTTP 413 before RAM buffering."""
+
+    def __init__(self, app: ASGIApp, max_bytes: int = _MAX_POST_BODY_BYTES) -> None:
+        self.app = app
+        self._max_bytes = max_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope.get("method") not in ("POST", "PUT", "PATCH"):
+            await self.app(scope, receive, send)
+            return
+        headers = Headers(scope=scope)
+        cl_raw = headers.get("content-length")
+        if cl_raw is not None:
+            try:
+                if int(cl_raw) > self._max_bytes:
+                    resp = JSONResponse(
+                        status_code=413,
+                        content={"detail": f"Request body exceeds {self._max_bytes} bytes limit."},
+                    )
+                    await resp(scope, receive, send)
+                    return
+            except ValueError:
+                pass
+        received = 0
+        chunks: list[dict[str, Any]] = []
+        more = True
+        while more:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            if message["type"] != "http.request":
+                chunks.append(message)
+                break
+            body = message.get("body", b"")
+            received += len(body)
+            if received > self._max_bytes:
+                resp = JSONResponse(
+                    status_code=413,
+                    content={"detail": f"Request body exceeds {self._max_bytes} bytes limit."},
+                )
+                await resp(scope, receive, send)
+                return
+            chunks.append(message)
+            more = bool(message.get("more_body", False))
+
+        idx = 0
+
+        async def _replay_receive() -> dict[str, Any]:
+            nonlocal idx
+            if idx < len(chunks):
+                msg = chunks[idx]
+                idx += 1
+                return msg
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        await self.app(scope, _replay_receive, send)
+
+
+app.add_middleware(_MaxBodySizeMiddleware, max_bytes=_MAX_POST_BODY_BYTES)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_CORS_ORIGINS,
-    allow_credentials=("*" not in ALLOWED_CORS_ORIGINS),
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["ETag", "Server-Timing", "Vary"],
+    expose_headers=["ETag", "Server-Timing", "Vary", "Retry-After"],
 )
 class _StrictGZipMiddleware:
     """Apply Starlette GZipMiddleware only when HTTP Accept-Encoding truly accepts gzip (q > 0)."""
@@ -427,8 +530,10 @@ app.add_middleware(_StrictGZipMiddleware, minimum_size=1024, compresslevel=4)
 def _get_city_or_404(store: CityStoreManager, city_id: str) -> CityContext:
     try:
         return store.get_city(city_id)
-    except (KeyError, FileNotFoundError) as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=f"Unknown city_id '{city_id}'") from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=f"City data unavailable for '{city_id}'") from exc
 
 
 def _etag_matches(if_none_match: str | None, current_etag: str) -> bool:
@@ -579,24 +684,45 @@ def _invalidate_city_caches(
 # ---------------------------------------------------------------------------
 @app.get("/health", response_model=HealthResponse, tags=["system"])
 @app.get("/api/health", response_model=HealthResponse, tags=["system"])
-def health() -> Any:
+async def health() -> Any:
     _ensure_state(app)
     store: CityStoreManager = app.state.store
     quorum: QuorumGuard = app.state.quorum
     snap = store.get_health_snapshot()
-    if snap is None:
-        store.get_city(store.default_city)
+    if snap is None and not store.is_loading() and not store.has_loaded_once():
+        try:
+            await anyio.to_thread.run_sync(store.ensure_default_city_loaded)
+        except Exception as exc:
+            logger.warning("Cold-start city initialization in /health failed: %s", exc)
         snap = store.get_health_snapshot()
-    if snap is None:
-        raise RuntimeError("Failed to initialize active city health snapshot.")
     rss_mb, rss_method = measure_process_rss_mb()
+    available_cities = list(store.list_cities_snapshot())
+    if snap is None:
+        return HealthResponse(
+            status="ok",
+            rss_mb=rss_mb,
+            rss_method=rss_method,
+            memory_limit_mb=MEMORY_LIMIT_MB,
+            loaded_city="loading",
+            available_cities=available_cities,
+            nodes_count=0,
+            edges_count=0,
+            raw_edge_count=0,
+            corridors_count=0,
+            dead_corridors=0,
+            lit_osm_pct=0.0,
+            step_osm_pct=0.0,
+            benchmark_50k_ms=app.state.benchmark_50k_ms,
+            fault_version=0,
+            pii_stored_bytes=0,
+        )
     return HealthResponse(
         status="ok",
         rss_mb=rss_mb,
         rss_method=rss_method,
         memory_limit_mb=MEMORY_LIMIT_MB,
         loaded_city=snap.city_id,
-        available_cities=store.list_cities(),
+        available_cities=available_cities,
         nodes_count=snap.node_count,
         edges_count=snap.directed_edge_count,
         raw_edge_count=snap.raw_edge_count,
@@ -618,18 +744,37 @@ def list_cities() -> Any:
     return CitiesResponse(default_city=store.default_city, cities=store.list_cities())
 
 
+@app.get("/api/benchmarks", response_model=BenchmarksResponse, tags=["simulation"])
+def get_benchmarks(city_id: str = Query(default="synthetic_pilot", max_length=128)) -> Any:
+    _ensure_state(app)
+    store: CityStoreManager = app.state.store
+    snap = store.get_health_snapshot()
+    is_switch = snap is None or snap.city_id != city_id
+    _check_rate_or_429("heavy_solve" if is_switch else "read")
+    ctx = _get_city_or_404(store, city_id)
+    return BenchmarksResponse(city_id=ctx.city_id, benchmark_rows=ctx.benchmark_rows)
+
+
 @app.get("/api/base-map", response_model=BaseMapResponse, tags=["map"])
 def base_map(
     request: Request,
-    city_id: str = "synthetic_pilot",
+    city_id: str = Query(default="synthetic_pilot", max_length=128),
     include_geojson: bool = False,
 ) -> Any:
-    _check_rate_or_429("read")
     _ensure_state(app)
     store: CityStoreManager = app.state.store
     quorum: QuorumGuard = app.state.quorum
     base_map_cache: _BoundedLRU = app.state.base_map_cache
+    snap = store.get_health_snapshot()
+    is_switch = snap is None or snap.city_id != city_id
+    _check_rate_or_429("heavy_solve" if is_switch else "read")
+    bm_epoch = base_map_cache.city_epoch(city_id)
     ctx = _get_city_or_404(store, city_id)
+    if include_geojson and ctx.meta["corridor_count"] > 500:
+        raise HTTPException(
+            status_code=400,
+            detail="Use /api/base-map/geojson for large cities.",
+        )
     is_large = ctx.meta["corridor_count"] >= LARGE_GRAPH_CORRIDOR_THRESHOLD
     # threshold=None preserves each stored FaultRecord's persisted quorum_threshold.
     _, _, cards, summary, _ = quorum.get_city_fault_states(city_id, threshold=None)
@@ -695,7 +840,7 @@ def base_map(
         gz_etag = f'"{digest}-gz"'
         cached_entry = (raw_bytes, gz4_bytes, raw_etag, gz_etag)
         if quorum.get_fault_version(ctx.city_id) == fault_version:
-            base_map_cache.put(bm_key, cached_entry, is_large=is_large)
+            base_map_cache.put(bm_key, cached_entry, is_large=is_large, expected_epoch=bm_epoch)
 
     raw_bytes, gz4_bytes, raw_etag, gz_etag = cached_entry
     wants_gzip = _accepts_gzip(request.headers.get("accept-encoding", ""))
@@ -714,10 +859,15 @@ def base_map(
 
 
 @app.get("/api/base-map/geojson", tags=["map"])
-def base_map_geojson(request: Request, city_id: str = "synthetic_pilot") -> Any:
-    _check_rate_or_429("read")
+def base_map_geojson(
+    request: Request,
+    city_id: str = Query(default="synthetic_pilot", max_length=128),
+) -> Any:
     _ensure_state(app)
     store: CityStoreManager = app.state.store
+    snap = store.get_health_snapshot()
+    is_switch = snap is None or snap.city_id != city_id
+    _check_rate_or_429("heavy_solve" if is_switch else "read")
     ctx = _get_city_or_404(store, city_id)
 
     wants_gzip = _accepts_gzip(request.headers.get("accept-encoding", ""))
@@ -770,6 +920,12 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
     # Read opt-in sparse flag via query_params so frozen openapi.json stays zero-drift.
     is_sparse = request.query_params.get("sparse", "").strip().lower() in _TRUTHY_QUERY_VALUES
 
+    # Capture per-city cache epochs before loading city context so a concurrent
+    # city switch/eviction invalidates stale repopulation writes even across _get_city_or_404 and sim_lock waits.
+    sim_epoch = sim_cache.city_epoch(body.city_id)
+    eval_epoch = base_eval_cache.city_epoch(body.city_id)
+    roi_epoch = roi_cache.city_epoch(body.city_id)
+
     try:
         ctx = _get_city_or_404(store, body.city_id)
         is_large = ctx.meta["corridor_count"] >= LARGE_GRAPH_CORRIDOR_THRESHOLD
@@ -807,8 +963,10 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
 
     norm_mode = normalize_policy_mode(body.mode)
     norm_gtfs = normalize_gtfs_mode(body.gtfs_mode)
-    sev_key = float(body.severity_pct)
-    disc_pen_key = float(body.disconnected_penalty_min)
+    raw_sev = float(body.severity_pct)
+    raw_disc_pen = float(body.disconnected_penalty_min)
+    sev_key = round(raw_sev, 1)
+    disc_pen_key = round(raw_disc_pen, 1)
     dest_key = (body.destination_id or "") if body.query_kind == "custom_od" else ""
     default_origin_ward = ctx.wards[0]["ward_id"] if ctx.wards else ""
 
@@ -819,7 +977,7 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
         and body.preview_repair_id is None
         and norm_mode in _STATIC_PRESET_MODES
         and norm_gtfs == "full_gtfs"
-        and sev_key in PRESET_SEVERITIES
+        and raw_sev in PRESET_SEVERITIES
         and body.query_kind == "city_sweep"
         and body.origin_ward == default_origin_ward
         and body.use_crowding
@@ -827,19 +985,20 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
         and body.compare_naive_gps
         and int(body.msa_iters) == DEFAULT_MSA_ITERS
         and int(body.quorum_threshold) == DEFAULT_QUORUM_THRESHOLD
-        and disc_pen_key == DISCONNECTED_PENALTY_MIN
+        and raw_disc_pen == DISCONNECTED_PENALTY_MIN
         and quorum.is_pristine(ctx.city_id)
     ):
         preset_gz = _load_static_preset_gz(
             ctx.city_id,
             norm_mode,
-            sev_key,
+            raw_sev,
             police_opt_in=bool(body.police_opt_in),
+            fault_version=fault_version,
         )
         if preset_gz is not None:
             _check_rate_or_429("read")
             return _build_cached_sim_response(
-                (0, preset_gz),
+                (fault_version, preset_gz),
                 fault_version=fault_version,
                 wants_gzip=wants_gzip,
                 t0=t0,
@@ -849,7 +1008,7 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
         ctx.city_id,
         norm_mode,
         norm_gtfs,
-        sev_key,
+        raw_sev,
         body.query_kind,
         body.origin_ward,
         dest_key,
@@ -860,7 +1019,7 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
         body.preview_repair_id or "",
         int(body.msa_iters),
         int(body.quorum_threshold),
-        disc_pen_key,
+        raw_disc_pen,
         quorum_state_key,
         is_sparse,
     )
@@ -882,7 +1041,7 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
         raise HTTPException(
             status_code=503,
             detail="Server busy solving another request; retry shortly.",
-            headers={"Retry-After": "1"},
+            headers={"Retry-After": "3"},
         )
     try:
         cached_entry = sim_cache.get(cache_key)
@@ -899,7 +1058,7 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
                 raise HTTPException(
                     status_code=503,
                     detail="Server busy solving another request; retry shortly.",
-                    headers={"Retry-After": "1"},
+                    headers={"Retry-After": "3"},
                 )
 
             cached_entry = sim_cache.get(cache_key)
@@ -957,7 +1116,9 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
                     "naive_res": active_res if active_is_naive else None,
                 }
                 if quorum.get_fault_version(ctx.city_id) == fault_version:
-                    base_eval_cache.put(eval_key, eval_bundle, is_large=is_large)
+                    base_eval_cache.put(
+                        eval_key, eval_bundle, is_large=is_large, expected_epoch=eval_epoch
+                    )
 
             active_res = eval_bundle["active_res"]
             naive_res: dict[str, Any] | None = None
@@ -986,7 +1147,10 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
                             include_diagnostics=True,
                             store_flow_cache=False,
                         )
-                        if quorum.get_fault_version(ctx.city_id) == fault_version:
+                        if (
+                            quorum.get_fault_version(ctx.city_id) == fault_version
+                            and base_eval_cache.city_epoch(ctx.city_id) == eval_epoch
+                        ):
                             with _EVAL_BUNDLE_LOCK:
                                 eval_bundle["naive_res"] = naive_res
 
@@ -1007,21 +1171,25 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
                 cached_roi = roi_cache.get(roi_key)
                 if cached_roi is None:
                     flight_lock = _get_roi_flight_lock(roi_key)
-                    with flight_lock:
+                    if not flight_lock.acquire(timeout=_ROI_FLIGHT_TIMEOUT_SEC):
+                        raise HTTPException(
+                            status_code=503,
+                            detail="Server busy computing repair rankings; retry shortly.",
+                            headers={"Retry-After": "3"},
+                        )
+                    try:
                         cached_roi = roi_cache.get(roi_key)
                         if cached_roi is None:
-                            if not restored_repair_idxs and body.use_crowding:
+                            if not restored_repair_idxs:
                                 baseline_res = active_res
                             else:
-                                roi_base_msa_iters = (
-                                    int(body.msa_iters) if body.use_crowding else DEFAULT_MSA_ITERS
-                                )
+                                roi_base_msa_iters = int(body.msa_iters)
                                 base_unrep_key = (
                                     ctx.city_id,
                                     norm_mode,
                                     norm_gtfs,
                                     sev_key,
-                                    True,
+                                    bool(body.use_crowding),
                                     bool(body.use_caution),
                                     (),
                                     roi_base_msa_iters,
@@ -1037,7 +1205,7 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
                                         mode=norm_mode,
                                         gtfs_mode=norm_gtfs,
                                         severity_pct=sev_key,
-                                        use_crowding=True,
+                                        use_crowding=body.use_crowding,
                                         use_caution=body.use_caution,
                                         quorum_blocked_idxs=q_blocked,
                                         quorum_caution_idxs=q_caution,
@@ -1058,6 +1226,7 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
                                                 "naive_res": None,
                                             },
                                             is_large=is_large,
+                                            expected_epoch=eval_epoch,
                                         )
                             top3, pruned, roi_meta = rank_repair_roi(
                                 ctx,
@@ -1065,6 +1234,7 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
                                 mode=norm_mode,
                                 gtfs_mode=norm_gtfs,
                                 severity_pct=sev_key,
+                                use_crowding=body.use_crowding,
                                 use_caution=body.use_caution,
                                 quorum_blocked_idxs=q_blocked,
                                 quorum_caution_idxs=q_caution,
@@ -1075,7 +1245,11 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
                             )
                             cached_roi = (top3, pruned, roi_meta)
                             if quorum.get_fault_version(ctx.city_id) == fault_version:
-                                roi_cache.put(roi_key, cached_roi, is_large=is_large)
+                                roi_cache.put(
+                                    roi_key, cached_roi, is_large=is_large, expected_epoch=roi_epoch
+                                )
+                    finally:
+                        flight_lock.release()
                 top3, pruned, roi_meta = cached_roi
             else:
                 cached_roi = roi_cache.get(roi_key)
@@ -1286,6 +1460,22 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
                 if body.query_kind != "city_sweep"
                 else (active_res.get("active_corridor_idxs") or active_route_cidxs)
             )
+            od_er_override: dict[str, Any] | None = None
+            if body.query_kind == "nearest_er":
+                hit_poi = None
+                if route_extra.get("destination_node_idx") is not None:
+                    h_node = route_extra["destination_node_idx"]
+                    for p in ctx.pois:
+                        if p.get("poi_type") == "hospital" and int(p.get("node_idx", -1)) == int(h_node):
+                            hit_poi = p
+                            break
+                od_er_override = {
+                    "active": hit_poi is not None,
+                    "nearest_hospital_id": hit_poi["poi_id"] if hit_poi else None,
+                    "hospital_name": hit_poi["poi_name"] if hit_poi else None,
+                    "eta_min": route_extra.get("travel_min"),
+                    "naive_eta_min": naive_extra.get("travel_min") if naive_extra else None,
+                }
             overlays = build_overlays(
                 ctx=ctx,
                 active_result=active_res,
@@ -1296,6 +1486,7 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
                 police_opt_in=body.police_opt_in,
                 active_corridor_idxs=overlay_corridor_idxs,
                 origin_ward_id=body.origin_ward,
+                od_er_override=od_er_override,
             )
 
             kpis = {
@@ -1334,7 +1525,7 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
                     "msa_iters_used": active_res["msa_iters_used"],
                     "roi_msa_iters_used": int(roi_meta.get("roi_msa_iters_used", 0)),
                     "dark_penalty_time_mult": DARK_PENALTY_TIME_MULT,
-                    "disconnected_penalty_min": disc_pen_key,
+                    "disconnected_penalty_min": raw_disc_pen,
                     "quorum_threshold": body.quorum_threshold,
                     "use_crowding": body.use_crowding,
                     "use_caution": body.use_caution,
@@ -1342,7 +1533,7 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
                 "scenario": {
                     "mode": norm_mode,
                     "gtfs_mode": norm_gtfs,
-                    "severity_pct": sev_key,
+                    "severity_pct": raw_sev,
                     "corridors_cut": corridors_cut,
                     "corridors_total": ctx.meta["corridor_count"],
                     "corridors_blocked_quorum": len(quorum_blocked_cidxs),
@@ -1371,7 +1562,9 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
                 cacheable=cacheable,
             )
             if cacheable and gz_cached is not None:
-                sim_cache.put(cache_key, (fault_version, gz_cached), is_large=is_large)
+                sim_cache.put(
+                    cache_key, (fault_version, gz_cached), is_large=is_large, expected_epoch=sim_epoch
+                )
 
             total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             headers = {
@@ -1472,7 +1665,7 @@ def serve_spa(full_path: str, request: Request | None = None) -> Response:
             return FileResponse(candidate)
     index_file = dist_root / "index.html"
     if index_file.is_file():
-        return FileResponse(index_file)
+        return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
     raise HTTPException(status_code=404, detail="Not found")
 
 

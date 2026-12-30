@@ -31,10 +31,11 @@ LARGE_GRAPH_CORRIDOR_THRESHOLD: int = 1000
 DEFAULT_QUORUM_THRESHOLD: int = 5
 MAX_TRACKED_NONCES_PER_FAULT: int = 64
 MAX_TRACKED_FAULTS_PER_CITY: int = 256
-ALLOW_DEMO_BURST: bool = os.getenv("PR_ALLOW_DEMO_BURST", "1").strip().lower() not in (
+ALLOW_DEMO_BURST: bool = os.getenv("PR_ALLOW_DEMO_BURST", "0").strip().lower() not in (
     "0",
     "false",
     "no",
+    "off",
 )
 MEMORY_LIMIT_MB: int = 512
 
@@ -42,7 +43,7 @@ MEMORY_LIMIT_MB: int = 512
 SIMULATE_CACHE_MAX_ENTRIES: int = 16
 LARGE_GRAPH_SIM_CACHE_MAX: int = 16
 BASE_EVAL_CACHE_MAX: int = 4
-LARGE_GRAPH_BASE_EVAL_CACHE_MAX: int = 16
+LARGE_GRAPH_BASE_EVAL_CACHE_MAX: int = 4
 
 # Demand trip shares across essential destination types
 TRIP_SHARES: dict[str, float] = {

@@ -18,87 +18,67 @@ export const BLR_CORRIDORS_TOTAL = 14376;
 
 export const MOCK_CITIES: CitySummary[] = [
   {
-    city_id: "synthetic_pilot",
-    display_name: "Synthetic 6-Ward Pilot",
-    available: true,
-    center: [74.24, 16.701],
-    zoom: 13.2,
-    corridor_count: PILOT_CORRIDORS_TOTAL,
-    has_full_gtfs: true,
-    has_pmtiles: false,
-  },
-  {
     city_id: "bengaluru",
-    display_name: "Bengaluru (Central Option B)",
+    display_name: "Bengaluru",
     available: true,
-    center: [77.5946, 12.9716],
-    zoom: 12.2,
+    center: [77.58, 12.96],
+    zoom: 12.6,
     corridor_count: BLR_CORRIDORS_TOTAL,
     has_full_gtfs: true,
     has_pmtiles: false,
   },
   {
-    city_id: "pune",
-    display_name: "Pune Baked Graph",
-    available: false,
-    center: [73.8567, 18.5204],
-    zoom: 12.0,
-    corridor_count: 0,
-    has_full_gtfs: false,
-    has_pmtiles: false,
-  },
-  {
-    city_id: "kolhapur",
-    display_name: "Kolhapur Baked Graph",
-    available: false,
-    center: [74.2433, 16.705],
-    zoom: 12.5,
-    corridor_count: 0,
-    has_full_gtfs: false,
+    city_id: "synthetic_pilot",
+    display_name: "6-Ward Demo",
+    available: true,
+    center: [74.24, 16.701],
+    zoom: 13.4,
+    corridor_count: PILOT_CORRIDORS_TOTAL,
+    has_full_gtfs: true,
     has_pmtiles: false,
   },
 ];
 
 export const MOCK_HEALTH: HealthResponse = {
   status: "ok",
-  rss_mb: 55,
+  rss_mb: 143,
   rss_method: "mock_offline",
   memory_limit_mb: 512,
-  loaded_city: "synthetic_pilot",
+  loaded_city: "bengaluru",
   available_cities: MOCK_CITIES,
-  nodes_count: 31,
-  edges_count: 98,
-  raw_edge_count: 98,
-  corridors_count: PILOT_CORRIDORS_TOTAL,
+  nodes_count: 10510,
+  edges_count: 28169,
+  raw_edge_count: 313980,
+  corridors_count: BLR_CORRIDORS_TOTAL,
   dead_corridors: 0,
-  fault_version: 1,
-  lit_osm_pct: 84.1,
-  step_osm_pct: 86.2,
+  fault_version: 0,
+  lit_osm_pct: 4.48,
+  step_osm_pct: 0.78,
   pii_stored_bytes: 0,
-  benchmark_50k_ms: 42.5,
+  benchmark_50k_ms: null,
 };
 
 const BLR_WARD_NAMES: string[] = [
-  "Chickpet / KR Market",
-  "Jayanagar",
-  "Basavanagudi",
-  "Malleshwaram",
-  "Shivajinagar",
-  "Indiranagar",
-  "Koramangala",
-  "Shanthinagar",
-  "Gandhi Nagar",
-  "Chamarajpet",
-  "Majestic / Kempegowda",
-  "Vasanth Nagar",
-  "Ulsoor",
-  "Frazer Town",
-  "Rajajinagar",
-  "Seshadripuram",
-  "Wilson Garden",
-  "BTM Layout",
-  "JP Nagar",
-  "Richmond Town",
+  "Sagayapuram Zone (9w)",
+  "Subbayanapalya Zone (6w)",
+  "Kempegowda Layout Zone (12w)",
+  "Gayathri Nagara Zone (8w)",
+  "Ramaswamy Palya Zone (5w)",
+  "Swatantra Palya Zone (10w)",
+  "Shivajinagar Zone (5w)",
+  "Dr Rajkumar Zone (13w)",
+  "Jogpalya Zone (6w)",
+  "Anubhava Nagara Zone (13w)",
+  "Cheluvadi Palya Zone (11w)",
+  "Bapuji Nagara Zone (17w)",
+  "Ambedkarnagar Zone (11w)",
+  "Venkat Reddy Nagara Zone (12w)",
+  "Thyagarajnagar Zone (12w)",
+  "Jakkasandra Zone (3w)",
+  "Ittamadu Zone (3w)",
+  "Jayanagar Zone (6w)",
+  "BTM Layout Zone (5w)",
+  "Sarakki Zone (7w)",
 ];
 
 function buildMockBlrWards(): WardMeta[] {
@@ -147,18 +127,18 @@ export function getMockGeoJson(cityId: CityId): GeoJsonFeatureCollection {
           feature_kind: "corridor",
           id: "C_770_Kanakapura_Road",
           corridor_id: "C_770_Kanakapura_Road",
-          name: "Kanakapura Rd Corridor",
-          display_name: "Kanakapura Rd Corridor",
+          name: "Kanakapura Road",
+          display_name: "Kanakapura Road",
           mode: "road",
           ui_mode: "road",
           default_fault_type: "waterlogging",
-          lit: false,
-          lit_source: "highway_proxy",
+          lit: true,
+          lit_source: "official_gis",
           step_free: true,
-          step_source: "osm_tag",
-          static_caution_tier: 1,
+          step_source: "highway_proxy",
+          static_caution_tier: 0,
           dynamic_gate_tag: "DYNAMIC_5OF5_GATE",
-          repair_id: "REP_BLR_1",
+          repair_id: "B8_Kanakapura_Road_5of5",
         },
       },
       {
@@ -245,16 +225,16 @@ export function getMockGeoJson(cityId: CityId): GeoJsonFeatureCollection {
     const pois: GeoJsonFeature[] = [
       {
         type: "Feature",
-        id: "H_VICTORIA",
+        id: "H1_Victoria_Hospital",
         geometry: { type: "Point", coordinates: [77.574, 12.963] },
         properties: {
           feature_kind: "poi",
-          id: "H_VICTORIA",
-          poi_id: "H_VICTORIA",
-          poi_name: "Victoria Hospital ER",
+          id: "H1_Victoria_Hospital",
+          poi_id: "H1_Victoria_Hospital",
+          poi_name: "Victoria Hospital",
           poi_type: "hospital",
-          er_capacity: 120,
-          name: "Victoria Hospital ER",
+          er_capacity: 217,
+          name: "Victoria Hospital",
           mode: "road",
           lit: true,
           lit_source: "official_gis",
@@ -503,22 +483,22 @@ export function getMockBaseMap(
 
   return {
     city_id: cityId,
-    display_name: isBlr ? "Bengaluru (Central Option B)" : "Synthetic 6-Ward Pilot",
-    center: isBlr ? [77.5946, 12.9716] : [74.24, 16.701],
-    zoom: isBlr ? 12.2 : 13.2,
+    display_name: isBlr ? "Bengaluru" : "6-Ward Demo",
+    center: isBlr ? [77.58, 12.96] : [74.24, 16.701],
+    zoom: isBlr ? 12.6 : 13.4,
     has_full_gtfs: true,
     has_pmtiles: false,
     geojson_url: `/api/base-map/geojson?city_id=${cityId}`,
     base_map_geojson: geojson as unknown as Record<string, unknown>,
     dynamic_gate_tag: "DYNAMIC_5OF5_GATE",
     dynamic_gate_corridor_id: isBlr ? "C_770_Kanakapura_Road" : "S8_South_Underpass",
-    dynamic_gate_repair_id: isBlr ? "REP_BLR_1" : "REP_1",
+    dynamic_gate_repair_id: isBlr ? "B8_Kanakapura_Road_5of5" : "B4_SouthEast_Culvert",
     corridors_total: isBlr ? BLR_CORRIDORS_TOTAL : PILOT_CORRIDORS_TOTAL,
-    nodes_count: isBlr ? 12100 : 31,
-    edges_count: isBlr ? 28752 : 98,
-    raw_edge_count: isBlr ? 28752 : 98,
-    lit_osm_pct: isBlr ? 91.2 : 84.1,
-    step_osm_pct: isBlr ? 98.5 : 86.2,
+    nodes_count: isBlr ? 10510 : 31,
+    edges_count: isBlr ? 28169 : 98,
+    raw_edge_count: isBlr ? 313980 : 98,
+    lit_osm_pct: isBlr ? 4.48 : 100.0,
+    step_osm_pct: isBlr ? 0.78 : 100.0,
     intersections: [],
     wards: isBlr
       ? buildMockBlrWards()
@@ -527,7 +507,7 @@ export function getMockBaseMap(
           { ward_id: "W6", ward_name: "Ward 6 Outer SE", centroid_idx: 6, lat: 16.695, lon: 74.26, peak_demand: 95, population: 9500 },
         ],
     pois: isBlr
-      ? [{ poi_id: "H_VICTORIA", poi_name: "Victoria Hospital ER", lat: 12.963, lon: 77.574, node_idx: 1, poi_type: "hospital", er_capacity: 120 }]
+      ? [{ poi_id: "H1_Victoria_Hospital", poi_name: "Victoria Hospital", lat: 12.963, lon: 77.574, node_idx: 1, poi_type: "hospital", er_capacity: 217 }]
       : [
           { poi_id: "H1_Central_ER", poi_name: "Central Trauma ER", lat: 16.705, lon: 74.26, node_idx: 5, poi_type: "hospital", er_capacity: 120 },
           { poi_id: "S1_City_School", poi_name: "Municipal High School", lat: 16.715, lon: 74.245, node_idx: 3, poi_type: "school" },
@@ -552,13 +532,13 @@ export function getMockBaseMap(
     repairs: isBlr
       ? [
           {
-            repair_id: "REP_BLR_1",
-            repair_idx: 0,
-            display_name: "Kanakapura Rd Drain Culvert",
+            repair_id: "B8_Kanakapura_Road_5of5",
+            repair_idx: 8,
+            display_name: "Kanakapura Road",
             primary_corridor: "C_770_Kanakapura_Road",
-            est_cost_tier: "Medium",
-            lat: 12.945,
-            lon: 77.58,
+            est_cost_tier: "LOW",
+            lat: 12.91691,
+            lon: 77.573595,
           },
         ]
       : [
@@ -658,7 +638,7 @@ export function getMockSimulation(
   faultVersion = 1,
   gateOverridden = false
 ): SimulateResponse {
-  const cityId = (req.city_id ?? "synthetic_pilot") as CityId;
+  const cityId = (req.city_id ?? "bengaluru") as CityId;
   const isBlr = cityId === "bengaluru";
   const sev = req.severity_pct ?? 44.8;
   const isSevere = sev >= 27.6;
@@ -700,7 +680,7 @@ export function getMockSimulation(
     ? {
         C_770_Kanakapura_Road: {
           status:
-            req.preview_repair_id === "REP_BLR_1"
+            req.preview_repair_id === "B8_Kanakapura_Road_5of5"
               ? "repaired"
               : gateStatus === "EDGE_BLOCK"
                 ? "quorum_blocked"
@@ -813,48 +793,54 @@ export function getMockSimulation(
       use_crowding: req.use_crowding ?? true,
     },
     kpis: {
-      avg_er_reachable_min: erMin,
-      avg_reachable_min: isSevere ? 26.27 : erMin,
-      effective_er_min: erMin,
-      effective_travel_min: isSevere ? 26.27 : erMin,
-      essential_access_pct: Number(accessPct.toFixed(1)),
-      full_access_wards: req.preview_repair_id ? 6 : isSevere ? 5 : 6,
-      hospital_access_pct: Number(accessPct.toFixed(1)),
-      isolated_wards: req.preview_repair_id ? 0 : isSevere ? 1 : 0,
-      market_access_pct: Number(accessPct.toFixed(1)),
-      max_edge_load_ratio: isRoadOnly
-        ? Number(((isSevere ? 0.99 : isMod ? 0.95 : 1.04) + 0.14).toFixed(2))
-        : isSevere
-          ? 0.99
+      avg_er_reachable_min: isBlr ? (isSevere ? 14.13 : isMod ? 12.1 : 10.45) : erMin,
+      avg_reachable_min: isBlr ? (isSevere ? 24.97 : isMod ? 17.5 : 10.45) : isSevere ? 26.27 : erMin,
+      effective_er_min: isBlr ? (isSevere ? 26.05 : isMod ? 19.69 : 10.45) : erMin,
+      effective_travel_min: isBlr ? (isSevere ? 24.97 : isMod ? 18.2 : 10.45) : isSevere ? 26.27 : erMin,
+      essential_access_pct: isBlr ? (isSevere ? 75.0 : isMod ? 90.0 : 100.0) : Number(accessPct.toFixed(1)),
+      full_access_wards: isBlr ? (isSevere ? 15 : isMod ? 18 : 20) : req.preview_repair_id ? 6 : isSevere ? 5 : 6,
+      hospital_access_pct: isBlr ? (isSevere ? 75.0 : isMod ? 90.0 : 100.0) : Number(accessPct.toFixed(1)),
+      isolated_wards: isBlr ? (isSevere ? 5 : isMod ? 2 : 0) : req.preview_repair_id ? 0 : isSevere ? 1 : 0,
+      market_access_pct: isBlr ? (isSevere ? 75.0 : isMod ? 90.0 : 100.0) : Number(accessPct.toFixed(1)),
+      max_edge_load_ratio: isBlr
+        ? isSevere
+          ? 2.77
           : isMod
-            ? 0.95
-            : 1.04,
-      naive_access_pct: isSevere ? 50.0 : isMod ? 83.3 : 100.0,
-      naive_travel_min: isSevere ? 34.84 : isMod ? 26.2 : 14.2,
-      naive_er_min: naiveErMin,
-      naive_isolated_wards: isSevere ? 3 : isMod ? 1 : 0,
-      naive_lit_share_pct: 84.1,
+            ? 3.1
+            : 5.93
+        : isRoadOnly
+          ? Number(((isSevere ? 0.99 : isMod ? 0.95 : 1.04) + 0.14).toFixed(2))
+          : isSevere
+            ? 0.99
+            : isMod
+              ? 0.95
+              : 1.04,
+      naive_access_pct: isBlr ? (isSevere ? 40.0 : isMod ? 70.0 : 100.0) : isSevere ? 50.0 : isMod ? 83.3 : 100.0,
+      naive_travel_min: isBlr ? (isSevere ? 37.42 : isMod ? 31.98 : 6.2) : isSevere ? 34.84 : isMod ? 26.2 : 14.2,
+      naive_er_min: isBlr ? (isSevere ? 37.42 : isMod ? 31.98 : 6.2) : naiveErMin,
+      naive_isolated_wards: isBlr ? (isSevere ? 12 : isMod ? 6 : 0) : isSevere ? 3 : isMod ? 1 : 0,
+      naive_lit_share_pct: isBlr ? 84.1 : 84.1,
       naive_load_ratio: isSevere ? 1.63 : 1.24,
       naive_step_free_share_pct: 56.5,
       overloaded_edges_count: 0,
-      reachable_pairs: isSevere ? "5/6" : "6/6",
-      safe_lit_share_pct: req.mode === "fastest_msa" ? 84.2 : 100.0,
-      school_access_pct: Number(accessPct.toFixed(1)),
+      reachable_pairs: isBlr ? (isSevere ? "45/60" : isMod ? "54/60" : "60/60") : isSevere ? "5/6" : "6/6",
+      safe_lit_share_pct: isBlr ? (req.mode === "fastest_msa" ? 84.2 : 96.8) : req.mode === "fastest_msa" ? 84.2 : 100.0,
+      school_access_pct: isBlr ? (isSevere ? 75.0 : isMod ? 90.0 : 100.0) : Number(accessPct.toFixed(1)),
       step_free_share_pct: req.mode === "fastest_msa" ? 78.0 : 100.0,
     },
     corridor_states: corridorStates,
     ward_states: [
       {
         ward_id: "W1",
-        ward_name: isBlr ? "Chickpet / KR Market" : "Ward 1 North",
+        ward_name: isBlr ? "Sagayapuram Zone (9w)" : "Ward 1 North",
         reachable: true,
-        er_eta_min: 11.2,
-        naive_er_eta_min: 14.2,
+        er_eta_min: isBlr ? 18.98 : 11.2,
+        naive_er_eta_min: isBlr ? 24.5 : 14.2,
         isolate_reason: "none",
       },
       {
-        ward_id: isBlr ? "W2" : "W6",
-        ward_name: isBlr ? "Jayanagar" : "Ward 6 Outer SE",
+        ward_id: isBlr ? "W11" : "W6",
+        ward_name: isBlr ? "Cheluvadi Palya Zone (11w)" : "Ward 6 Outer SE",
         reachable: !isSevere || Boolean(req.preview_repair_id),
         er_eta_min: !isSevere || req.preview_repair_id ? erMin : null,
         naive_er_eta_min: isSevere ? null : naiveErMin,
@@ -863,14 +849,14 @@ export function getMockSimulation(
     ],
     route_breadcrumb:
       req.gtfs_mode === "road_only"
-        ? [req.origin_ward ?? "W1", "Main Bypass", isBlr ? "Victoria Hospital ER" : "Central ER"]
-        : [req.origin_ward ?? "W1", "GTFS Hub A", "Bus Rapid Loop", isBlr ? "Victoria Hospital ER" : "Central ER"],
+        ? [req.origin_ward ?? "W1", "Main Bypass", isBlr ? "Victoria Hospital" : "Central ER"]
+        : [req.origin_ward ?? "W1", "Bus Hub", "Bus Rapid Loop", isBlr ? "Victoria Hospital" : "Central ER"],
     routes_geojson: {
       type: "FeatureCollection",
       features: [
         {
           type: "Feature",
-          properties: { kind: "active_route", mode: req.gtfs_mode === "road_only" ? "road" : "bus" },
+          properties: { route_kind: "active", mode: req.gtfs_mode === "road_only" ? "road" : "bus" },
           geometry: { type: "LineString", coordinates: activeCoords },
         },
       ],
@@ -880,7 +866,7 @@ export function getMockSimulation(
       features: [
         {
           type: "Feature",
-          properties: { kind: "naive_route" },
+          properties: { route_kind: "naive" },
           geometry: { type: "LineString", coordinates: naiveCoords },
         },
       ],

@@ -2,7 +2,14 @@ import React, { useEffect } from "react";
 import { AlertTriangle, X } from "lucide-react";
 import { useApp } from "../../state/AppContext";
 import { getCorridorState } from "../../api/client";
-import { quorumPlainLabel, sourcePlainInfo, uiModePlain } from "../../utils/plainLabels";
+import {
+  cleanPoiName,
+  formatBusLinkLabel,
+  formatCrowdingLabel,
+  quorumPlainLabel,
+  sourcePlainInfo,
+  uiModePlain,
+} from "../../utils/plainLabels";
 
 export const EdgeClickPopover: React.FC = () => {
   const {
@@ -18,6 +25,7 @@ export const EdgeClickPopover: React.FC = () => {
   useEffect(() => {
     if (!selectedEdge) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === "Escape") {
         setSelectedEdge(null);
       }
@@ -42,26 +50,30 @@ export const EdgeClickPopover: React.FC = () => {
   const quorumLabel = quorumPlainLabel(quorumStatus);
   const statusBadgeText = hasSim
     ? state.status === "repaired"
-      ? "Restored (Preview)"
+      ? "Open in preview"
       : state.status === "quorum_blocked"
         ? `Closed (${quorumThreshold}+ reports)`
         : state.status === "disrupted"
-          ? "Closed (Flood)"
+          ? "Closed (Flood / Hazard)"
           : "Open"
     : faultCard?.status === "EDGE_BLOCK"
       ? `Closed (${quorumThreshold}+ reports)`
       : faultCard?.status === "CAUTION"
-        ? "Caution (reported)"
+        ? "Warning (reported)"
         : faultCard?.status === "UNVERIFIED_LOGGED"
-          ? "Reported (unverified)"
+          ? "Noted (1 person)"
           : simError
             ? "Unavailable"
             : "Loading…";
   const statusBadgeCls = hasSim
     ? state.status === "disrupted" || state.status === "quorum_blocked"
-      ? "badge-proxy"
+      ? "badge-danger"
       : "badge-verified"
-    : "badge-proxy";
+    : faultCard?.status === "EDGE_BLOCK"
+      ? "badge-danger"
+      : "badge-proxy";
+
+  const displayName = formatBusLinkLabel(cleanPoiName(selectedEdge.name));
 
   return (
     <div
@@ -70,14 +82,22 @@ export const EdgeClickPopover: React.FC = () => {
       aria-label="Road details"
     >
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
-        <div>
+        <div style={{ minWidth: 0 }}>
           <div style={{ fontSize: 12, fontWeight: 700, color: "var(--text-secondary)", textTransform: "uppercase", letterSpacing: "0.03em" }}>
             {uiModePlain(selectedEdge.mode)}
             {engineerView ? ` · ${selectedEdge.id}` : ""}
             {engineerView && selectedEdge.dynamic_gate_tag ? ` · ${selectedEdge.dynamic_gate_tag}` : ""}
           </div>
-          <div style={{ fontSize: 16, fontWeight: 700, marginTop: 2, color: "var(--text-primary)" }}>
-            {selectedEdge.name}
+          <div
+            style={{
+              fontSize: 16,
+              fontWeight: 700,
+              marginTop: 2,
+              color: "var(--text-primary)",
+              overflowWrap: "anywhere",
+            }}
+          >
+            {displayName}
           </div>
         </div>
         <button
@@ -86,7 +106,7 @@ export const EdgeClickPopover: React.FC = () => {
           onClick={() => setSelectedEdge(null)}
           aria-label="Close road details"
         >
-          <X size={16} />
+          <X size={16} aria-hidden="true" />
         </button>
       </div>
 
@@ -120,22 +140,28 @@ export const EdgeClickPopover: React.FC = () => {
         </div>
 
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <span>How crowded</span>
-          <strong className="mono">
+          <span>Traffic</span>
+          <strong className={engineerView ? "mono" : undefined}>
             {rawState?.load_ratio != null
-              ? `${rawState.load_ratio.toFixed(2)}×${engineerView ? " MSA" : ""}`
+              ? engineerView
+                ? `${rawState.load_ratio.toFixed(2)}× MSA`
+                : formatCrowdingLabel(rawState.load_ratio)
               : "—"}
           </strong>
         </div>
 
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-          <span>Confirmed by</span>
+          <span>Reports</span>
           <strong className="tabular" style={{ textAlign: "right" }}>
             {hasQuorumData ? (
-              <>
-                {quorumCount}/{quorumThreshold} · {quorumLabel}
-                {engineerView ? ` (${quorumStatus})` : ""}
-              </>
+              quorumCount === 0 ? (
+                <>Open (0 of {quorumThreshold} warnings)</>
+              ) : (
+                <>
+                  {quorumLabel} ({quorumCount} of {quorumThreshold})
+                  {engineerView ? ` (${quorumStatus})` : ""}
+                </>
+              )
             ) : simError ? (
               "Unavailable"
             ) : (
@@ -149,9 +175,14 @@ export const EdgeClickPopover: React.FC = () => {
         type="button"
         className="btn btn-danger"
         style={{ width: "100%", marginTop: 14 }}
-        onClick={() => openFaultModal(selectedEdge.id, selectedEdge.default_fault_type ?? "waterlogging")}
+        onClick={() => {
+          const id = selectedEdge.id;
+          const faultType = selectedEdge.default_fault_type ?? "waterlogging";
+          setSelectedEdge(null);
+          openFaultModal(id, faultType);
+        }}
       >
-        <AlertTriangle size={15} /> Report This Road
+        <AlertTriangle size={15} aria-hidden="true" /> Report This Road
       </button>
     </div>
   );

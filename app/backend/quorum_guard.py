@@ -165,6 +165,7 @@ class FaultRecord:
     display_name: str = ""
     quorum_threshold: int = DEFAULT_QUORUM_THRESHOLD
     _burst_seq: int = 0
+    _seq: int = 0
 
 
 class QuorumGuard:
@@ -177,6 +178,7 @@ class QuorumGuard:
         self._topology_version: dict[str, int] = {}
         self._last_topology: dict[str, tuple[frozenset[int], frozenset[int], bool]] = {}
         self._gate_overridden: dict[str, bool] = {}
+        self._seq: int = 0
 
     def get_topology_version(self, city_id: str) -> int:
         with self._lock:
@@ -302,12 +304,21 @@ class QuorumGuard:
         with self._lock:
             rec = self._faults.get(key)
             if rec is None:
-                city_fault_count = sum(1 for (cid, _) in self._faults if cid == city_id)
-                if city_fault_count >= MAX_TRACKED_FAULTS_PER_CITY:
-                    raise FaultCapacityError(
-                        f"Fault capacity exceeded for city '{city_id}' "
-                        f"(max {MAX_TRACKED_FAULTS_PER_CITY} tracked corridors)"
-                    )
+                city_faults = [
+                    (k, r) for k, r in self._faults.items() if k[0] == city_id
+                ]
+                if len(city_faults) >= MAX_TRACKED_FAULTS_PER_CITY:
+                    unverified = [
+                        (k, r) for k, r in city_faults if len(r.nonces) <= 1
+                    ]
+                    if unverified:
+                        evict_key, _ = min(unverified, key=lambda pair: (pair[1]._seq, pair[0][1]))
+                        del self._faults[evict_key]
+                    else:
+                        raise FaultCapacityError(
+                            f"Fault capacity exceeded for city '{city_id}' "
+                            f"(max {MAX_TRACKED_FAULTS_PER_CITY} tracked corridors)"
+                        )
                 rec = FaultRecord(
                     city_id=city_id,
                     corridor_id=corridor_id,
@@ -343,6 +354,8 @@ class QuorumGuard:
                 if len(rec.notes) > 3:
                     rec.notes = rec.notes[-3:]
             rec.updated_at = now
+            self._seq += 1
+            rec._seq = self._seq
 
             new_version = self._fault_version.get(city_id, 0) + 1
             self._fault_version[city_id] = new_version
@@ -377,7 +390,7 @@ class QuorumGuard:
         with self._lock:
             return self._build_city_snapshot_unlocked(city_id, threshold=threshold)
 
-    def reset_city(self, city_id: str, restore_auto_gate: bool = False) -> dict[str, Any]:
+    def reset_city(self, city_id: str, restore_auto_gate: bool = True) -> dict[str, Any]:
         with self._lock:
             stale_keys = [key for key in self._faults if key[0] == city_id]
             for key in stale_keys:

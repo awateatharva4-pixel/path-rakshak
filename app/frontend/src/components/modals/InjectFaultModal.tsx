@@ -3,7 +3,8 @@ import { Ban, Construction, Moon, TrafficCone, Waves, X, type LucideIcon } from 
 import { ApiHttpError, apiClient } from "../../api/client";
 import { useApp } from "../../state/AppContext";
 import type { FaultCategory } from "../../types/api";
-import { FAULT_LABELS, quorumPlainLabel } from "../../utils/plainLabels";
+import { detectPiiNote } from "../../utils/piiGuard";
+import { cleanPoiName, FAULT_LABELS, quorumPlainLabel } from "../../utils/plainLabels";
 
 const FAULT_BUTTONS: Array<{
   value: FaultCategory;
@@ -15,22 +16,6 @@ const FAULT_BUTTONS: Array<{
   { value: "blocked_stairs", Icon: Ban },
   { value: "lane_cut", Icon: TrafficCone },
 ];
-
-const EMAIL_RE = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i;
-const OBFUSCATED_EMAIL_RE =
-  /\b[a-z0-9._%+-]+\s*(?:@|\bat\b|\(at\))\s*[a-z0-9.-]+\s*(?:\.|\bdot\b|\(dot\))\s*[a-z]{2,}\b/i;
-const PHONE_RE = /(?:\+?\d[\s\-().]*){10,}/;
-
-function detectPii(text: string): string | null {
-  if (!text.trim()) return null;
-  if (EMAIL_RE.test(text) || OBFUSCATED_EMAIL_RE.test(text)) {
-    return "Note blocked: please remove email addresses (0 B personal data policy).";
-  }
-  if (PHONE_RE.test(text)) {
-    return "Note blocked: please remove phone numbers (0 B personal data policy).";
-  }
-  return null;
-}
 
 const FOCUSABLE_SELECTOR =
   'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
@@ -118,15 +103,21 @@ const InjectFaultModalDialog: React.FC = () => {
     };
   }, [closeFaultModal]);
 
+  const corridorIndex = useMemo(
+    () =>
+      (baseMap?.corridors ?? []).map((c) => ({
+        c,
+        nameLower: c.display_name.toLowerCase(),
+        idLower: c.corridor_id.toLowerCase(),
+      })),
+    [baseMap?.corridors]
+  );
+
   const filteredCorridors = useMemo(() => {
     const all = baseMap?.corridors ?? [];
     const q = corridorSearch.trim().toLowerCase();
     const matches = q
-      ? all.filter(
-          (c) =>
-            c.display_name.toLowerCase().includes(q) ||
-            c.corridor_id.toLowerCase().includes(q)
-        )
+      ? corridorIndex.filter((e) => e.nameLower.includes(q) || e.idLower.includes(q)).map((e) => e.c)
       : all;
     const limited = matches.slice(0, 100);
     if (
@@ -137,14 +128,15 @@ const InjectFaultModalDialog: React.FC = () => {
       if (exact) return [exact, ...limited];
     }
     return limited;
-  }, [baseMap?.corridors, corridorSearch, effectiveCorridorId]);
+  }, [baseMap?.corridors, corridorIndex, corridorSearch, effectiveCorridorId]);
 
   const trackedFault = useMemo(
     () => baseMap?.active_faults.find((f) => f.corridor_id === effectiveCorridorId),
     [baseMap?.active_faults, effectiveCorridorId]
   );
 
-  const piiError = detectPii(note);
+  const piiCheck = detectPiiNote(note);
+  const piiError = piiCheck.hasPii ? piiCheck.reason : null;
   const quorumCount = trackedFault?.unique_ephemeral_sessions ?? 0;
   const quorumThreshold = trackedFault?.quorum_threshold ?? 5;
   const isBlocked = trackedFault?.status === "EDGE_BLOCK" || quorumCount >= quorumThreshold;
@@ -152,10 +144,10 @@ const InjectFaultModalDialog: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!effectiveCorridorId) return;
-    const currentPiiError = detectPii(note);
-    if (currentPiiError) {
+    const currentPii = detectPiiNote(note);
+    if (currentPii.hasPii) {
       setStatusTone("error");
-      setStatusMsg(currentPiiError);
+      setStatusMsg(currentPii.reason ?? "Please remove personal contact details.");
       return;
     }
 
@@ -181,27 +173,30 @@ const InjectFaultModalDialog: React.FC = () => {
         setStatusTone("mock");
         setStatusMsg(
           engineerView
-            ? `Offline Mock (${res.data.unique_ephemeral_sessions}/${res.data.quorum_threshold}): ${res.data.status} · 0B PII`
-            : `Saved offline (${res.data.unique_ephemeral_sessions} of ${res.data.quorum_threshold} neighbors): ${plainStatus} · 0 B personal info stored`
+            ? `Offline Mock (${res.data.unique_ephemeral_sessions}/${res.data.quorum_threshold}): ${res.data.status}`
+            : `Saved offline in Practice Mode (${res.data.unique_ephemeral_sessions} of ${res.data.quorum_threshold} neighbors): ${plainStatus}.`
         );
+        if (forceMock) {
+          await refreshMetadata();
+          await runSimulation();
+        }
       } else {
+        setNote("");
         setStatusTone("ok");
         setStatusMsg(
           engineerView
             ? `Submitted (${res.data.unique_ephemeral_sessions}/${res.data.quorum_threshold}): ${res.data.status} · 0B PII`
-            : `Report sent (${res.data.unique_ephemeral_sessions} of ${res.data.quorum_threshold} neighbors): ${plainStatus} · 0 B personal info stored`
+            : `Report sent (${res.data.unique_ephemeral_sessions} of ${res.data.quorum_threshold} neighbors): ${plainStatus}. Nothing personal saved.`
         );
+        await refreshMetadata();
+        await runSimulation();
       }
-      await refreshMetadata();
-      await runSimulation();
     } catch (err) {
       setStatusTone("error");
-      if (err instanceof ApiHttpError) {
+      if (engineerView && err instanceof ApiHttpError) {
         setStatusMsg(`Could not send (HTTP ${err.status}): ${err.detail}`);
-      } else if (err instanceof Error) {
-        setStatusMsg(`Could not send: ${err.message}`);
       } else {
-        setStatusMsg("Could not send report.");
+        setStatusMsg("Couldn't send your report right now. Please try again.");
       }
     } finally {
       setSubmitting(false);
@@ -249,7 +244,7 @@ const InjectFaultModalDialog: React.FC = () => {
           }}
         >
           <div>
-            <span className="badge-simulated">Simulated 5-Neighbor Guard</span>
+            <span className="badge-simulated">Practice Mode · {quorumThreshold}-Person Check</span>
             <h2
               id="inject-fault-title"
               className="serif-title"
@@ -261,7 +256,7 @@ const InjectFaultModalDialog: React.FC = () => {
               id="inject-fault-desc"
               style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}
             >
-              Help neighbors stay safe. Five different people must confirm before a road closes.
+              Help neighbors stay safe. {quorumThreshold} different people must confirm before a road closes.
             </p>
           </div>
           <button
@@ -282,46 +277,36 @@ const InjectFaultModalDialog: React.FC = () => {
             Find Road
             <input
               type="search"
+              className="pr-input"
               value={corridorSearch}
               onChange={(e) => setCorridorSearch(e.target.value)}
               placeholder="Type a street or bridge name..."
-              style={{
-                width: "100%",
-                marginTop: 4,
-                padding: "8px 10px",
-                borderRadius: 8,
-                border: "1px solid var(--border-subtle)",
-                fontSize: 14,
-              }}
+              style={{ marginTop: 4 }}
             />
           </label>
 
           <label style={{ fontSize: 13, fontWeight: 600 }}>
-            Road ({filteredCorridors.length} shown of {baseMap?.corridors.length ?? 0})
+            Road ({filteredCorridors.length} shown of {(baseMap?.corridors.length ?? 0).toLocaleString()})
             <select
+              className="pr-input"
               value={effectiveCorridorId}
               onChange={(e) => setCorridorId(e.target.value)}
-              style={{
-                width: "100%",
-                marginTop: 4,
-                padding: "9px 10px",
-                borderRadius: 8,
-                border: "1px solid var(--border-strong)",
-                fontSize: 14,
-              }}
+              style={{ marginTop: 4 }}
             >
               {filteredCorridors.map((c) => (
                 <option key={c.corridor_id} value={c.corridor_id}>
                   {engineerView
-                    ? `${c.display_name} (${c.corridor_id})`
-                    : c.display_name}
+                    ? `${cleanPoiName(c.display_name)} (${c.corridor_id})`
+                    : cleanPoiName(c.display_name)}
                 </option>
               ))}
               {!filteredCorridors.some(
                 (c) => c.corridor_id === effectiveCorridorId
               ) &&
                 effectiveCorridorId && (
-                  <option value={effectiveCorridorId}>{effectiveCorridorId}</option>
+                  <option value={effectiveCorridorId}>
+                    {engineerView ? effectiveCorridorId : "Selected road"}
+                  </option>
                 )}
             </select>
           </label>
@@ -357,7 +342,7 @@ const InjectFaultModalDialog: React.FC = () => {
               <span style={{ fontSize: 12, fontWeight: 600 }}>
                 {trackedFault
                   ? `${quorumPlainLabel(trackedFault.status)} (${quorumCount} of ${quorumThreshold})`
-                  : "0 of 5 neighbors confirmed yet"}
+                  : `0 of ${quorumThreshold} neighbors confirmed yet`}
               </span>
             </div>
             {engineerView && trackedFault && (
@@ -372,9 +357,11 @@ const InjectFaultModalDialog: React.FC = () => {
               What happened here?
             </div>
             <div
+              role="group"
+              aria-label="Issue type"
               style={{
                 display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(125px, 1fr))",
+                gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))",
                 gap: 8,
               }}
             >
@@ -410,20 +397,22 @@ const InjectFaultModalDialog: React.FC = () => {
           </div>
 
           <label style={{ fontSize: 13, fontWeight: 600 }}>
-            Short note (optional — no phone numbers or emails)
+            <span style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span>Short note (optional — no emails or phone numbers)</span>
+              <span style={{ fontSize: 12, color: "var(--text-muted)", fontWeight: 500 }}>
+                {note.length}/80
+              </span>
+            </span>
             <input
               type="text"
+              className="pr-input"
               maxLength={80}
               value={note}
               onChange={(e) => setNote(e.target.value)}
               placeholder="e.g. Knee-deep water near underpass"
               style={{
-                width: "100%",
                 marginTop: 4,
-                padding: "8px 10px",
-                borderRadius: 8,
-                border: `1px solid ${piiError ? "var(--accent-danger)" : "var(--border-strong)"}`,
-                fontSize: 14,
+                borderColor: piiError ? "var(--accent-danger)" : undefined,
               }}
             />
           </label>
@@ -444,7 +433,7 @@ const InjectFaultModalDialog: React.FC = () => {
                 marginBottom: 6,
               }}
             >
-              Demo shortcut (for judges)
+              Quick demo option
             </div>
             <label
               style={{
@@ -463,8 +452,8 @@ const InjectFaultModalDialog: React.FC = () => {
                 onChange={(e) => setBurst5(e.target.checked)}
               />
               <span>
-                Demo: pretend 5 neighbors confirmed
-                {engineerView ? " (5 unique nonces → EDGE_BLOCK)" : ""}
+                Practice test: pretend {quorumThreshold} people reported
+                {engineerView ? " (5 nonces → EDGE_BLOCK)" : ""}
               </span>
             </label>
           </div>

@@ -26,13 +26,28 @@ import {
   MOCK_CITIES,
   MOCK_HEALTH,
 } from "./mockData";
+import { detectPiiNote } from "../utils/piiGuard";
 
 export const DEFAULT_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? "")
   .trim()
   .replace(/\/+$/, "");
 
 export function normalizeBaseUrl(baseUrl?: string): string {
-  return (baseUrl ?? DEFAULT_BASE_URL).trim().replace(/\/+$/, "");
+  const raw = (baseUrl ?? DEFAULT_BASE_URL).trim().replace(/\/+$/, "");
+  if (!raw) return "";
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === "https:") return parsed.origin + parsed.pathname.replace(/\/+$/, "");
+    if (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
+    ) {
+      return parsed.origin + parsed.pathname.replace(/\/+$/, "");
+    }
+    return "";
+  } catch {
+    return "";
+  }
 }
 
 export class ApiHttpError extends Error {
@@ -320,6 +335,10 @@ function hydrateSparseSimulation(
   const key = benchmarkCacheKey(cleanBase, cityId);
   const incomingRows = Array.isArray(data.benchmark_rows) ? data.benchmark_rows : [];
   if (incomingRows.length > 0) {
+    if (!benchmarkRowsCache.has(key) && benchmarkRowsCache.size >= 4) {
+      const firstKey = benchmarkRowsCache.keys().next().value;
+      if (firstKey !== undefined) benchmarkRowsCache.delete(firstKey);
+    }
     benchmarkRowsCache.set(key, incomingRows);
   }
   const cachedRows = benchmarkRowsCache.get(key);
@@ -346,31 +365,7 @@ function hydrateSparseSimulation(
 // Stateful offline mock fault store (aligned 1:1 with app/backend/quorum_guard.py)
 // ---------------------------------------------------------------------------
 
-const DOT_TOKEN = String.raw`(?:\[dot\]|\(dot\)|\{dot\}|\.)`;
-const AT_TOKEN = String.raw`(?:\[at\]|\(at\)|\{at\})`;
-const TLD_LIST = String.raw`(?:com|org|net|in|edu|gov|io|co|ai|tech)`;
-const KNOWN_MAIL_DOMAINS = String.raw`(?:gmail|yahoo|outlook|hotmail|proton|protonmail|icloud|rediffmail|live|msn|ymail|gmx|aol|zoho)`;
-const DIGIT_WORD = String.raw`(?:zero|one|two|three|four|five|six|seven|eight|nine|oh)`;
-
 const MOCK_FORMAT_CHARS_RE = /\p{Cf}/gu;
-const MOCK_EMAIL_RE = /[\w.+-]+\s*@\s*[\w-]+(?:\s*\.\s*[\w-]+)+/i;
-const MOCK_OBFUSCATED_EMAIL_RE = new RegExp(
-  String.raw`\b[\w.+-]+(?:\s*${DOT_TOKEN}\s*[\w-]+)*\s*${AT_TOKEN}\s*[\w-]+(?:\s*${DOT_TOKEN}\s*[\w-]+)+\b`,
-  "i"
-);
-const MOCK_BARE_EMAIL_DOTTED_RE = new RegExp(
-  String.raw`\b[\w.+-]+\s*${DOT_TOKEN}\s*[\w.+-]+\s+at\s+[\w-]+(?:\s*${DOT_TOKEN}\s*${TLD_LIST})\b`,
-  "i"
-);
-const MOCK_BARE_EMAIL_DOMAIN_RE = new RegExp(
-  String.raw`\b[\w.+-]+\s+at\s+${KNOWN_MAIL_DOMAINS}\s*${DOT_TOKEN}\s*${TLD_LIST}\b`,
-  "i"
-);
-const MOCK_PHONE_CANDIDATE_RE = /(?:\+?[\d(][\d\s()./_,:+-]{7,}\d)/g;
-const MOCK_SPELLED_PHONE_RE = new RegExp(
-  String.raw`\b${DIGIT_WORD}(?:[\s,./_-]+${DIGIT_WORD}){6,}\b`,
-  "i"
-);
 
 function replaceControlChars(input: string): string {
   let out = "";
@@ -387,24 +382,12 @@ function scrubOrRejectMockPii(note: string | null | undefined): string | null {
   const compact = normalized.replace(MOCK_FORMAT_CHARS_RE, "");
   if (!replaceControlChars(compact).trim()) return null;
 
-  if (
-    MOCK_EMAIL_RE.test(compact) ||
-    MOCK_OBFUSCATED_EMAIL_RE.test(compact) ||
-    MOCK_BARE_EMAIL_DOTTED_RE.test(compact) ||
-    MOCK_BARE_EMAIL_DOMAIN_RE.test(compact)
-  ) {
-    throw new ApiHttpError(400, "PII rejected: email address detected in note");
-  }
-
-  for (const match of compact.matchAll(MOCK_PHONE_CANDIDATE_RE)) {
-    const digitCount = (match[0].match(/\d/g) ?? []).length;
-    if (digitCount >= 10) {
-      throw new ApiHttpError(400, "PII rejected: phone number detected in note");
-    }
-  }
-
-  if (MOCK_SPELLED_PHONE_RE.test(compact)) {
-    throw new ApiHttpError(400, "PII rejected: spelled-out phone number detected in note");
+  const piiCheck = detectPiiNote(compact);
+  if (piiCheck.hasPii) {
+    throw new ApiHttpError(
+      400,
+      piiCheck.reason ?? "PII rejected: personal contact info detected in note"
+    );
   }
 
   const cleaned = replaceControlChars(compact).replace(/\s+/g, " ").trim().slice(0, 80).trimEnd();
@@ -490,15 +473,20 @@ function buildMockSummary(store: MockCityFaultStore, faults: FaultCardItem[]): F
 function applyMockReportFault(req: ReportFaultRequest): ReportFaultResponse {
   // Match backend quorum_guard.py: reject PII with HTTP 400 before mutating state
   const cleanedNote = scrubOrRejectMockPii(req.note);
-  const cityId = req.city_id ?? "synthetic_pilot";
+  const cityId = (req.city_id ?? "bengaluru") as CityId;
   const store = getOrCreateMockStore(cityId);
   const requestedThreshold = req.quorum_threshold ?? 5;
   const burst = Math.max(1, req.session_burst ?? 1);
   const existing = store.entries.get(req.corridor_id);
+  const displayName =
+    existing?.display_name ??
+    getMockBaseMap(cityId).corridors.find((c) => c.corridor_id === req.corridor_id)
+      ?.display_name ??
+    req.corridor_id;
 
   const entry: MockFaultEntry = existing ?? {
     corridor_id: req.corridor_id,
-    display_name: req.corridor_id,
+    display_name: displayName,
     category: req.category,
     nonces: new Set<string>(),
     raw_confirmations: 0,
@@ -574,7 +562,7 @@ function buildMockBaseMapWithStore(cityId: CityId): BaseMapResponse {
 }
 
 function buildMockSimWithStore(req: SimulateRequest): SimulateResponse {
-  const cityId = (req.city_id ?? "synthetic_pilot") as CityId;
+  const cityId = (req.city_id ?? "bengaluru") as CityId;
   const store = getOrCreateMockStore(cityId);
   return getMockSimulation(req, serializeMockFaults(store), store.faultVersion, store.gateOverridden);
 }
@@ -615,7 +603,7 @@ export const apiClient = {
     forceMock = false
   ): Promise<{ data: CitiesResponse; isMock: boolean }> {
     if (forceMock) {
-      return { data: { default_city: "synthetic_pilot", cities: MOCK_CITIES }, isMock: true };
+      return { data: { default_city: "bengaluru", cities: MOCK_CITIES }, isMock: true };
     }
     const cleanBase = normalizeBaseUrl(baseUrl);
     const existing = citiesInFlight.get(cleanBase);
@@ -632,7 +620,7 @@ export const apiClient = {
         return { data, isMock: false };
       } catch (err) {
         logFallbackWarning("/api/cities", err, "mock data");
-        return { data: { default_city: "synthetic_pilot", cities: MOCK_CITIES }, isMock: true };
+        return { data: { default_city: "bengaluru", cities: MOCK_CITIES }, isMock: true };
       } finally {
         citiesInFlight.delete(cleanBase);
       }
@@ -715,9 +703,17 @@ export const apiClient = {
         };
       }
 
-      const geoUrl = metaRes.data.geojson_url.startsWith("http")
-        ? metaRes.data.geojson_url
-        : `${cleanBase}${metaRes.data.geojson_url}`;
+      const rawGeoUrl = metaRes.data.geojson_url;
+      let geoUrl = `${cleanBase}${rawGeoUrl.startsWith("/") ? rawGeoUrl : `/${rawGeoUrl}`}`;
+      if (rawGeoUrl.startsWith("http")) {
+        try {
+          const parsed = new URL(rawGeoUrl);
+          const expectedOrigin = cleanBase ? new URL(cleanBase).origin : window.location.origin;
+          if (parsed.origin === expectedOrigin) geoUrl = parsed.toString();
+        } catch {
+          geoUrl = `${cleanBase}/api/base-map/geojson?city_id=${encodeURIComponent(cityId)}`;
+        }
+      }
 
       let geoPromise = geoJsonInFlight.get(key);
       if (!geoPromise) {
@@ -764,7 +760,7 @@ export const apiClient = {
     signal?: AbortSignal,
     options?: { sparse?: boolean }
   ): Promise<{ data: SimulateResponse; isMock: boolean }> {
-    const cityId = req.city_id ?? "synthetic_pilot";
+    const cityId = (req.city_id ?? "bengaluru") as CityId;
     if (forceMock) return { data: buildMockSimWithStore(req), isMock: true };
     const cleanBase = normalizeBaseUrl(baseUrl);
     const sparse = options?.sparse ?? true;
@@ -810,24 +806,19 @@ export const apiClient = {
       return { rows: cached, isMock: false };
     }
     try {
-      const raw = await fetchWithTimeout<SimulateResponse>(
-        `${cleanBase}/api/simulate?sparse=0`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            city_id: cityId,
-            mode: "combined",
-            gtfs_mode: "full_gtfs",
-            severity_pct: 44.8,
-            compare_naive_gps: false,
-          }),
-        },
-        30000,
+      const res = await fetchWithTimeout<{ city_id: string; benchmark_rows: BenchmarkRow[] }>(
+        `${cleanBase}/api/benchmarks?city_id=${encodeURIComponent(cityId)}`,
+        { method: "GET" },
+        20000,
         signal
       );
       hasConnectedLiveBases.add(cleanBase);
-      const rows = Array.isArray(raw.benchmark_rows) ? raw.benchmark_rows : [];
+      const rows = Array.isArray(res.benchmark_rows) ? res.benchmark_rows : [];
       if (rows.length > 0) {
+        if (benchmarkRowsCache.size >= 4) {
+          const firstKey = benchmarkRowsCache.keys().next().value;
+          if (firstKey !== undefined) benchmarkRowsCache.delete(firstKey);
+        }
         benchmarkRowsCache.set(key, rows);
       }
       return { rows, isMock: false };
@@ -877,7 +868,7 @@ export const apiClient = {
     cityId: CityId,
     baseUrl = DEFAULT_BASE_URL,
     forceMock = false,
-    restoreAutoGate = false
+    restoreAutoGate = true
   ): Promise<{ data: ResetFaultsResponse; isMock: boolean }> {
     if (forceMock) {
       return { data: applyMockResetFaults(cityId, restoreAutoGate), isMock: true };

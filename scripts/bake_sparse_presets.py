@@ -76,7 +76,6 @@ def main() -> int:
                         resp.raise_for_status()
                         data = resp.json()
                         data["source"] = "preset_cache"
-                        data["solve_latency_ms"] = 0.0
                         data["fault_version"] = 0
                         if isinstance(data.get("scenario"), dict):
                             data["scenario"]["fault_version"] = 0

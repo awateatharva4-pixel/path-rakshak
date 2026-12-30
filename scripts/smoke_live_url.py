@@ -7,6 +7,7 @@ import json
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any
 
@@ -30,6 +31,8 @@ def _http_request(
     if headers:
         req_headers.update(headers)
 
+    if urllib.parse.urlsplit(url).scheme.lower() not in {"http", "https"}:
+        raise ValueError(f"Unsupported URL scheme (expected http:// or https://): {url}")
     req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
     t0 = time.perf_counter()
     try:
@@ -131,7 +134,15 @@ def run_smoke(base_url: str, timeout: float = 60.0) -> list[dict[str, Any]]:
         corridors = payload.get("corridors") or []
         if corridors:
             sample_corridor_id = str(corridors[0]["corridor_id"])
-        ok_200 = st == 200 and payload.get("city_id") == "bengaluru" and bool(etag)
+        ok_200 = (
+            st == 200
+            and was_gz
+            and payload.get("city_id") == "bengaluru"
+            and bool(etag)
+            and bool(corridors)
+            and bool(payload.get("wards"))
+            and bool(payload.get("pois"))
+        )
         check(
             "GET /api/base-map (gz+ETag)",
             ok_200,
@@ -170,9 +181,11 @@ def run_smoke(base_url: str, timeout: float = 60.0) -> list[dict[str, Any]]:
         payload = json.loads(decoded.decode("utf-8"))
         ok_sim = (
             st == 200
+            and was_gz
             and len(raw) < SPARSE_MAX_WIRE_BYTES
             and payload.get("pii_stored_bytes") == 0
             and not payload.get("benchmark_rows")
+            and len(payload.get("corridor_states") or {}) > 0
         )
         check(
             "POST /api/simulate?sparse=1",
@@ -193,13 +206,16 @@ def run_smoke(base_url: str, timeout: float = 60.0) -> list[dict[str, Any]]:
             "ephemeral_nonce": "smoke_pii_check",
             "note": "contact smoke.test@example.com urgently",
         }
-        st, _, _, ms = _http_request(
+        st, hdrs, raw, ms = _http_request(
             f"{base}/api/report-fault",
             method="POST",
             json_body=pii_body,
             timeout=timeout,
         )
-        check("POST /api/report-fault (PII 400)", st == 400, f"status={st} ({ms}ms)")
+        decoded_err, _ = _decode_single_pass_gzip(hdrs, raw)
+        err_text = decoded_err.decode("utf-8", errors="replace").lower()
+        ok_pii = st == 400 and "pii" in err_text
+        check("POST /api/report-fault (PII 400)", ok_pii, f"status={st} pii_msg={'pii' in err_text} ({ms}ms)")
     except Exception as exc:
         check("POST /api/report-fault (PII 400)", False, f"error: {exc}")
 

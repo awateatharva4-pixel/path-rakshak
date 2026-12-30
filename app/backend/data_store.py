@@ -682,8 +682,11 @@ class CityStoreManager:
         self._default_city = default_city
         self._entries = entries
         self._entries_by_id = {entry["city_id"]: entry for entry in entries}
+        self._entries_snapshot: tuple[dict[str, Any], ...] = tuple(dict(entry) for entry in entries)
         self._active_ctx: Optional[CityContext] = None
         self._health_snapshot: Optional[ActiveCityHealthSnapshot] = None
+        self._is_loading: bool = False
+        self._has_loaded_once: bool = False
 
     @staticmethod
     def _make_health_snapshot(ctx: CityContext) -> ActiveCityHealthSnapshot:
@@ -702,6 +705,37 @@ class CityStoreManager:
     def get_health_snapshot(self) -> Optional[ActiveCityHealthSnapshot]:
         """Return the latest atomic active-city health snapshot without acquiring _lock."""
         return self._health_snapshot
+
+    def is_loading(self) -> bool:
+        """Return whether a city load/switch is currently in progress without acquiring _lock."""
+        return self._is_loading
+
+    def has_loaded_once(self) -> bool:
+        """Return whether at least one city has ever finished loading without acquiring _lock."""
+        return self._has_loaded_once
+
+    def list_cities_snapshot(self) -> tuple[dict[str, Any], ...]:
+        """Return an immutable snapshot copy of manifest city entries without acquiring _lock."""
+        snap = self._entries_snapshot
+        return tuple(dict(entry) for entry in snap)
+
+    def ensure_default_city_loaded(self) -> None:
+        """Cold-start load default_city only if no city is active and none has ever been loaded."""
+        with self._lock:
+            if self._active_ctx is not None or self._has_loaded_once:
+                return
+            entry = self._entries_by_id.get(self._default_city)
+            if entry is None or not entry.get("available"):
+                return
+            self._is_loading = True
+            try:
+                ctx = load_city_context(self._default_city, entry, base_dir=self._data_dir)
+                self._active_ctx = ctx
+                self._health_snapshot = self._make_health_snapshot(ctx)
+                self._entries_snapshot = tuple(dict(item) for item in self._entries)
+                self._has_loaded_once = True
+            finally:
+                self._is_loading = False
 
     @property
     def default_city(self) -> str:
@@ -730,15 +764,22 @@ class CityStoreManager:
                 if not entry.get("available"):
                     raise FileNotFoundError(f"City '{target}' artifacts are not available on disk")
                 # Enforce at most 1 active CityContext in RAM.
-                if self._active_ctx is not None:
-                    evicted_city_id = self._active_ctx.city_id
-                    self._active_ctx = None
-                    self._health_snapshot = None
-                    did_evict = True
-                ctx = load_city_context(target, entry, base_dir=self._data_dir)
-                self._active_ctx = ctx
-                self._health_snapshot = self._make_health_snapshot(ctx)
-                return ctx
+                self._is_loading = True
+                try:
+                    if self._active_ctx is not None:
+                        evicted_city_id = self._active_ctx.city_id
+                        self._active_ctx = None
+                        self._health_snapshot = None
+                        self._entries_snapshot = tuple(dict(item) for item in self._entries)
+                        did_evict = True
+                    ctx = load_city_context(target, entry, base_dir=self._data_dir)
+                    self._active_ctx = ctx
+                    self._health_snapshot = self._make_health_snapshot(ctx)
+                    self._entries_snapshot = tuple(dict(item) for item in self._entries)
+                    self._has_loaded_once = True
+                    return ctx
+                finally:
+                    self._is_loading = False
         finally:
             # Fire eviction hook and GC outside _lock so external cache locks never deadlock or stall,
             # including when load_city_context raises after clearing _active_ctx.

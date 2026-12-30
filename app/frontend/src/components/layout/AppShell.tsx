@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
-  Activity,
   AlertTriangle,
   BarChart3,
   Building2,
+  CheckCircle2,
+  Clock,
   Home,
   Map as MapIcon,
   MoreHorizontal,
@@ -14,17 +15,23 @@ import {
   ShieldCheck,
   Siren,
   SlidersHorizontal,
+  WifiOff,
 } from "lucide-react";
 import { useApp } from "../../state/AppContext";
-import type { CityId } from "../../types/api";
-import { cityPlainName } from "../../utils/plainLabels";
 import { InjectFaultModal } from "../modals/InjectFaultModal";
+
+const PAGE_TITLES: Record<string, string> = {
+  "/": "Path Rakshak — Safe Routes for Every Neighborhood",
+  "/console": "Live Map — Path Rakshak",
+  "/reports": "Community Reports — Path Rakshak",
+  "/safety": "Night Safety — Path Rakshak",
+  "/planner": "Repairs & Hospitals — Path Rakshak",
+  "/benchmarks": "Proof & Speed — Path Rakshak",
+  "/settings": "Settings — Path Rakshak",
+};
 
 export const AppShell: React.FC = () => {
   const {
-    cityId,
-    setCityId,
-    cities,
     forceMock,
     isOfflineMock,
     health,
@@ -36,10 +43,13 @@ export const AppShell: React.FC = () => {
     baseMap,
     openFaultModal,
     refreshAll,
-    runSimulation,
   } = useApp();
   const navigate = useNavigate();
   const location = useLocation();
+
+  useEffect(() => {
+    document.title = PAGE_TITLES[location.pathname] ?? "Path Rakshak — Safe Routes for Every Neighborhood";
+  }, [location.pathname]);
 
   const currentRouteKey = `${location.pathname}${location.search}`;
   const [moreOpenForRoute, setMoreOpenForRoute] = useState<string | null>(null);
@@ -65,6 +75,7 @@ export const AppShell: React.FC = () => {
   useEffect(() => {
     if (!moreOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === "Escape") {
         setMoreOpenForRoute(null);
         moreTriggerRef.current?.focus();
@@ -86,26 +97,26 @@ export const AppShell: React.FC = () => {
   }, [moreOpen]);
 
   const activeFaultCount = baseMap?.active_faults.length ?? 0;
-  const availableCities = cities.filter((c) => c.available);
 
   const statusLabel = !health
     ? "Connecting…"
     : forceMock
       ? engineerView
-        ? "forceMock=true · local snapshot"
+        ? "forceMock=true · offline"
         : "Practice Mode"
       : isOfflineMock
         ? engineerView
-          ? "API unreachable · bundled snapshot"
-          : "Saved Offline Map"
+          ? "API unreachable · offline"
+          : "Offline Map"
         : engineerView
-          ? `FastAPI online · ${health.rss_mb} MB RSS`
+          ? `Online · ${health.rss_mb} MB`
           : "Live";
 
-  const statusDotColor = !health
+  const StatusIcon = !health ? Clock : forceMock || isOfflineMock ? WifiOff : CheckCircle2;
+  const statusIconColor = !health
     ? "var(--text-muted)"
     : forceMock || isOfflineMock
-      ? "var(--accent-amber)"
+      ? "var(--accent-terracotta-text, #8f4e1f)"
       : "var(--accent-sage)";
 
   const moreRouteActive =
@@ -124,23 +135,9 @@ export const AppShell: React.FC = () => {
             <span className="serif-title">Path Rakshak</span>
           </NavLink>
 
-          <select
-            aria-label="Active city dataset"
-            value={cityId}
-            onChange={(e) => setCityId(e.target.value as CityId)}
-            className="pill topbar-city-select"
-            style={{ cursor: "pointer", padding: "5px 10px", minHeight: 36, fontSize: 12 }}
-          >
-            {availableCities.length === 0 ? (
-              <option value={cityId}>{cityPlainName(cityId, baseMap?.display_name)}</option>
-            ) : (
-              availableCities.map((c) => (
-                <option key={c.city_id} value={c.city_id}>
-                  {cityPlainName(c.city_id, c.display_name)}
-                </option>
-              ))
-            )}
-          </select>
+          <span className="pill topbar-city-badge" aria-label="Active city: Bengaluru">
+            Bengaluru
+          </span>
 
           <span
             className="pill topbar-hide-mobile"
@@ -151,20 +148,11 @@ export const AppShell: React.FC = () => {
               minHeight: 30,
               padding: "3px 9px",
               fontSize: 12,
+              gap: 5,
               background: engineerView ? "var(--bg-muted)" : "transparent",
             }}
           >
-            <span
-              aria-hidden="true"
-              style={{
-                width: 7,
-                height: 7,
-                borderRadius: "999px",
-                background: statusDotColor,
-                display: "inline-block",
-                flexShrink: 0,
-              }}
-            />
+            <StatusIcon size={13} color={statusIconColor} aria-hidden="true" />
             <span>{statusLabel}</span>
           </span>
         </div>
@@ -191,8 +179,8 @@ export const AppShell: React.FC = () => {
           ) : (
             <span
               className="topbar-privacy-badge topbar-hide-mobile"
-              title="Zero sign-in, zero tracking, 0B PII stored"
-              aria-label="Private: Zero sign-in, zero tracking, 0B PII stored"
+              title="No sign-in, no tracking, nothing personal saved"
+              aria-label="Private: No sign-in, no tracking, nothing personal saved"
             >
               <ShieldCheck size={13} color="var(--accent-sage)" aria-hidden="true" />
             </span>
@@ -202,12 +190,12 @@ export const AppShell: React.FC = () => {
             type="button"
             onClick={() => setEngineerView(!engineerView)}
             aria-pressed={engineerView}
-            aria-label={engineerView ? "Switch to Human View" : "Switch to Engineer View"}
-            title={engineerView ? "Engineer View ON — click for Human View" : "Engineer View"}
+            aria-label={engineerView ? "Switch to everyday view" : "Switch to Engineer View"}
+            title={engineerView ? "Engineer View ON" : "Engineer View"}
             className={`topbar-dev-btn topbar-hide-mobile ${engineerView ? "is-active" : ""}`}
           >
             <SlidersHorizontal size={12} aria-hidden="true" />
-            <span>Dev</span>
+            <span>Tech</span>
           </button>
 
           <button
@@ -217,7 +205,7 @@ export const AppShell: React.FC = () => {
             aria-label="Nearest Hospital"
           >
             <Siren size={14} color="var(--accent-danger)" aria-hidden="true" />
-            {isMobile ? "ER" : "Nearest Hospital"}
+            {isMobile ? "Hospital" : "Nearest Hospital"}
           </button>
 
           <button
@@ -244,13 +232,7 @@ export const AppShell: React.FC = () => {
               type="button"
               className="btn"
               style={{ minHeight: 36, padding: "5px 12px", fontSize: 13 }}
-              onClick={() => {
-                if (isOfflineMock) {
-                  void refreshAll();
-                } else {
-                  void runSimulation();
-                }
-              }}
+              onClick={() => void refreshAll()}
             >
               Retry Live Server
             </button>
@@ -292,7 +274,7 @@ export const AppShell: React.FC = () => {
               className="pill"
               style={{
                 padding: "1px 7px",
-                fontSize: 11,
+                fontSize: 12,
                 background: policePing ? "var(--accent-sage-soft)" : "transparent",
                 color: policePing ? "var(--accent-sage)" : "var(--text-muted)",
               }}
@@ -317,7 +299,6 @@ export const AppShell: React.FC = () => {
             <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <BarChart3 size={15} aria-hidden="true" /> Proof
             </span>
-            <Activity size={13} aria-hidden="true" />
           </NavLink>
 
           <div className="nav-spacer" />
@@ -373,7 +354,6 @@ export const AppShell: React.FC = () => {
           className={`mobile-nav-item ${moreOpen || moreRouteActive ? "active" : ""}`}
           onClick={() => setMoreOpenForRoute(moreOpen ? null : currentRouteKey)}
           aria-expanded={moreOpen}
-          aria-haspopup="menu"
           aria-controls="mobile-more-popover"
         >
           <MoreHorizontal size={17} aria-hidden="true" />
@@ -385,13 +365,13 @@ export const AppShell: React.FC = () => {
         <div
           id="mobile-more-popover"
           ref={morePopoverRef}
-          role="menu"
+          role="region"
           aria-label="More pages and options"
           className="mobile-more-popover frosted-panel"
         >
           <NavLink
             to="/benchmarks"
-            role="menuitem"
+            onClick={() => setMoreOpenForRoute(null)}
             className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
           >
             <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -400,7 +380,7 @@ export const AppShell: React.FC = () => {
           </NavLink>
           <NavLink
             to="/settings"
-            role="menuitem"
+            onClick={() => setMoreOpenForRoute(null)}
             className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
           >
             <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -410,7 +390,7 @@ export const AppShell: React.FC = () => {
           <NavLink
             to="/"
             end
-            role="menuitem"
+            onClick={() => setMoreOpenForRoute(null)}
             className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
           >
             <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -419,8 +399,7 @@ export const AppShell: React.FC = () => {
           </NavLink>
           <button
             type="button"
-            role="menuitemcheckbox"
-            aria-checked={engineerView}
+            aria-pressed={engineerView}
             className="nav-item"
             style={{
               width: "100%",
