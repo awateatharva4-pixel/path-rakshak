@@ -1344,9 +1344,15 @@ export const MapCanvas: React.FC = () => {
   const activeRepairName = activeRepair?.display_name ?? previewRepairId;
 
   const loadingCityLabel = cityShortLabel(cityId);
-  const rawBreadcrumb = (simulation?.route_breadcrumb ?? ["Start", "Bus Stop", "Hospital"]).join(
-    " → "
-  );
+  // Deduplicate consecutive road names & fix known OSM spelling typo ("Lazer Road" -> "Lazar Road")
+  const cleanedSteps = (simulation?.route_breadcrumb ?? ["Start", "Bus Stop", "Hospital"])
+    .map((s) => s.replace(/\bLazer Road\b/gi, "Lazar Road").trim())
+    .filter((s, idx, arr) => s.length > 0 && (idx === 0 || s.toLowerCase() !== arr[idx - 1].toLowerCase()));
+  const rawBreadcrumb = cleanedSteps.join(" → ");
+  const compactBreadcrumb =
+    cleanedSteps.length > 3
+      ? `${cleanedSteps[0]} → ${cleanedSteps[cleanedSteps.length - 1]} (${cleanedSteps.length} roads)`
+      : rawBreadcrumb;
   const originWardMeta = baseMap?.wards.find((w) => w.ward_id === originWard);
   const originPlain = originWardMeta ? cleanWardName(originWardMeta.ward_name) : originWard;
   const destPoiMeta = destinationId
@@ -1356,8 +1362,8 @@ export const MapCanvas: React.FC = () => {
   const plainRoutePill =
     queryKind === "nearest_er"
       ? !simulation
-        ? `Nearest Hospital · ${simError ? "Unavailable" : "Loading…"}`
-        : `Nearest Hospital · ${erHospitalLabel} · ${erEtaText}`
+        ? `This Trip · ${simError ? "Unavailable" : "Loading…"}`
+        : `This Trip · ${erHospitalLabel} · ${erEtaText}`
       : queryKind === "custom_od"
         ? `My Trip: ${originPlain} → ${destPlain}`
         : `Best Safe Route Across City · ${loadingCityLabel} · ${Math.round(severityPct)}% Flood`;
@@ -1373,8 +1379,8 @@ export const MapCanvas: React.FC = () => {
       {/* Non-overlapping top bar for Breadcrumb, Status/Error Pills, Repair Banner & Hint */}
       <div className="console-top-bar">
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0, maxWidth: "100%" }}>
-          <div className="console-breadcrumb frosted-pill" title={engineerView ? undefined : rawBreadcrumb}>
-            {engineerView ? rawBreadcrumb : plainRoutePill}
+          <div className="console-breadcrumb frosted-pill" title={rawBreadcrumb}>
+            {engineerView ? compactBreadcrumb : plainRoutePill}
           </div>
 
           {(loadingMap || loadingSim) && (
@@ -1757,7 +1763,7 @@ export const MapCanvas: React.FC = () => {
             }}
           >
             <span>
-              ER: {erEtaCompact}
+              This Trip: {erEtaCompact}
               {topRoi ? ` · #1 Fix: ${formatSignedPp(topRoi.delta_access_pp)}%` : ""}
             </span>
             {opsOpen ? <ChevronDown size={14} /> : <ChevronUp size={14} />}

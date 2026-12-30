@@ -200,18 +200,6 @@ export const AppShell: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => setEngineerView(!engineerView)}
-            aria-pressed={engineerView}
-            aria-label={engineerView ? "Switch to Human View" : "Switch to Engineer View"}
-            title={engineerView ? "Engineer View ON — click for Human View" : "Engineer View"}
-            className={`topbar-dev-btn topbar-hide-mobile ${engineerView ? "is-active" : ""}`}
-          >
-            <SlidersHorizontal size={12} aria-hidden="true" />
-            <span>Dev</span>
-          </button>
-
-          <button
-            type="button"
             className="btn"
             onClick={() => navigate("/console?sos=1")}
             aria-label="Nearest Hospital"
@@ -321,6 +309,29 @@ export const AppShell: React.FC = () => {
           </NavLink>
 
           <div className="nav-spacer" />
+
+          <button
+            type="button"
+            onClick={() => setEngineerView(!engineerView)}
+            aria-pressed={engineerView}
+            aria-label={engineerView ? "Switch to Human View" : "Switch to Judge / Dev View"}
+            title={engineerView ? "Dev Mode ON — click for clean view" : "Judge / Dev Proof Mode"}
+            className="nav-item"
+            style={{
+              width: "100%",
+              border: "none",
+              background: engineerView ? "var(--accent-sage-soft)" : "transparent",
+              color: engineerView ? "var(--accent-sage)" : "var(--text-muted)",
+              cursor: "pointer",
+              fontFamily: "inherit",
+              fontSize: 12.5,
+            }}
+          >
+            <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <SlidersHorizontal size={14} aria-hidden="true" /> Dev Mode
+            </span>
+            <span style={{ fontSize: 11, fontWeight: 700 }}>{engineerView ? "ON" : "OFF"}</span>
+          </button>
 
           <NavLink
             to="/settings"

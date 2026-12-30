@@ -788,7 +788,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
             </div>
           </div>
           <div className="glass-tile" style={{ padding: "7px 9px" }}>
-            <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>ER Time</div>
+            <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>City Avg ER</div>
             <div className="tabular" style={{ fontSize: 16, fontWeight: 700, lineHeight: 1.2 }}>
               {kpis ? `${kpis.effective_er_min.toFixed(1)}m` : "--"}
             </div>
@@ -827,7 +827,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
           </div>
           <div className="glass-tile" style={{ padding: "7px 9px" }}>
             <div style={{ fontSize: 11.5, color: "var(--text-secondary)", fontWeight: 600, lineHeight: 1.2 }}>
-              Hospital trip
+              City Avg ER
             </div>
             <div className="tabular" style={{ fontSize: 16, fontWeight: 700, marginTop: 2, lineHeight: 1.2 }}>
               {kpis ? `${Math.round(kpis.effective_er_min)} min` : "--"}
@@ -900,11 +900,21 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
           : simError
             ? "Couldn't update routes"
             : kpis
-              ? `${reachedWards ?? "—"} of ${totalWards ?? "—"} neighborhoods connected · ${Math.round(kpis.effective_er_min)} min hospital trip`
+              ? `${reachedWards ?? "—"} of ${totalWards ?? "—"} neighborhoods connected · City Avg ER ${Math.round(kpis.effective_er_min)} min`
               : "Ready"}
       </div>
 
-      <div style={{ marginTop: "auto", paddingTop: 2, flexShrink: 0 }}>
+      <div
+        style={{
+          position: "sticky",
+          bottom: -10,
+          marginTop: "auto",
+          padding: "8px 0 4px",
+          background: "linear-gradient(to top, rgba(252,251,248,0.98) 72%, rgba(252,251,248,0))",
+          flexShrink: 0,
+          zIndex: 5,
+        }}
+      >
         <button
           type="button"
           className="btn btn-ink"
