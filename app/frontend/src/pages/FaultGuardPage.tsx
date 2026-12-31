@@ -73,6 +73,7 @@ export const FaultGuardPage: React.FC = () => {
   } = useApp();
 
   const navigate = useNavigate();
+
   const [selectedCorridorId, setSelectedCorridorId] = useState<string>("");
   const [spamLog, setSpamLog] = useState<string>("");
   const [errorMsg, setErrorMsg] = useState<string>("");

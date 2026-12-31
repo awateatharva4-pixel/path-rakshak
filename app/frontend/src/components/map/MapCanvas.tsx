@@ -5,6 +5,12 @@ import { ChevronDown, ChevronUp, Layers, Navigation, Route, Wrench, X } from "lu
 import { splitBaseGeoJson } from "../../api/client";
 import { useApp } from "../../state/AppContext";
 import { resolveActiveRouteView } from "../../utils/activeRoute";
+import {
+  computeCorridorBounds,
+  computeRouteAlerts,
+  indexCorridorLines,
+  type CorridorLineIndex,
+} from "../../utils/routeAlerts";
 import type {
   BaseMapResponse,
   GeoJsonCorridorProps,
@@ -20,7 +26,6 @@ import {
 } from "../../utils/plainLabels";
 import { EdgeClickPopover } from "./EdgeClickPopover";
 import { RouteHazardBanner } from "./RouteHazardBanner";
-import { getCorridorCoordsMap } from "../../utils/corridorCoords";
 import { SvgFallbackMap } from "./SvgFallbackMap";
 import {
   TravelModeTracker,
@@ -113,6 +118,75 @@ function makePoiLetterImage(letter: string): ImageData | null {
   ctx.textBaseline = "middle";
   ctx.fillStyle = "#fcfbf8";
   ctx.fillText(letter, size / 2, size / 2 + 1);
+  return ctx.getImageData(0, 0, size, size);
+}
+
+function makeAlertIconImage(
+  kind: "unverified" | "caution" | "blocked",
+  dusk: boolean
+): ImageData | null {
+  if (typeof document === "undefined") return null;
+  const cssSize = kind === "unverified" ? 20 : 22;
+  const scale = 2;
+  const size = cssSize * scale;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.scale(scale, scale);
+  ctx.clearRect(0, 0, cssSize, cssSize);
+  const c = cssSize / 2;
+
+  if (kind === "blocked") {
+    ctx.beginPath();
+    ctx.moveTo(c, 1.5);
+    ctx.lineTo(cssSize - 1.5, c);
+    ctx.lineTo(c, cssSize - 1.5);
+    ctx.lineTo(1.5, c);
+    ctx.closePath();
+    ctx.fillStyle = "#b51f24";
+    ctx.fill();
+    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = "#fcfbf8";
+    ctx.stroke();
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "800 12px 'Plus Jakarta Sans', system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("×", c, c + 0.5);
+  } else if (kind === "caution") {
+    ctx.beginPath();
+    ctx.moveTo(c, 2);
+    ctx.lineTo(cssSize - 2, cssSize - 2.5);
+    ctx.lineTo(2, cssSize - 2.5);
+    ctx.closePath();
+    ctx.lineJoin = "round";
+    ctx.fillStyle = "#eab308";
+    ctx.fill();
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = "#7a5200";
+    ctx.stroke();
+    ctx.fillStyle = "#181b1e";
+    ctx.font = "800 12px 'Plus Jakarta Sans', system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("!", c, c + 2);
+  } else {
+    ctx.beginPath();
+    ctx.arc(c, c, c - 2, 0, Math.PI * 2);
+    ctx.fillStyle = dusk ? "#2d2616" : "#fef3c7";
+    ctx.fill();
+    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = dusk ? "#f4c95d" : "#7a5200";
+    ctx.stroke();
+    ctx.fillStyle = dusk ? "#f4c95d" : "#181b1e";
+    ctx.font = "800 11px 'Plus Jakarta Sans', system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("i", c, c + 0.5);
+  }
+
   return ctx.getImageData(0, 0, size, size);
 }
 
@@ -259,6 +333,8 @@ const CLEARABLE_SOURCES = [
   "active-route-modes",
   "active-route-stops",
   "selected-step",
+  "focused-corridor",
+  "route-alerts",
   "naive-route",
   "disrupted-edges",
   "route-pins",
@@ -867,8 +943,11 @@ export const MapCanvas: React.FC = () => {
     setPreviewRepairId,
     selectedEdge,
     setSelectedEdge,
+    focusedCorridor,
+    clearFocusedCorridor,
     activeFallbackOptionId,
     selectedStepCoords,
+    clearSelectedStep,
     stepsDrawerOpen,
     queryKind,
     setQueryKind,
@@ -897,10 +976,17 @@ export const MapCanvas: React.FC = () => {
   const loadedCityRef = useRef<string | null>(null);
   const loadedGeoJsonRef = useRef<GeoJsonFeatureCollection | null>(null);
   const corridorCoordsRef = useRef<Map<string, GeoJSON.Position[]>>(new Map());
+  const corridorLineIndexRef = useRef<CorridorLineIndex>({ linesById: new Map() });
+  const corridorPropsRef = useRef<Map<string, GeoJsonCorridorProps>>(new Map());
+  const baseMapRef = useRef<BaseMapResponse | null>(baseMap);
   const dynamicImagesRef = useRef<Set<string>>(new Set());
   const lastFitKeyRef = useRef<string | null>(null);
   const lastRouteInputKeyRef = useRef<string | null>(null);
   const lastRouteSimRef = useRef<SimulateResponse | null>(null);
+  const pendingFocusRef = useRef<string | null>(null);
+  const lastZoomedFocusReqRef = useRef<number | null>(null);
+  const focusSuppressedFitKeyRef = useRef<string | null>(null);
+  const focusedCorridorRef = useRef<{ corridorId: string; requestId: number } | null>(focusedCorridor);
   const isDuskRef = useRef<boolean>(isDusk);
   const basemapFailedRef = useRef<boolean>(false);
   const basemapFailCountRef = useRef<number>(0);
@@ -921,6 +1007,8 @@ export const MapCanvas: React.FC = () => {
   const [webglFailed, setWebglFailed] = useState<boolean>(detectWebglUnsupported);
   const [layersOpen, setLayersOpen] = useState<boolean>(false);
   const [opsOpen, setOpsOpen] = useState<boolean>(false);
+  const [geoVersion, setGeoVersion] = useState<number>(0);
+  const [focusMissingMsg, setFocusMissingMsg] = useState<string | null>(null);
   const [selectedPoi, setSelectedPoi] = useState<{
     cityId: string;
     id: string;
@@ -939,6 +1027,14 @@ export const MapCanvas: React.FC = () => {
   useEffect(() => {
     isDuskRef.current = isDusk;
   }, [isDusk]);
+
+  useEffect(() => {
+    baseMapRef.current = baseMap;
+  }, [baseMap]);
+
+  useEffect(() => {
+    focusedCorridorRef.current = focusedCorridor;
+  }, [focusedCorridor]);
 
   useEffect(() => {
     if (!visiblePoi && !layersOpen && !opsOpen && !trackerOpen) return;
@@ -1080,6 +1176,19 @@ export const MapCanvas: React.FC = () => {
         ensureMapImage(map, "poi-letter-market", makePoiLetterImage("M"));
         ensureMapImage(map, "pin-letter-a", makePoiLetterImage("A"));
         ensureMapImage(map, "pin-letter-b", makePoiLetterImage("B"));
+        for (const [id, kind, dusk] of [
+          ["alert-unverified-day", "unverified", false],
+          ["alert-unverified-dusk", "unverified", true],
+          ["alert-caution-day", "caution", false],
+          ["alert-caution-dusk", "caution", true],
+          ["alert-blocked-day", "blocked", false],
+          ["alert-blocked-dusk", "blocked", true],
+        ] as const) {
+          if (!map.hasImage(id)) {
+            const img = makeAlertIconImage(kind, dusk);
+            if (img) map.addImage(id, img, { pixelRatio: 2 });
+          }
+        }
 
         // Non-data subtle park/river context (only populated for synthetic_pilot)
         map.addSource("pilot-context", { type: "geojson", data: EMPTY_FC });
@@ -1421,6 +1530,31 @@ export const MapCanvas: React.FC = () => {
           },
         });
 
+        // Dedicated focused-corridor highlight (survives removeFeatureState & layers.disrupted=false)
+        map.addSource("focused-corridor", { type: "geojson", data: EMPTY_FC });
+        map.addLayer({
+          id: "focused-corridor-halo",
+          type: "line",
+          source: "focused-corridor",
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-width": 14,
+            "line-color": isDuskRef.current ? "#f4c95d" : "#137a55",
+            "line-opacity": 0.36,
+          },
+        });
+        map.addLayer({
+          id: "focused-corridor-line",
+          type: "line",
+          source: "focused-corridor",
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-width": 5.5,
+            "line-color": isDuskRef.current ? "#34d399" : "#137a55",
+            "line-opacity": 0.95,
+          },
+        });
+
         // Ward centroid name labels
         map.addSource("ward-labels", { type: "geojson", data: EMPTY_FC });
         map.addLayer({
@@ -1575,6 +1709,53 @@ export const MapCanvas: React.FC = () => {
           },
         });
 
+        // Path-scoped route alert icons (above ward labels & POIs, below A/B pins)
+        map.addSource("route-alerts", { type: "geojson", data: EMPTY_FC });
+        map.addLayer({
+          id: "route-alerts-icon",
+          type: "symbol",
+          source: "route-alerts",
+          layout: {
+            "icon-image": [
+              "match",
+              ["get", "status"],
+              "EDGE_BLOCK",
+              isDuskRef.current ? "alert-blocked-dusk" : "alert-blocked-day",
+              "CAUTION",
+              isDuskRef.current ? "alert-caution-dusk" : "alert-caution-day",
+              isDuskRef.current ? "alert-unverified-dusk" : "alert-unverified-day",
+            ],
+            "icon-size": [
+              "match",
+              ["get", "relation"],
+              "near_route",
+              0.86,
+              1.0,
+            ],
+            "symbol-sort-key": [
+              "match",
+              ["get", "status"],
+              "EDGE_BLOCK",
+              3,
+              "CAUTION",
+              2,
+              1,
+            ],
+            "icon-allow-overlap": true,
+            "icon-ignore-placement": true,
+          },
+        });
+        map.addLayer({
+          id: "route-alerts-hit",
+          type: "circle",
+          source: "route-alerts",
+          paint: {
+            "circle-radius": isCoarsePointer ? 22 : 16,
+            "circle-opacity": 0,
+            "circle-stroke-opacity": 0,
+          },
+        });
+
         // Route A -> B start/end pins
         map.addLayer({
           id: "route-pins-circle",
@@ -1605,6 +1786,12 @@ export const MapCanvas: React.FC = () => {
         map.on("mouseleave", "corridors-hit", () => {
           map.getCanvas().style.cursor = "";
         });
+        map.on("mouseenter", "route-alerts-hit", () => {
+          map.getCanvas().style.cursor = "pointer";
+        });
+        map.on("mouseleave", "route-alerts-hit", () => {
+          map.getCanvas().style.cursor = "";
+        });
         for (const layerId of [
           "pois-circle",
           "pois-symbol",
@@ -1630,6 +1817,7 @@ export const MapCanvas: React.FC = () => {
               ""
           );
           setSelectedEdge(null);
+          clearFocusedCorridor();
           setSelectedPoi({
             cityId: poiCityId,
             id,
@@ -1648,10 +1836,50 @@ export const MapCanvas: React.FC = () => {
           map.on("click", layerId, handlePoiClick);
         }
 
-        map.on("click", "corridors-hit", (e) => {
+        map.on("click", "route-alerts-hit", (e) => {
           if (
             map.queryRenderedFeatures(e.point, {
               layers: ["pois-circle", "pois-symbol", "pois-primary-circle", "pois-primary-symbol"],
+            }).length > 0
+          ) {
+            return;
+          }
+          const feature = e.features?.[0];
+          if (!feature) return;
+          const id = String((feature.properties as Record<string, unknown> | undefined)?.corridor_id ?? "");
+          if (!id) return;
+          const props = corridorPropsRef.current.get(id);
+          const meta = baseMapRef.current?.corridors.find((c) => c.corridor_id === id);
+          const fault = baseMapRef.current?.active_faults.find((f) => f.corridor_id === id);
+          setSelectedPoi(null);
+          clearSelectedStep();
+          setSelectedEdge({
+            id,
+            name: formatBusLinkLabel(
+              String(props?.name ?? props?.display_name ?? meta?.display_name ?? fault?.display_name ?? `Road ${id}`)
+            ),
+            mode: props?.mode ?? props?.ui_mode ?? meta?.ui_mode ?? "road",
+            lit: Boolean(props?.lit ?? meta?.lit ?? true),
+            lit_source: props?.lit_source ?? meta?.lit_source ?? "highway_proxy",
+            step_free: Boolean(props?.step_free ?? meta?.step_free ?? true),
+            step_source: props?.step_source ?? meta?.step_source ?? "osm_tag",
+            static_caution_tier: Number(props?.static_caution_tier ?? meta?.static_caution_tier ?? 0),
+            dynamic_gate_tag: props?.dynamic_gate_tag ?? meta?.dynamic_gate_tag ?? null,
+            default_fault_type: props?.default_fault_type ?? meta?.default_fault_type ?? fault?.category,
+            repair_id: props?.repair_id ?? null,
+          });
+        });
+
+        map.on("click", "corridors-hit", (e) => {
+          if (
+            map.queryRenderedFeatures(e.point, {
+              layers: [
+                "pois-circle",
+                "pois-symbol",
+                "pois-primary-circle",
+                "pois-primary-symbol",
+                "route-alerts-hit",
+              ],
             }).length > 0
           ) {
             return;
@@ -1730,6 +1958,8 @@ export const MapCanvas: React.FC = () => {
       loadedCityRef.current = null;
       loadedGeoJsonRef.current = null;
       corridorCoordsRef.current = new Map();
+      corridorLineIndexRef.current = { linesById: new Map() };
+      corridorPropsRef.current = new Map();
       lastFitKeyRef.current = null;
       lastRouteInputKeyRef.current = null;
       lastRouteSimRef.current = null;
@@ -1754,7 +1984,15 @@ export const MapCanvas: React.FC = () => {
     loadedGeoJsonRef.current = null;
 
     const split = splitBaseGeoJson(baseGeoJson);
-    corridorCoordsRef.current = getCorridorCoordsMap(baseGeoJson) as Map<string, GeoJSON.Position[]>;
+    const propsById = new Map<string, GeoJsonCorridorProps>();
+    const lineIndex = indexCorridorLines(split.corridors.features, propsById);
+    const coordIndex = new Map<string, GeoJSON.Position[]>();
+    for (const [cid, lines] of lineIndex.linesById) {
+      if (lines.length > 0) coordIndex.set(cid, lines[0]);
+    }
+    corridorLineIndexRef.current = lineIndex;
+    corridorPropsRef.current = propsById;
+    corridorCoordsRef.current = coordIndex;
 
     corridorsSrc.setData(split.corridors as unknown as GeoJSON.FeatureCollection);
     wardsSrc?.setData(split.wards as unknown as GeoJSON.FeatureCollection);
@@ -1768,12 +2006,15 @@ export const MapCanvas: React.FC = () => {
 
     loadedCityRef.current = baseMap.city_id;
     loadedGeoJsonRef.current = baseGeoJson;
+    setGeoVersion((v) => v + 1);
 
-    map.flyTo({
-      center: [baseMap.center[0], baseMap.center[1]],
-      zoom: baseMap.zoom,
-      duration: prefersReducedMotion() ? 0 : 550,
-    });
+    if (pendingFocusRef.current === null && focusedCorridorRef.current === null) {
+      map.flyTo({
+        center: [baseMap.center[0], baseMap.center[1]],
+        zoom: baseMap.zoom,
+        duration: prefersReducedMotion() ? 0 : 550,
+      });
+    }
   }, [mapLoaded, baseMap, baseGeoJson]);
 
   // Fast runtime updates: setFeatureState on base graph + setData ONLY on tiny route overlays
@@ -1874,7 +2115,16 @@ export const MapCanvas: React.FC = () => {
     }
     const routeInputKey = `${simulation.city_id}:${queryKind}:${originWard}:${destinationId}`;
     const fitKey = `${routeInputKey}:${activeFallbackOptionId ?? "primary"}`;
-    if (queryKind === "city_sweep") {
+    if (
+      focusSuppressedFitKeyRef.current !== null &&
+      focusSuppressedFitKeyRef.current !== fitKey
+    ) {
+      focusSuppressedFitKeyRef.current = null;
+    }
+    const focusSuppressesFit =
+      pendingFocusRef.current !== null ||
+      focusSuppressedFitKeyRef.current === fitKey;
+    if (queryKind === "city_sweep" || focusSuppressesFit) {
       lastFitKeyRef.current = fitKey;
       lastRouteInputKeyRef.current = routeInputKey;
       lastRouteSimRef.current = simulation;
@@ -2058,6 +2308,23 @@ export const MapCanvas: React.FC = () => {
     }
     if (map.getLayer("active-route-fallback-halo")) {
       map.setPaintProperty("active-route-fallback-halo", "line-color", isDusk ? "#f59e0b" : "#fef3c7");
+    }
+    if (map.getLayer("focused-corridor-halo")) {
+      map.setPaintProperty("focused-corridor-halo", "line-color", isDusk ? "#f4c95d" : "#137a55");
+    }
+    if (map.getLayer("focused-corridor-line")) {
+      map.setPaintProperty("focused-corridor-line", "line-color", isDusk ? "#34d399" : "#137a55");
+    }
+    if (map.getLayer("route-alerts-icon")) {
+      map.setLayoutProperty("route-alerts-icon", "icon-image", [
+        "match",
+        ["get", "status"],
+        "EDGE_BLOCK",
+        isDusk ? "alert-blocked-dusk" : "alert-blocked-day",
+        "CAUTION",
+        isDusk ? "alert-caution-dusk" : "alert-caution-day",
+        isDusk ? "alert-unverified-dusk" : "alert-unverified-day",
+      ]);
     }
     if (map.getLayer("corridors-unlit")) {
       map.setPaintProperty("corridors-unlit", "line-color", isDusk ? "#94a3b8" : "#1b2028");
@@ -2361,6 +2628,206 @@ export const MapCanvas: React.FC = () => {
       ),
     [activeRouteView.steps]
   );
+  const routeAlerts = useMemo(
+    () =>
+      geoVersion >= 0
+        ? computeRouteAlerts({
+            activeFaults: baseMap?.active_faults ?? [],
+            routesGeoJson: activeRouteView.routesGeoJson,
+            naiveRoutesGeoJson: simulation?.naive_routes_geojson,
+            showNaiveOverlay,
+            steps: activeRouteView.steps,
+            corridorIndex: corridorLineIndexRef.current,
+          })
+        : [],
+    [
+      geoVersion,
+      baseMap?.active_faults,
+      activeRouteView.routesGeoJson,
+      simulation?.naive_routes_geojson,
+      showNaiveOverlay,
+      activeRouteView.steps,
+    ]
+  );
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded) return;
+    const alertsSrc = map.getSource("route-alerts") as maplibregl.GeoJSONSource | undefined;
+    if (!alertsSrc) return;
+    alertsSrc.setData({
+      type: "FeatureCollection",
+      features: routeAlerts.map((a) => ({
+        type: "Feature",
+        geometry: { type: "Point", coordinates: a.lngLat },
+        properties: {
+          corridor_id: a.corridorId,
+          relation: a.relation,
+          status: a.status,
+        },
+      })),
+    });
+  }, [mapLoaded, routeAlerts]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded) return;
+    const focusSrc = map.getSource("focused-corridor") as maplibregl.GeoJSONSource | undefined;
+    if (!focusedCorridor) {
+      focusSrc?.setData(EMPTY_FC);
+      setFocusMissingMsg(null);
+      return;
+    }
+    if (
+      !baseMap ||
+      !baseGeoJson ||
+      loadedCityRef.current !== baseMap.city_id ||
+      loadedGeoJsonRef.current !== baseGeoJson
+    ) {
+      return;
+    }
+    if (lastZoomedFocusReqRef.current === focusedCorridor.requestId) return;
+
+    const id = focusedCorridor.corridorId;
+    const currentFitKey = `${simulation?.city_id ?? cityId}:${queryKind}:${originWard}:${destinationId}:${activeFallbackOptionId ?? "primary"}`;
+    pendingFocusRef.current = id;
+    lastZoomedFocusReqRef.current = focusedCorridor.requestId;
+    lastFitKeyRef.current = currentFitKey;
+    focusSuppressedFitKeyRef.current = currentFitKey;
+
+    setSelectedPoi(null);
+    clearSelectedStep();
+    setLayersOpen(false);
+    setOpsOpen(false);
+    setTrackerOpen(false);
+
+    const props = corridorPropsRef.current.get(id);
+    const meta = baseMap.corridors.find((c) => c.corridor_id === id);
+    const fault = baseMap.active_faults.find((f) => f.corridor_id === id);
+    setSelectedEdge({
+      id,
+      name: formatBusLinkLabel(
+        String(props?.name ?? props?.display_name ?? meta?.display_name ?? fault?.display_name ?? `Road ${id}`)
+      ),
+      mode: props?.mode ?? props?.ui_mode ?? meta?.ui_mode ?? "road",
+      lit: Boolean(props?.lit ?? meta?.lit ?? true),
+      lit_source: props?.lit_source ?? meta?.lit_source ?? "highway_proxy",
+      step_free: Boolean(props?.step_free ?? meta?.step_free ?? true),
+      step_source: props?.step_source ?? meta?.step_source ?? "osm_tag",
+      static_caution_tier: Number(props?.static_caution_tier ?? meta?.static_caution_tier ?? 0),
+      dynamic_gate_tag: props?.dynamic_gate_tag ?? meta?.dynamic_gate_tag ?? null,
+      default_fault_type: props?.default_fault_type ?? meta?.default_fault_type ?? fault?.category,
+      repair_id: props?.repair_id ?? null,
+    });
+
+    let lines = corridorLineIndexRef.current.linesById.get(id);
+    if (!lines || lines.length === 0) {
+      const stepLines = activeRouteView.steps
+        .filter((s) => s.corridor_id === id && Array.isArray(s.segment_coords) && s.segment_coords.length >= 2)
+        .map((s) => s.segment_coords as [number, number][]);
+      if (stepLines.length > 0) lines = stepLines;
+    }
+
+    if (lines && lines.length > 0) {
+      setFocusMissingMsg(null);
+      focusSrc?.setData({
+        type: "FeatureCollection",
+        features: [
+          {
+            type: "Feature",
+            geometry: { type: "MultiLineString", coordinates: lines },
+            properties: { corridor_id: id },
+          },
+        ],
+      });
+      const bounds = computeCorridorBounds(lines);
+      if (bounds) {
+        const container = map.getContainer();
+        const mapRect = container.getBoundingClientRect();
+        const cw = Math.max(1, container.clientWidth);
+        const ch = Math.max(1, container.clientHeight);
+        const isNarrow = typeof window !== "undefined" && window.innerWidth <= 900;
+        const assistantRect = document.querySelector(".assistant-panel")?.getBoundingClientRect();
+        const panelEl = document.querySelector(".console-floating-panel");
+        const panelCollapsed = panelEl?.classList.contains("is-desktop-collapsed");
+
+        let topPad = isNarrow ? 76 : 84;
+        let bottomPad = isNarrow ? 240 : 112;
+        let leftPad = 32;
+        let rightPad = 32;
+
+        if (isNarrow) {
+          if (stepsDrawerOpen) bottomPad = Math.round(ch * 0.5);
+          else if (assistantRect && assistantRect.height > 0) bottomPad = Math.round(ch * 0.55);
+        } else {
+          const panelRight = panelCollapsed
+            ? 48
+            : panelEl
+              ? Math.max(0, Math.round(panelEl.getBoundingClientRect().right - mapRect.left + 14))
+              : window.innerWidth <= 1180
+                ? 324
+                : 360;
+          const assistantRight =
+            assistantRect && assistantRect.width > 0
+              ? Math.max(0, Math.round(assistantRect.right - mapRect.left + 16))
+              : 0;
+          leftPad = Math.max(panelRight, assistantRight, 48);
+          rightPad = stepsDrawerOpen ? 396 : 80;
+          topPad = 84;
+          bottomPad = 112;
+        }
+
+        const spanLon = bounds[1][0] - bounds[0][0];
+        const spanLat = bounds[1][1] - bounds[0][1];
+        const center: [number, number] = [
+          (bounds[0][0] + bounds[1][0]) / 2,
+          (bounds[0][1] + bounds[1][1]) / 2,
+        ];
+        const duration = prefersReducedMotion() ? 0 : 450;
+        const fitsCleanly = leftPad + rightPad <= cw - 200 && topPad + bottomPad <= ch - 140;
+
+        if (!fitsCleanly || (spanLon < 0.0003 && spanLat < 0.0003)) {
+          map.flyTo({
+            center,
+            zoom: 16,
+            padding: fitsCleanly
+              ? { top: topPad, right: rightPad, bottom: bottomPad, left: leftPad }
+              : { top: 64, right: 32, bottom: 64, left: 32 },
+            duration,
+          });
+        } else {
+          map.fitBounds(bounds, {
+            padding: { top: topPad, right: rightPad, bottom: bottomPad, left: leftPad },
+            maxZoom: 16.5,
+            duration,
+          });
+        }
+      }
+    } else {
+      focusSrc?.setData(EMPTY_FC);
+      setFocusMissingMsg("Road shape unavailable on map — showing details.");
+    }
+
+    pendingFocusRef.current = null;
+  }, [
+    mapLoaded,
+    geoVersion,
+    focusedCorridor,
+    baseMap,
+    baseGeoJson,
+    simulation?.city_id,
+    cityId,
+    queryKind,
+    originWard,
+    destinationId,
+    activeFallbackOptionId,
+    activeRouteView.steps,
+    stepsDrawerOpen,
+    clearSelectedStep,
+    setSelectedEdge,
+    setTrackerOpen,
+  ]);
+
   const showTransitLegend = layers.transit || activeUsesTransit;
 
   return (
@@ -2631,7 +3098,42 @@ export const MapCanvas: React.FC = () => {
           </span>
           Market
         </span>
+        {routeAlerts.length > 0 && (
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontWeight: 600 }}>
+            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+              <polygon
+                points="8,2 14.5,13.5 1.5,13.5"
+                fill="#eab308"
+                stroke="#7a5200"
+                strokeWidth="1.4"
+                strokeLinejoin="round"
+              />
+              <text
+                x="8"
+                y="11"
+                textAnchor="middle"
+                fill="#181b1e"
+                fontSize="8.5"
+                fontWeight="800"
+              >
+                !
+              </text>
+            </svg>
+            <span className="legend-label-full">Route alert ({routeAlerts.length})</span>
+            <span className="legend-label-short">Alert ({routeAlerts.length})</span>
+          </span>
+        )}
       </div>
+
+      {focusMissingMsg && (
+        <div
+          className="console-notice-toast frosted-pill"
+          role="status"
+          aria-live="polite"
+        >
+          {focusMissingMsg}
+        </div>
+      )}
 
       {/* Compact Map Layers button floating right below zoom controls */}
       {!webglFailed && (
@@ -2983,7 +3485,13 @@ export const MapCanvas: React.FC = () => {
         </div>
       </div>
 
-      <EdgeClickPopover />
+      <EdgeClickPopover
+        alertRelation={
+          selectedEdge
+            ? (routeAlerts.find((a) => a.corridorId === selectedEdge.id)?.relation ?? null)
+            : null
+        }
+      />
 
       {!selectedEdge && visiblePoi && (
         <div
