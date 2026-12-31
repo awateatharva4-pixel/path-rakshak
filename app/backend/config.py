@@ -92,7 +92,26 @@ ALLOWED_CORS_ORIGINS: list[str] = get_allowed_cors_origins()
 # AI Route Assistant (Gemini Interactions API, pure-stdlib urllib.request)
 ASSISTANT_INTERACTIONS_URL: str = "https://generativelanguage.googleapis.com/v1/interactions"
 ASSISTANT_API_REVISION: str = "2026-05-20"
-DEFAULT_GEMINI_MODEL: str = "gemini-helium"
+DEFAULT_GEMINI_MODEL: str = "gemini-3.5-flash-lite"
+
+
+def get_gemini_api_keys() -> list[str]:
+    """Return ordered, deduplicated Gemini API keys from env vars (zero keys hardcoded)."""
+    candidates: list[str] = []
+    raw_csv = os.getenv("GEMINI_API_KEYS", "").strip()
+    if raw_csv:
+        candidates.extend(part.strip() for part in raw_csv.split(","))
+    for name in ("GEMINI_API_KEY", "GEMINI_API_KEY_1", "GEMINI_API_KEY_2", "GEMINI_API_KEY_3"):
+        val = os.getenv(name, "").strip()
+        if val:
+            candidates.append(val)
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for key in candidates:
+        if key and key not in seen:
+            seen.add(key)
+            ordered.append(key)
+    return ordered
 
 
 def get_gemini_model() -> str:

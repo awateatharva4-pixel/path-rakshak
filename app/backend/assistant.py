@@ -4,9 +4,9 @@ from __future__ import annotations
 import json
 import logging
 import math
-import os
 import re
 import socket
+import time
 import unicodedata
 import urllib.error
 import urllib.request
@@ -17,6 +17,7 @@ from app.backend.config import (
     ASSISTANT_INTERACTIONS_URL,
     PRESET_SEVERITIES,
     get_assistant_timeout_sec,
+    get_gemini_api_keys,
     get_gemini_model,
 )
 from app.backend.data_store import CityContext
@@ -425,12 +426,15 @@ def _local_fallback(reason: AssistantFallbackReason, reply: str) -> AssistantRes
     )
 
 
+_RETRYABLE_HTTP_CODES: frozenset[int] = frozenset({401, 403, 429, 500, 502, 503, 504})
+
+
 def handle_assistant_request(req: AssistantRequest, ctx: CityContext) -> AssistantResponse:
-    """Validate prompt for PII, call Gemini v1/interactions over stdlib urllib, or fall back cleanly."""
+    """Validate prompt for PII, call Gemini v1/interactions with multi-key failover, or fall back cleanly."""
     clean_msg = sanitize_assistant_message(req.message)
 
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if not api_key:
+    api_keys = get_gemini_api_keys()
+    if not api_keys:
         return _local_fallback("no_api_key", "Instant local assistant mode is active.")
 
     payload = {
@@ -442,43 +446,73 @@ def handle_assistant_request(req: AssistantRequest, ctx: CityContext) -> Assista
         "generation_config": {"thinking_level": "minimal"},
     }
     encoded_body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    http_req = urllib.request.Request(
-        url=ASSISTANT_INTERACTIONS_URL,
-        data=encoded_body,
-        method="POST",
-        headers={
-            "Content-Type": "application/json",
-            "x-goog-api-key": api_key,
-            "Api-Revision": ASSISTANT_API_REVISION,
-        },
-    )
 
-    try:
-        with urllib.request.urlopen(http_req, timeout=get_assistant_timeout_sec()) as resp:
-            raw_bytes = resp.read()
-    except urllib.error.HTTPError as exc:
+    deadline = time.monotonic() + get_assistant_timeout_sec()
+    raw_bytes: bytes | None = None
+    last_reason: AssistantFallbackReason = "upstream_error"
+    last_reply = "AI assistant unavailable; switched to local mode."
+
+    for idx, api_key in enumerate(api_keys):
+        remaining = deadline - time.monotonic()
+        if remaining < 0.2:
+            last_reason = "timeout"
+            last_reply = "AI assistant timed out; switched to local mode."
+            break
+        http_req = urllib.request.Request(
+            url=ASSISTANT_INTERACTIONS_URL,
+            data=encoded_body,
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": api_key,
+                "Api-Revision": ASSISTANT_API_REVISION,
+            },
+        )
+        has_next = idx + 1 < len(api_keys)
         try:
-            exc.close()
-        except Exception:
-            pass
-        if exc.code == 429:
-            logger.info("Gemini assistant rate limited (HTTP 429)")
-            return _local_fallback("rate_limited", "AI assistant is busy; switched to local mode.")
-        logger.warning("Gemini assistant upstream HTTP error (status=%s)", exc.code)
-        return _local_fallback("upstream_error", "AI assistant unavailable; switched to local mode.")
-    except (TimeoutError, socket.timeout):
-        logger.info("Gemini assistant timed out")
-        return _local_fallback("timeout", "AI assistant timed out; switched to local mode.")
-    except urllib.error.URLError as exc:
-        reason = exc.reason
-        if isinstance(reason, (TimeoutError, socket.timeout)) or "timed out" in str(reason).lower():
-            logger.info("Gemini assistant URLError timeout")
+            with urllib.request.urlopen(http_req, timeout=remaining) as resp:
+                raw_bytes = resp.read()
+                break
+        except urllib.error.HTTPError as exc:
+            try:
+                exc.close()
+            except Exception:
+                pass
+            if exc.code == 429:
+                logger.info("Gemini assistant key #%d rate limited (HTTP 429)", idx + 1)
+                last_reason = "rate_limited"
+                last_reply = "AI assistant is busy; switched to local mode."
+            else:
+                logger.warning("Gemini assistant key #%d HTTP error (status=%s)", idx + 1, exc.code)
+                last_reason = "upstream_error"
+                last_reply = "AI assistant unavailable; switched to local mode."
+            if has_next and exc.code in _RETRYABLE_HTTP_CODES and (deadline - time.monotonic()) >= 0.4:
+                continue
+            return _local_fallback(last_reason, last_reply)
+        except (TimeoutError, socket.timeout):
+            logger.info("Gemini assistant timed out (key #%d)", idx + 1)
             return _local_fallback("timeout", "AI assistant timed out; switched to local mode.")
-        logger.warning("Gemini assistant network error")
-        return _local_fallback("upstream_error", "AI assistant unreachable; switched to local mode.")
-    except OSError:
-        logger.warning("Gemini assistant socket/OS error")
-        return _local_fallback("upstream_error", "AI assistant unavailable; switched to local mode.")
+        except urllib.error.URLError as exc:
+            reason = exc.reason
+            if isinstance(reason, (TimeoutError, socket.timeout)) or "timed out" in str(reason).lower():
+                logger.info("Gemini assistant URLError timeout (key #%d)", idx + 1)
+                return _local_fallback("timeout", "AI assistant timed out; switched to local mode.")
+            logger.warning("Gemini assistant network error (key #%d)", idx + 1)
+            last_reason = "upstream_error"
+            last_reply = "AI assistant unreachable; switched to local mode."
+            if has_next and (deadline - time.monotonic()) >= 0.4:
+                continue
+            return _local_fallback(last_reason, last_reply)
+        except OSError:
+            logger.warning("Gemini assistant socket/OS error (key #%d)", idx + 1)
+            last_reason = "upstream_error"
+            last_reply = "AI assistant unavailable; switched to local mode."
+            if has_next and (deadline - time.monotonic()) >= 0.4:
+                continue
+            return _local_fallback(last_reason, last_reply)
+
+    if raw_bytes is None:
+        return _local_fallback(last_reason, last_reply)
 
     try:
         raw_json = json.loads(raw_bytes.decode("utf-8"))

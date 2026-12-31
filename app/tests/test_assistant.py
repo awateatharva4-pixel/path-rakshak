@@ -107,7 +107,14 @@ class TestAssistantAPI(unittest.TestCase):
         return app.state.store.get_city("bengaluru")
 
     def test_no_api_key_fallback_under_50ms(self) -> None:
-        with patch.dict(os.environ, {"GEMINI_API_KEY": ""}):
+        empty_keys = {
+            "GEMINI_API_KEY": "",
+            "GEMINI_API_KEYS": "",
+            "GEMINI_API_KEY_1": "",
+            "GEMINI_API_KEY_2": "",
+            "GEMINI_API_KEY_3": "",
+        }
+        with patch.dict(os.environ, empty_keys):
             t0 = time.perf_counter()
             resp = self.client.post(
                 "/api/assistant",
@@ -215,7 +222,8 @@ class TestAssistantAPI(unittest.TestCase):
         self.assertEqual(captured["headers"]["x-goog-api-key"], "fake-secret-key-xyz")
         self.assertEqual(captured["headers"]["api-revision"], ASSISTANT_API_REVISION)
         self.assertEqual(captured["headers"]["content-type"], "application/json")
-        self.assertEqual(captured["timeout"], 3.5)
+        self.assertGreater(captured["timeout"], 3.0)
+        self.assertLessEqual(captured["timeout"], 3.5)
 
         sent = captured["body"]
         self.assertEqual(sent["model"], "gemini-helium")
@@ -462,6 +470,60 @@ class TestAssistantAPI(unittest.TestCase):
         self.assertNotIn("FAKE_INJECT_9876543210", sys_instr)
         self.assertNotIn("origin_ward=", sys_instr)
         self.assertNotIn("destination_id=", sys_instr)
+
+    def test_multi_key_failover_and_default_model(self) -> None:
+        seen_keys: list[str] = []
+        seen_models: list[str] = []
+
+        def _fake_urlopen(req: Any, timeout: float = 0.0) -> _FakeHttpResponse:
+            headers = {k.lower(): v for k, v in req.header_items()}
+            body = json.loads(req.data.decode("utf-8"))
+            seen_keys.append(headers["x-goog-api-key"])
+            seen_models.append(body["model"])
+            if len(seen_keys) == 1:
+                raise urllib.error.HTTPError(
+                    ASSISTANT_INTERACTIONS_URL, 429, "Too Many Requests", hdrs=None, fp=io.BytesIO(b"")  # type: ignore[arg-type]
+                )
+            if len(seen_keys) == 2:
+                raise urllib.error.HTTPError(
+                    ASSISTANT_INTERACTIONS_URL, 403, "Forbidden", hdrs=None, fp=io.BytesIO(b"")  # type: ignore[arg-type]
+                )
+            return _FakeHttpResponse(
+                json.dumps(
+                    {
+                        "steps": [
+                            {
+                                "type": "function_call",
+                                "name": "set_conditions",
+                                "arguments": {"severity_pct": 44.8, "policy_mode": "safe_lit"},
+                            }
+                        ]
+                    }
+                ).encode("utf-8")
+            )
+
+        env = {
+            "GEMINI_API_KEY": "",
+            "GEMINI_API_KEYS": "",
+            "GEMINI_API_KEY_1": "fake-key-one",
+            "GEMINI_API_KEY_2": "fake-key-two",
+            "GEMINI_API_KEY_3": "fake-key-three",
+            "PR_GEMINI_MODEL": "",
+        }
+        with patch.dict(os.environ, env):
+            with patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+                resp = self.client.post(
+                    "/api/assistant",
+                    json={"city_id": "bengaluru", "message": "major flood safe at night"},
+                )
+
+        self.assertEqual(resp.status_code, 200, resp.text)
+        body = resp.json()
+        self.assertEqual(body["source"], "gemini")
+        self.assertEqual(seen_keys, ["fake-key-one", "fake-key-two", "fake-key-three"])
+        self.assertEqual(seen_models, ["gemini-3.5-flash-lite"] * 3)
+        self.assertEqual(len(body["actions"]), 1)
+        self.assertEqual(body["actions"][0]["severity_pct"], 44.8)
 
 
 if __name__ == "__main__":
