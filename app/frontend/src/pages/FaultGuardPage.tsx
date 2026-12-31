@@ -372,13 +372,6 @@ export const FaultGuardPage: React.FC = () => {
             One rumor can&apos;t close a road — five different neighbors confirm it first. Zero names or phones stored.
           </p>
         </div>
-        <button
-          type="button"
-          className="btn btn-primary"
-          onClick={() => openFaultModal(targetCorridorId || defaultCorridorId, "waterlogging")}
-        >
-          <Plus size={15} aria-hidden="true" /> Report a Road
-        </button>
       </header>
 
       {simError && (

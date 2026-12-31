@@ -32,6 +32,8 @@ const InjectFaultModalDialog: React.FC = () => {
     forceMock,
     runSimulation,
     refreshMetadata,
+    addPracticeFault,
+    requestFocusCorridor,
     engineerView,
   } = useApp();
 
@@ -155,6 +157,31 @@ const InjectFaultModalDialog: React.FC = () => {
     setStatusMsg("");
 
     try {
+      if (burst5 && !forceMock) {
+        // Production locks PR_ALLOW_DEMO_BURST=0 (anti-spam). Use isolated tab-only Practice Preview
+        // with real stateless CSR reroute instead of sending session_burst=5 -> HTTP 400.
+        const matched = baseMap?.corridors.find((c) => c.corridor_id === effectiveCorridorId);
+        const added = addPracticeFault({
+          corridor_id: effectiveCorridorId,
+          display_name: cleanPoiName(matched?.display_name ?? effectiveCorridorId),
+          category: faultType,
+          created_at: Date.now(),
+        });
+        if (!added.ok) {
+          setStatusTone("error");
+          setStatusMsg(added.reason ?? "Practice Preview limit reached (max 5 roads).");
+          return;
+        }
+        setNote("");
+        setStatusTone("mock");
+        setStatusMsg(
+          `SIMULATED Practice Preview (5/5) added for "${cleanPoiName(matched?.display_name ?? effectiveCorridorId)}" — tab only. Red detour applied on Map.`
+        );
+        requestFocusCorridor(effectiveCorridorId);
+        await runSimulation();
+        return;
+      }
+
       const res = await apiClient.reportFault(
         {
           city_id: cityId,
@@ -452,8 +479,8 @@ const InjectFaultModalDialog: React.FC = () => {
                 onChange={(e) => setBurst5(e.target.checked)}
               />
               <span>
-                Practice test: pretend {quorumThreshold} people reported
-                {engineerView ? " (5 nonces → EDGE_BLOCK)" : ""}
+                SIMULATED practice test: pretend {quorumThreshold} people reported (this tab only)
+                {engineerView ? " (preview_blocked_corridor_ids)" : ""}
               </span>
             </label>
           </div>
