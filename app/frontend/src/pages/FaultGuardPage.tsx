@@ -512,7 +512,7 @@ export const FaultGuardPage: React.FC = () => {
             disabled={busy || !targetCorridorId}
             onClick={() => void handleFiveSessions()}
           >
-            Practice: 5 different neighbors confirm
+            SIMULATED: 5 different neighbors confirm
           </button>
 
           <button

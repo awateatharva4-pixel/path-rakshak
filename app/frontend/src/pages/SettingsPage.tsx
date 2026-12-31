@@ -186,35 +186,31 @@ export const SettingsPage: React.FC = () => {
       <div className="card" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
         <h2 style={{ margin: 0, fontSize: 19 }}>Everyday Settings</h2>
 
-        <div>
-          <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>
-            Active City Map
-          </div>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 10,
-              minHeight: 44,
-              padding: "10px 12px",
-              borderRadius: 10,
-              border: "1.5px solid var(--accent-sage)",
-              background: "var(--accent-sage-soft)",
-            }}
-          >
-            <span style={{ fontSize: 14, fontWeight: 700 }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 10,
+            paddingTop: 4,
+            borderTop: "1px solid var(--border-subtle)",
+            fontSize: 13.5,
+          }}
+        >
+          <span style={{ color: "var(--text-secondary)" }}>
+            Active city:{" "}
+            <strong style={{ color: "var(--text-primary)" }}>
               {cityPlainName(cityId, "Bengaluru")}
               {engineerView ? ` (${cityId})` : ""}
-            </span>
-            <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-              {baseMap?.corridors_total
-                ? `${baseMap.corridors_total.toLocaleString()} streets`
-                : loadingMap
-                  ? "Loading…"
-                  : "14,376 streets"}
-            </span>
-          </div>
+            </strong>
+          </span>
+          <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+            {baseMap?.corridors_total
+              ? `${baseMap.corridors_total.toLocaleString()} streets`
+              : loadingMap
+                ? "Loading…"
+                : "14,376 streets"}
+          </span>
         </div>
 
         <label

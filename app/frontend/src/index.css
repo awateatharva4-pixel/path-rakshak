@@ -47,7 +47,7 @@
   --map-isolated-zone: #b51f24;
   --map-isolated-label: #91181c;
   --map-bridge: #006fc4;
-  --map-naive-gps: #9e4700;
+  --map-naive-gps: #6e7175;
   --map-pill-on-dark: #ffffff;
   --ease-calm: cubic-bezier(0.22, 1, 0.36, 1);
   --font-display: "Bricolage Grotesque", "Plus Jakarta Sans", sans-serif;
@@ -490,10 +490,10 @@ button:disabled {
 .compare-bar-fill.is-naive {
   background: repeating-linear-gradient(
     -45deg,
-    var(--accent-terracotta-text),
-    var(--accent-terracotta-text) 5px,
-    var(--accent-terracotta) 5px,
-    var(--accent-terracotta) 9px
+    #6e7175,
+    #6e7175 5px,
+    #9ca0a5 5px,
+    #9ca0a5 9px
   );
 }
 

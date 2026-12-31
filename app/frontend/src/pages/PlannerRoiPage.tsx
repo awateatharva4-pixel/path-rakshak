@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useApp } from "../state/AppContext";
@@ -51,6 +51,7 @@ export const PlannerRoiPage: React.FC = () => {
     engineerView,
   } = useApp();
   const navigate = useNavigate();
+  const [showAllWards, setShowAllWards] = useState<boolean>(false);
   const isSafetyMode = policyMode === "safe_lit" || policyMode === "step_free" || policyMode === "combined";
   const majorFloodCut = SEVERITY_PRESETS[SEVERITY_PRESETS.length - 1]?.cut ?? 44.8;
 
@@ -92,7 +93,7 @@ export const PlannerRoiPage: React.FC = () => {
       </header>
 
       <div className="card">
-        <span className="badge-simulated">Practice Repair List</span>
+        <span className="badge-simulated">SIMULATED Repair List</span>
         <h2 style={{ margin: "8px 0 12px", fontSize: 19 }}>
           Top-3 Repairs by Impact
         </h2>
@@ -368,10 +369,13 @@ export const PlannerRoiPage: React.FC = () => {
       </div>
 
       <div className="card">
-        <span className="badge-simulated">Practice Hospital Times</span>
-        <h2 style={{ margin: "8px 0 12px", fontSize: 19 }}>
+        <span className="badge-simulated">SIMULATED Hospital Times</span>
+        <h2 style={{ margin: "8px 0 4px", fontSize: 19 }}>
           Hospital Trip Times
         </h2>
+        <p style={{ margin: "0 0 12px", fontSize: 12.5, color: "var(--text-secondary)" }}>
+          Safe routes favor well-lit, step-free, uncrowded streets (sometimes a few minutes longer at 0% flood). During floods, Normal GPS can hit closed roads and isolate neighborhoods.
+        </p>
 
         {simError !== null ? (
           <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0 }}>
@@ -386,6 +390,23 @@ export const PlannerRoiPage: React.FC = () => {
             Open the Map first to see trip times.
           </p>
         ) : (
+          <>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 8, fontSize: 12.5, color: "var(--text-secondary)" }}>
+            <span>
+              <strong style={{ color: "var(--text-primary)" }}>
+                {triage.filter((r) => r.reachable).length} of {triage.length}
+              </strong>{" "}
+              neighborhoods reachable{hasUnreachableWards ? " (cut-off areas marked NO)" : " · all open"}
+            </span>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                <span style={{ width: 10, height: 6, borderRadius: 99, background: "#137a55", display: "inline-block" }} /> Path Rakshak
+              </span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                <span style={{ width: 10, height: 6, borderRadius: 99, background: "#6e7175", display: "inline-block" }} /> Normal GPS
+              </span>
+            </span>
+          </div>
           <div style={{ overflowX: "auto" }}>
             <table
               style={{
@@ -404,14 +425,14 @@ export const PlannerRoiPage: React.FC = () => {
                 >
                   <th style={{ padding: 8 }}>Neighborhood</th>
                   <th style={{ padding: 8 }}>Hospital</th>
-                  <th style={{ padding: 8 }}>Reachable</th>
+                  {hasUnreachableWards && <th style={{ padding: 8 }}>Reachable</th>}
                   <th style={{ padding: 8 }}>Path Rakshak</th>
                   <th style={{ padding: 8 }}>Normal GPS</th>
                   <th style={{ padding: 8 }}>vs Normal GPS</th>
                 </tr>
               </thead>
               <tbody>
-                {triage.map((row) => {
+                {(showAllWards ? triage : triage.slice(0, 5)).map((row) => {
                   const prPct =
                     row.reachable && row.eta_min != null
                       ? Math.min(100, Math.max(4, Math.round((row.eta_min / maxEta) * 100)))
@@ -430,9 +451,17 @@ export const PlannerRoiPage: React.FC = () => {
                       <td style={{ padding: 8, fontWeight: 600 }}>
                         {cleanPoiName(row.hospital_name) || "—"}
                       </td>
-                      <td style={{ padding: 8 }}>
-                        {row.reachable ? "Yes" : "No"}
-                      </td>
+                      {hasUnreachableWards && (
+                        <td
+                          style={{
+                            padding: 8,
+                            fontWeight: row.reachable ? 400 : 700,
+                            color: row.reachable ? "var(--accent-sage)" : "#b51f24",
+                          }}
+                        >
+                          {row.reachable ? "Yes" : "NO"}
+                        </td>
+                      )}
                       <td style={{ padding: 8, minWidth: 110 }}>
                         <div className="mono">
                           {row.reachable && row.eta_min != null
@@ -467,7 +496,7 @@ export const PlannerRoiPage: React.FC = () => {
                               ? Number(row.delta_min.toFixed(1)) < 0
                                 ? "var(--accent-sage)"
                                 : Number(row.delta_min.toFixed(1)) > 0
-                                  ? "#92400e"
+                                  ? "#5f5950"
                                   : undefined
                               : undefined,
                           fontWeight:
@@ -487,6 +516,17 @@ export const PlannerRoiPage: React.FC = () => {
               </tbody>
             </table>
           </div>
+          {triage.length > 5 && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setShowAllWards((v) => !v)}
+              style={{ marginTop: 10, fontSize: 12.5, padding: "6px 14px", borderRadius: 999 }}
+            >
+              {showAllWards ? "Show fewer neighborhoods" : `Show all ${triage.length} neighborhoods`}
+            </button>
+          )}
+          </>
         )}
       </div>
     </div>

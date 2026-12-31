@@ -138,7 +138,7 @@ export const WomenSafetyPage: React.FC = () => {
         className="card"
         style={{
           background: "var(--accent-sage-soft)",
-          borderColor: "#2c5e4f44",
+          borderColor: "#137a5544",
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
@@ -192,7 +192,7 @@ export const WomenSafetyPage: React.FC = () => {
             <span style={{ fontSize: 14, fontWeight: 600 }}>
               {engineerView
                 ? "Share anonymous alert with simulated patrol (#A9F2)"
-                : "Share anonymous dark-street alert (practice mode)"}
+                : "Share anonymous dark-street alert (SIMULATED)"}
             </span>
             <button
               type="button"
@@ -353,7 +353,7 @@ export const WomenSafetyPage: React.FC = () => {
 
         <div className="card">
           <span className="badge-simulated">
-            {engineerView ? "Simulated Patrol #A9F2" : "Practice Patrol Alert"}
+            {engineerView ? "Simulated Patrol #A9F2" : "SIMULATED Patrol Alert"}
           </span>
           <h2 className="serif-title" style={{ margin: "8px 0 10px", fontSize: 22 }}>
             What Gets Shared
@@ -364,7 +364,7 @@ export const WomenSafetyPage: React.FC = () => {
               aria-live="polite"
               style={{
                 background: "var(--accent-sage-soft)",
-                border: "1px solid #2c5e4f33",
+                border: "1px solid #137a5533",
                 borderRadius: 12,
                 padding: 12,
                 fontSize: 13,

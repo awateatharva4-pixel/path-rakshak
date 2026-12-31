@@ -111,6 +111,7 @@ export const BenchmarksPage: React.FC = () => {
   } | null>(null);
   const [benchRetryTick, setBenchRetryTick] = useState<number>(0);
   const [loadingBench, setLoadingBench] = useState<boolean>(false);
+  const [sweepTier, setSweepTier] = useState<"all" | 0 | 10 | 28 | 45>(45);
 
   const benchKey = `${apiBaseUrl}::${cityId}::${forceMock ? "mock" : "live"}::${benchRetryTick}`;
   const simRows = simulation?.benchmark_rows ?? [];
@@ -285,23 +286,7 @@ export const BenchmarksPage: React.FC = () => {
               : "—"}
           </div>
           <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
-            {simSourcePlain(simulation?.source)}
-          </div>
-        </div>
-
-        <div className="card">
-          <div style={{ fontSize: 12, color: "var(--text-muted)", fontWeight: 600 }}>
-            Big-City 50k Test
-          </div>
-          <div style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }} className="tabular">
-            {health?.benchmark_50k_ms != null
-              ? `${health.benchmark_50k_ms.toFixed(1)} ms`
-              : "Off"}
-          </div>
-          <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
-            {health?.benchmark_50k_ms != null
-              ? "50,000-road stress test"
-              : "Disabled on free tier"}
+            {simSourcePlain(simulation?.source)} · incl. API round-trip
           </div>
         </div>
       </div>
@@ -557,9 +542,34 @@ export const BenchmarksPage: React.FC = () => {
                 ? cityPlainName(baseMap.city_id, baseMap.display_name)
                 : "Loading city..."}
           </h2>
-          {simulation && (
-            <span className="pill">{simSourcePlain(simulation.source)}</span>
-          )}
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <div style={{ display: "inline-flex", gap: 4, flexWrap: "wrap" }} role="group" aria-label="Filter sweep by flood severity">
+              {(["all", 0, 10, 28, 45] as const).map((tier) => {
+                const active = sweepTier === tier;
+                return (
+                  <button
+                    key={String(tier)}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setSweepTier(tier)}
+                    style={{
+                      padding: "4px 10px",
+                      borderRadius: 999,
+                      border: `1px solid ${active ? "var(--accent-sage)" : "var(--border-subtle)"}`,
+                      background: active ? "var(--accent-sage)" : "var(--bg-surface)",
+                      color: active ? "#ffffff" : "var(--text-secondary)",
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {tier === "all" ? "All" : `${tier}%`}
+                  </button>
+                );
+              })}
+            </div>
+            <span className="badge-verified">Verified v5 Sweep</span>
+          </div>
         </div>
 
         {activeBenchError && rows.length === 0 ? (
@@ -631,7 +641,12 @@ export const BenchmarksPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => {
+                {(sweepTier === "all"
+                  ? rows
+                  : rows.filter((r) => Math.abs(r.severity_pct - sweepTier) < 1.5).length > 0
+                    ? rows.filter((r) => Math.abs(r.severity_pct - sweepTier) < 1.5)
+                    : rows
+                ).map((r) => {
                   const gtfsMeta = GTFS_LABELS[r.gtfs_mode as GtfsMode];
                   const gtfsText = engineerView
                     ? r.gtfs_mode
@@ -671,10 +686,9 @@ export const BenchmarksPage: React.FC = () => {
                       <td style={{ padding: 8, whiteSpace: "nowrap" }} className="mono">
                         {r.effective_er_min.toFixed(1)} min
                       </td>
-                      <td style={{ padding: 8, whiteSpace: "nowrap" }} className={engineerView ? "mono" : undefined}>
-                        {engineerView
-                          ? `${r.max_edge_load_ratio.toFixed(2)}×`
-                          : formatCrowdingLabel(r.max_edge_load_ratio)}
+                      <td style={{ padding: 8, whiteSpace: "nowrap" }} className="mono">
+                        {r.max_edge_load_ratio.toFixed(2)}×
+                        {engineerView ? "" : ` (${formatCrowdingLabel(r.max_edge_load_ratio)})`}
                       </td>
                       <td style={{ padding: 8 }} className="mono">
                         {r.safe_lit_share_pct.toFixed(1)}%
