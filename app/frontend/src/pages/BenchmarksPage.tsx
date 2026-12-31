@@ -7,10 +7,10 @@ import {
   cleanPoiName,
   formatCrowdingLabel,
   GTFS_LABELS,
-  POLICY_LABELS,
+  policyModePlainLabel,
   simSourcePlain,
 } from "../utils/plainLabels";
-import type { BenchmarkRow, GtfsMode, PolicyMode } from "../types/api";
+import type { BenchmarkRow, GtfsMode } from "../types/api";
 
 const TechnicalNotesDetails: React.FC<{
   defaultOpen: boolean;
@@ -80,9 +80,7 @@ const TechnicalNotesDetails: React.FC<{
 };
 
 function policyPlainLabel(mode: string, engineerView: boolean): string {
-  const entry = POLICY_LABELS[mode as PolicyMode];
-  if (!entry) return mode;
-  return engineerView ? `${entry.label} (${mode})` : entry.label;
+  return policyModePlainLabel(mode, engineerView);
 }
 
 export const BenchmarksPage: React.FC = () => {

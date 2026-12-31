@@ -109,6 +109,21 @@ export const POLICY_LABELS: Record<
   },
 };
 
+const EXTRA_BENCHMARK_MODE_LABELS: Record<string, string> = {
+  naive_gps: "Normal GPS",
+  fastest: "Fastest",
+};
+
+export function policyModePlainLabel(mode: string, engineerView = false): string {
+  const entry = POLICY_LABELS[mode as PolicyMode];
+  const label = entry?.label ?? EXTRA_BENCHMARK_MODE_LABELS[mode];
+  if (!label) {
+    const humanized = mode.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+    return engineerView ? `${humanized} (${mode})` : humanized;
+  }
+  return engineerView ? `${label} (${mode})` : label;
+}
+
 export const GTFS_LABELS: Record<GtfsMode, { label: string; engineerLabel: string }> = {
   full_gtfs: { label: "All Buses & Metro", engineerLabel: "full_gtfs" },
   osm_bus_fallback: { label: "Basic Bus Map", engineerLabel: "osm_bus_fallback" },

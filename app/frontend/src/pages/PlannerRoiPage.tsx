@@ -44,6 +44,8 @@ export const PlannerRoiPage: React.FC = () => {
     simError,
     policyMode,
     runSimulation,
+    queryKind,
+    setQueryKind,
     setPreviewRepairId,
     setSeverityPct,
     engineerView,
@@ -56,6 +58,15 @@ export const PlannerRoiPage: React.FC = () => {
   const topRoi = planning?.top3 ?? [];
   const pruned = planning?.pruned_candidates ?? [];
   const triage = simulation?.overlays.simulated_er_pre_alert.er_triage_rows ?? [];
+  const corridorsCut = simulation?.scenario.corridors_cut ?? 0;
+  const severityPct = simulation?.scenario.severity_pct ?? 0;
+  const hasUnreachableWards = triage.some((row) => !row.reachable);
+  const roadsAreClosed = corridorsCut > 0 || severityPct > 0 || hasUnreachableWards;
+  const isSingleTripFilter = queryKind !== "city_sweep";
+  const roiSkippedForFilter =
+    roadsAreClosed &&
+    isSingleTripFilter &&
+    (planning?.total_disrupted_candidates ?? 0) === 0;
 
   const maxEta = Math.max(
     1,
@@ -112,11 +123,87 @@ export const PlannerRoiPage: React.FC = () => {
               {loadingSim ? "Retrying…" : "Retry"}
             </button>
           </div>
-        ) : !simulation ? (
+        ) : !simulation || (loadingSim && topRoi.length === 0) ? (
           <p role="status" aria-live="polite" style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0 }}>
-            Loading repair priority simulation...
+            {!simulation
+              ? "Loading repair priority simulation..."
+              : "Updating repair priorities for this flood level..."}
           </p>
-        ) : simulation !== null && topRoi.length === 0 ? (
+        ) : topRoi.length === 0 && roiSkippedForFilter ? (
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "flex-start",
+              gap: 10,
+              padding: 12,
+              borderRadius: 12,
+              background: "var(--bg-muted)",
+            }}
+          >
+            <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0 }}>
+              Repair rankings aren&apos;t computed for a single-trip filter on a cold cache. Switch to Whole City to rank single-road fixes for this flood level.
+            </p>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={loadingSim}
+              onClick={() => {
+                setQueryKind("city_sweep");
+              }}
+            >
+              Load Whole City Rankings
+            </button>
+          </div>
+        ) : topRoi.length === 0 && roadsAreClosed ? (
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "flex-start",
+              gap: 10,
+              padding: 12,
+              borderRadius: 12,
+              background: "var(--bg-muted)",
+            }}
+          >
+            <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0 }}>
+              No single repair changed top-3 reach under this filter — try Whole City or a different flood level.
+            </p>
+            {isSingleTripFilter ? (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={loadingSim}
+                onClick={() => {
+                  setQueryKind("city_sweep");
+                }}
+              >
+                Switch to Whole City
+              </button>
+            ) : severityPct < majorFloodCut - 1 ? (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  setSeverityPct(majorFloodCut, true);
+                }}
+              >
+                Try Major Flood (45%)
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  navigate("/console");
+                }}
+              >
+                Open Map Controls
+              </button>
+            )}
+          </div>
+        ) : topRoi.length === 0 ? (
           <div
             style={{
               display: "flex",

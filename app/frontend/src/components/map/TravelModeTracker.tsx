@@ -783,6 +783,11 @@ export const TravelModeTracker: React.FC<TravelModeTrackerProps> = ({
                 {totalKm > 0 ? `${coveredKm.toFixed(1)} / ${totalKm.toFixed(1)} km · ` : ""}
                 {pct >= 100 ? "Done" : `Est. ~${remMins} min (${modeCfg.speedKmh} km/h)`}
               </div>
+              {pct < 100 && (
+                <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 1 }}>
+                  Mode-speed estimate · Steps show base road time
+                </div>
+              )}
             </div>
             <button
               type="button"

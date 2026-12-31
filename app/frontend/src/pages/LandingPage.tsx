@@ -842,7 +842,7 @@ export const LandingPage: React.FC = () => {
             </p>
             <div className="landing-badges">
               <span className="landing-sim-badge" style={{ fontSize: 12 }}>
-                Practice Mode · Simulated
+                Live Solver · Simulated Floods
               </span>
               <span
                 className="landing-city-badge"

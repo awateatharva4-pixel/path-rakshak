@@ -4,7 +4,7 @@
 **INCURSION 2027 · Track 5 (Survival City) · Problem Statement `SC-1`:**  
 *Resilient Urban Mobility: Maintaining Transportation Connectivity During Infrastructure Failures*
 
-**License:** [MIT License](LICENSE) · **Runtime:** Pure Python (`fastapi`, `pydantic`, `uvicorn`) + React/TypeScript/MapLibre GL JS · **Zero PII · Zero Live Infrastructure Risk**
+**License:** [MIT License](LICENSE) · **Notices & Data Attribution:** [NOTICE.md](NOTICE.md) · **Runtime:** Pure Python (`fastapi`, `pydantic`, `uvicorn`) + React/TypeScript/MapLibre GL JS · **0 B PII · Zero Live Infrastructure Risk**
 
 ---
 
@@ -12,9 +12,12 @@
 
 | Deliverable | Link |
 | --- | --- |
-| **Live Demo URL** (Unified Single-Origin Render Docker) | `[PASTE_LIVE_RENDER_URL_HERE]` |
-| **3–5 Min Demo Video URL** | `[PASTE_DEMO_VIDEO_URL_HERE]` |
-| **GitHub Repository URL** | `[PASTE_GITHUB_REPO_URL_HERE]` |
+| **Live Demo (Frontend, Vercel)** | [https://path-rakshak-seven.vercel.app](https://path-rakshak-seven.vercel.app) |
+| **Live Backend API (Render)** | [https://path-rakshak.onrender.com](https://path-rakshak.onrender.com) (health: [`/health`](https://path-rakshak.onrender.com/health) · OpenAPI: [`/docs`](https://path-rakshak.onrender.com/docs)) |
+| **GitHub Repository** | [https://github.com/awateatharva4-pixel/path-rakshak](https://github.com/awateatharva4-pixel/path-rakshak) |
+| **3–5 Min Demo Video URL** | `[ADD_YOUTUBE_OR_DRIVE_VIDEO_LINK_BEFORE_SUBMIT]` |
+
+> **Deployment Topology:** Production runs as a **split deploy** — static React/MapLibre SPA on **Vercel** talking over CORS (`PR_CORS_ORIGINS`) to the pure-Python Docker FastAPI service on **Render Free Tier** (`~122 MB / 512 MB` RAM). A **unified single-origin Docker Blueprint** ([render.yaml](render.yaml)) is also included for 1-command offline or single-host deployment.
 
 ---
 
@@ -42,7 +45,7 @@ flowchart LR
     subgraph Bundle["2. Deterministic Baked Bundles (app/data/)"]
         SQL["city_graph.sqlite<br/>(8 tables, metadata & POIs)"]
         CSR["city_csr.bin<br/>(PRCSR001 binary, fwd+rev CSR)"]
-        GEO["base_map.geojson(.gz)<br/>(313 KB gzipped Bengaluru)"]
+        GEO["base_map.geojson(.gz)<br/>(340 KB gzipped Bengaluru)"]
     end
 
     BAKER --> SQL
@@ -62,7 +65,7 @@ flowchart LR
     GEO --> API
 
     subgraph Frontend["4. React + TypeScript + MapLibre GL JS SPA"]
-        UI["Single-Canvas Map UI<br/>(Safe-Lit, Step-Free, SOS, ROI, SIMULATED overlays)"]
+        UI["Single-Canvas Map UI<br/>(Safe-Lit, Step-Free, TravelModeTracker,<br/>14k Fuzzy Search, Emergency Fallback, SOS, ROI)"]
     end
 
     API <-->|"REST JSON & .geojson.gz<br/>(Single Origin or CORS)"| UI
@@ -135,11 +138,9 @@ docker run --rm -p 8000:8000 path-rakshak
 
 - Open `http://127.0.0.1:8000/` for the full UI and `http://127.0.0.1:8000/health` for container health status.
 
-### 6. Render Unified Blueprint Deploy (`render.yaml`)
-The repo-root [render.yaml](render.yaml) is auto-discovered by Render and deploys the unified Docker service (`runtime: docker`, `plan: free`, `dockerfilePath: ./app/Dockerfile`, `dockerContext: ./app`, `healthCheckPath: /health`) serving both API and React UI from **one single-origin URL**.
-
-- [app/render.yaml](app/render.yaml) is kept aligned for reference and points back to root `../render.yaml`.
-- **Optional Split Deploy (Vercel Frontend → Render Backend):** Set `VITE_API_BASE_URL=https://<your-render-service>.onrender.com` (no trailing slash; see [app/frontend/.env.example](app/frontend/.env.example)) in Vercel, and set `PR_CORS_ORIGINS=https://<your-vercel-app>.vercel.app` on Render.
+### 6. Deployment: Split (Vercel + Render) & Unified Docker Blueprint (`render.yaml`)
+- **Live Split Deploy (Production):** The static React/MapLibre SPA is deployed on **Vercel** (`https://path-rakshak-seven.vercel.app`) with `VITE_API_BASE_URL=https://path-rakshak.onrender.com` (no trailing slash; see [app/frontend/.env.example](app/frontend/.env.example)), calling the **Render** FastAPI backend (`https://path-rakshak.onrender.com`) configured with `PR_CORS_ORIGINS=https://path-rakshak-seven.vercel.app,https://pathrakshak.vercel.app`.
+- **Unified Single-Origin Docker Blueprint (`render.yaml`):** The repo-root [render.yaml](render.yaml) is auto-discovered by Render and can also serve **both** the API and compiled React UI from one single-origin container (`runtime: docker`, `plan: free`, `dockerfilePath: ./app/Dockerfile`, `dockerContext: ./app`, `healthCheckPath: /health`, `~122 MB / 512 MB` RAM). [app/render.yaml](app/render.yaml) is kept aligned for reference.
 
 ---
 
@@ -150,7 +151,7 @@ The repo-root [render.yaml](render.yaml) is auto-discovered by Render and deploy
 | `PR_DATA_DIR` | Backend | `<app>/data` (`/app/app/data` in Docker) | Directory containing `cities_manifest.json` and baked city folders |
 | `PR_FRONTEND_DIST` | Backend | `<app>/frontend/dist` (`/app/app/frontend/dist` in Docker) | Built SPA directory mounted at `/` when `index.html` is present |
 | `PR_CORS_ORIGINS` | Backend | Localhost dev origins | Comma-separated allowed frontend origins (no trailing slash) for split deploys |
-| `PR_ALLOW_DEMO_BURST` | Backend / Render | `"1"` (code + `render.yaml`) | Enables the controlled demo 5-confirm burst path for judge walkthroughs; set `"0"` for strict anti-burst mode |
+| `PR_ALLOW_DEMO_BURST` | Backend / Render | `"0"` (`render.yaml`) | Strict anti-burst mode in production (`"0"`); set `"1"` only if enabling controlled demo 5-confirm burst walkthroughs |
 | `VITE_API_BASE_URL` | Frontend (build-time) | `""` (empty) | Leave empty for unified Docker/Render or Vite proxy; set backend URL only for split deploys |
 | `PORT` | Runtime | `8000` | HTTP bind port injected by Render / Docker (`--port ${PORT:-8000}`) |
 | `PYTHONPATH` | Backend | `/app` (Docker) | Repo parent path enabling `uvicorn app.backend.main:app` imports |
@@ -161,8 +162,8 @@ The repo-root [render.yaml](render.yaml) is auto-discovered by Render and deploy
 
 1. **`synthetic_pilot` @ `44.8%` Flood Cut:** Load the controlled 6-ward network (`49` total corridors / `29` primary road+bridge+GTFS-ride corridors). Compare `naive_gps` (`50.0%` access, `3` isolated wards, `34.84m` avg, `35.61m` ER, `84.1%` lit, `56.5%` step-free) against `combined` (`83.3%` access, `1` isolated ward, `26.27m` avg, `24.54m` ER, **`100.0%` lit + `100.0%` step-free**, `0.99×` load).
 2. **Apply `#1 B4_SouthEast_Culvert` Repair:** Trigger the Top-1 ROI recommendation under `44.8%` disruption and watch essential access jump **`83.3% → 100.0%`** (`0` isolated wards), avg travel drop to **`20.82m`**, and ER ETA drop to **`19.18m`**.
-3. **Switch to Real-City `bengaluru` (`14,376` Corridors):** Stream the pre-compressed `base_map.geojson.gz` (`320,768 B` wire, `18.45×` gzip compression, `10,510` nodes, `28,169` directed edges, `20` demand zones, `55` essential POIs). Observe the live `44.8%` resilience jump: `naive_gps` `40.0%` access (`12` isolated) → `combined` + `full_gtfs` **`75.0%`** (`5` isolated, `96.8%` lit, `100.0%` step-free), and **`80.0%`** after `#1` repair (`B4_Nagarabhavi_Road` / `B3_Millers_Road_Underpa` / `B5_20th_Main_Road`).
-4. **Custom A→B & Nearest-ER SOS:** Pick any origin/destination pair or trigger Nearest-ER SOS to compute deterministic multimodal paths (with `SIMULATED ER Pre-Alert` comparison card).
+3. **Switch to Real-City `bengaluru` (`14,376` Roads / `28,169` Directed Edges / `10,510` Nodes):** Stream the pre-compressed `base_map.geojson.gz` (`347,794 B` wire / `339.6 KB`, `17.32×` gzip compression vs `6.02 MB` raw, `20` demand zones, `55` essential POIs). Under the **`45%` Major Flood** disruption (`4,752` closed roads avoided), Essential Access jumps **`40.0% → 75.0%`** (`12 → 5` isolated zones) and Hospital ER time drops **`37.4 min → 25.9 min`** (Safe-Lit + `full_gtfs`; `26.05 min` under full `combined` multi-objective weighting, `96.8%` lit, `100.0%` step-free), reaching **`80.0%`** after `#1` repair (`B4_Nagarabhavi_Road` / `B3_Millers_Road_Underpa` / `B5_20th_Main_Road`).
+4. **14k Fuzzy Road Search, `TravelModeTracker` & Emergency Fallback:** Search any of Bengaluru's `14,376` streets with typo-tolerant client-side fuzzy matching (`roadSearch.ts`), track live simulated route progression with **`TravelModeTracker`**, and test **`emergency fallback`** routing (`solve_emergency_fallback`) when primary corridors are severed — alongside Nearest-ER SOS and the `SIMULATED ER Pre-Alert` card.
 5. **Women's Safe-Lit Mode + `#A9F2` Cue:** Toggle `safe_lit` to show the split-invariant darkness penalty (`4.0 * base_time_min`, total `5.0 * bt` free-flow on unlit segments) routing commuters onto verified `official_gis` lit corridors alongside the `SIMULATED Police #A9F2` visibility cue.
 6. **5-Confirm Zero-PII Guard + PII `400` Reject:** Submit a synthetic fault report note containing an email or phone number to confirm immediate **HTTP `400`** rejection by the NFKC zero-width anti-bypass scrubber, then complete the 5-confirm quorum gate (`S8_South_Underpass` in `synthetic_pilot` / `C_770_Kanakapura_Road` in `bengaluru`) using salted SHA-256 ephemeral nonces and verify the live reroute delta.
 
@@ -183,7 +184,7 @@ Exact values reproduced from `city_graph.sqlite` (`preset_sweeps`) and documente
 | `combined` | `full_gtfs` | `1` | `none` | **`83.3%`** | **`1`** | **`26.27m`** | **`24.54m`** | **`100.0%`** | **`100.0%`** | **`0.99×`** |
 | `combined` | `full_gtfs` | `1` | **`B4_SouthEast_Culvert`** | **`100.0%`** | **`0`** | **`20.82m`** | **`19.18m`** | **`100.0%`** | **`100.0%`** | **`1.19×`** |
 
-### `bengaluru` (20 Demand Zones · 14,376 Corridors · 28,169 Directed Edges)
+### `bengaluru` (20 Demand Zones · 14,376 Roads · 28,169 Directed Edges · 10,510 Nodes)
 
 | Policy (`mode`) | Transit (`gtfs_mode`) | Crowd | Repair | Access % | Isolated | Avg Time | ER Time | Lit % | Step-Free % | Max Load |
 | --- | --- | :---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -191,12 +192,13 @@ Exact values reproduced from `city_graph.sqlite` (`preset_sweeps`) and documente
 | `combined` | `road_only` | `1` | `none` | `40.0%` | `12` | `38.28m` | `39.70m` | `96.5%` | `100.0%` | `3.42×` |
 | `combined` | `osm_bus_fallback` | `1` | `none` | `70.0%` | `6` | `29.71m` | `30.61m` | `84.0%` | `100.0%` | `3.42×` |
 | `fastest_msa` | `full_gtfs` | `1` | `none` | `75.0%` | `5` | `23.80m` | `24.66m` | `86.4%` | `96.5%` | `1.73×` |
+| `safe_lit` | `full_gtfs` | `1` | `none` | **`75.0%`** | **`5`** | `24.92m` | **`25.92m`** | **`96.8%`** | `96.9%` | `2.77×` |
 | `combined` | `full_gtfs` | `1` | `none` | **`75.0%`** | **`5`** | **`24.97m`** | **`26.05m`** | **`96.8%`** | **`100.0%`** | **`2.77×`** |
 | `combined` | `full_gtfs` | `1` | `B3_Millers_Road_Underpa` | `80.0%` | `4` | `23.46m` | `24.47m` | `96.8%` | `100.0%` | `2.77×` |
 | `combined` | `full_gtfs` | `1` | **`B4_Nagarabhavi_Road`** | **`80.0%`** | **`4`** | **`22.76m`** | **`23.56m`** | `82.0%` | **`100.0%`** | `5.47×` |
 | `combined` | `full_gtfs` | `1` | `B5_20th_Main_Road` | `80.0%` | `4` | `22.77m` | `23.85m` | `83.9%` | `100.0%` | `2.60×` |
 
-> **Why Bengaluru stays at `35.35%` realized road+bridge cut at the `44.8%` slider stop:** elevated flyovers and bridges are intentionally shielded from surface waterlogging (`0` flyovers in flood tiers 1–2; `100%` of underpasses/subways flood in tiers 1–2).
+> **45% Major Flood live note:** Under the `45%` Major Flood preset (`44.8%` SQLite sweep cut), **`4,752` closed roads** are avoided while elevated flyovers and bridges remain shielded from surface waterlogging (`0` flyovers in flood tiers 1–2; `100%` of underpasses/subways flood in tiers 1–2). Hospital ER time improves from **`37.4 min → 25.9 min`** (`safe_lit` + `full_gtfs`; `26.05 min` for `combined`).
 
 ---
 
@@ -209,7 +211,7 @@ All Round 1 pitch-deck figures are transparently reconciled against the frozen R
 | `synthetic_pilot` `naive_gps` @ `44.8%` | `41.46m` avg · `45.42m` ER · `77.5%` lit | **`34.84m` avg · `35.61m` ER · `84.1%` lit** | Added `MAX_BPR_RATIO = 2.5` congestion cap + replaced flat `+15.0 min` darkness penalty with split-invariant `4.0 * bt` (`5.0 * bt` total free-flow) |
 | `synthetic_pilot` `combined` @ `44.8%` | `83.3%` · `26.27m` · `24.54m` ER · `100%` lit/step · `0.99×` | **`83.3%` · `26.27m` · `24.54m` ER · `100%` lit/step · `0.99×`** | **Exact parity match** |
 | Corridor count (`synthetic_pilot`) | `29` primary corridors | **`49` total corridors** (`29` primary + `20` board/alight/xfer/bus links) | Same underlying graph; `v5` exposes transit boarding/alighting/transfer links explicitly as `corridors` rows |
-| Process Memory (RSS) | `<25 MB` standalone solver script | **`~52–72 MB` full FastAPI server** (`<< 512 MB` Render Free Tier) | Standalone solver RSS vs. full ASGI HTTP server (`uvicorn` + `fastapi` + `pydantic` + loaded CSR) |
+| Process Memory (RSS) | `<25 MB` standalone solver script | **`~122 MB / 512 MB` RAM on Render Free Tier** | Standalone solver RSS vs. full ASGI HTTP server (`uvicorn` + `fastapi` + `pydantic` + loaded Bengaluru CSR graph) |
 | Darkness penalty formula | `3.0 * bt + 15.0` min | **`4.0 * bt`** (total `5.0 * bt` free-flow) | Eliminates OSM degree-2 node-splitting inflation (`+15 * N` min per subdivided way) |
 
 ---
@@ -249,6 +251,8 @@ All Round 1 pitch-deck figures are transparently reconciled against the frozen R
 ---
 
 ## Guideline #05 — Open-Source Libraries, Data Licenses & AI Disclosure
+
+Full attribution, ODbL 1.0 notices, K-GIS / GTFS credits, and the `0 B` PII & `SIMULATED` overlays statement are maintained in **[NOTICE.md](NOTICE.md)**.
 
 ### Software Libraries
 | Layer | Package | License |
@@ -290,4 +294,4 @@ Full mathematical derivations and parameter justifications are documented in [RE
 
 ## Ready-to-Paste Unstop Project Summary
 
-> **Path Rakshak (`SC-1` — Team Shadow, KIT's College of Engineering, Kolhapur)** is a zero-PII, pure-Python multimodal urban mobility resilience engine that keeps citizens connected to hospitals, schools, and markets during floods and infrastructure failures. It pre-bakes OpenStreetMap, K-GIS official Bengaluru streetlights/flood points, and BMTC/Namma Metro GTFS into deterministic SQLite + `PRCSR001` binary CSR graphs (`synthetic_pilot`: 49 corridors; `bengaluru`: 14,376 corridors, 28,169 directed edges, 313 KB gzipped GeoJSON). Its lightweight FastAPI backend (`~52–72 MB` RSS, zero `numpy`/`osmnx` at runtime) couples road, bridge, and transit links via quadratic BPR crowding + MSWA `d=1` equilibrium averaging, a split-invariant darkness penalty (`4.0 * bt`) for women's safe-lit night routing, an ephemeral RAM-only 5-confirm fault guard with NFKC anti-bypass PII scrubbing, and ranked Top-3 repair ROI recommendations. Under a `44.8%` disruption cut, Path Rakshak lifts essential access from `50.0% → 83.3%` (`100.0%` after `#1 B4_SouthEast_Culvert` repair) on `synthetic_pilot` and `40.0% → 75.0%` (`80.0%` after Top-1 repair) on `bengaluru`, with `100.0%` step-free routing and explicit `SIMULATED` operational overlays. Ships as a single-origin unified Docker container (`Render Free Tier` ready) with offline fallback.
+> **Path Rakshak (`SC-1` — Team Shadow, KIT's College of Engineering, Kolhapur)** is a zero-PII, pure-Python multimodal urban mobility resilience engine that keeps citizens connected to hospitals, schools, and markets during floods and infrastructure failures. It pre-bakes OpenStreetMap (`© OpenStreetMap contributors`, ODbL 1.0), K-GIS official Bengaluru streetlights/flood points, and BMTC/Namma Metro GTFS into deterministic SQLite + `PRCSR001` binary CSR graphs (`synthetic_pilot`: 49 corridors; `bengaluru`: 14,376 roads, 28,169 directed edges, 10,510 nodes, 340 KB gzipped GeoJSON). Its lightweight FastAPI backend (`~122 MB / 512 MB` RAM on Render Free Tier, zero `numpy`/`osmnx` at runtime) couples road, bridge, and transit links via quadratic BPR crowding + MSWA `d=1` equilibrium averaging, a split-invariant darkness penalty (`4.0 * bt`) for women's safe-lit night routing, an ephemeral RAM-only 5-confirm fault guard with NFKC anti-bypass PII scrubbing, `emergency fallback` routing, client-side `14k` fuzzy road search, `TravelModeTracker`, and ranked Top-3 repair ROI recommendations. Under a `45%` Major Flood disruption (`4,752` closed roads avoided), Path Rakshak lifts Bengaluru essential access from `40.0% → 75.0%` (`80.0%` after Top-1 repair) and cuts Hospital ER time from `37.4 min → 25.9 min` (with `100.0%` step-free routing under `combined` and explicit `SIMULATED` operational overlays), and lifts `synthetic_pilot` access from `50.0% → 83.3%` (`100.0%` after `#1 B4_SouthEast_Culvert` repair). Live split deploy: Vercel frontend (`https://path-rakshak-seven.vercel.app`) + Render Docker API (`https://path-rakshak.onrender.com`), with unified single-origin Docker Blueprint fallback.

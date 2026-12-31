@@ -388,7 +388,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
       <div
         style={{
           borderBottom: "1px solid rgba(221, 214, 199, 0.78)",
-          paddingBottom: 7,
+          paddingBottom: 5,
           display: "flex",
           justifyContent: "space-between",
           alignItems: "flex-start",
@@ -631,7 +631,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
         >
           What matters most?
         </div>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 5 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4 }}>
           {POLICY_ORDER.map((slug) => {
             const active = policyMode === slug;
             const m = POLICY_LABELS[slug];
@@ -640,7 +640,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
                 key={slug}
                 type="button"
                 className={active ? "glass-tile-active" : "glass-tile"}
-                style={{ minHeight: 40, padding: "6px 8px", textAlign: "left", cursor: "pointer" }}
+                style={{ minHeight: 38, padding: "5px 8px", textAlign: "left", cursor: "pointer" }}
                 onClick={() => setPolicyMode(slug)}
                 aria-pressed={active}
               >
@@ -675,7 +675,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
         role="group"
         aria-labelledby="flood-group-label"
         className="glass-well"
-        style={{ display: "flex", flexDirection: "column", gap: 5, padding: "7px 8px", borderRadius: 12 }}
+        style={{ display: "flex", flexDirection: "column", gap: 4, padding: "6px 8px", borderRadius: 12 }}
       >
         <div id="flood-group-label" style={{ fontSize: 12, fontWeight: 700, color: "var(--text-secondary)" }}>
           How bad is the flood?
@@ -694,8 +694,8 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
                 aria-pressed={active}
                 className={active ? "glass-tile-active" : "glass-tile"}
                 style={{
-                  minHeight: 40,
-                  padding: "4px 2px",
+                  minHeight: 38,
+                  padding: "3px 2px",
                   fontSize: 12,
                   fontWeight: 700,
                   lineHeight: 1.15,
@@ -1091,8 +1091,8 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
 
       <div
         style={{
-          marginTop: 6,
-          padding: "8px 0 4px",
+          marginTop: 4,
+          padding: "4px 0 2px",
           flexShrink: 0,
         }}
       >
@@ -1100,7 +1100,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
           type="button"
           className="btn btn-ink"
           onClick={onOpenSteps}
-          style={{ width: "100%", borderRadius: 12, minHeight: 40, padding: "8px 14px" }}
+          style={{ width: "100%", borderRadius: 12, minHeight: 38, padding: "7px 14px" }}
         >
           <ListOrdered size={15} aria-hidden="true" /> See Turn-by-Turn Steps
         </button>
