@@ -735,6 +735,47 @@ button:disabled {
   transition: max-height 240ms var(--ease-calm), transform 240ms var(--ease-calm);
 }
 
+.console-floating-panel.is-desktop-collapsed {
+  transform: translateX(-105%);
+  pointer-events: none;
+}
+
+.desktop-panel-collapse {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 160ms ease, color 160ms ease;
+}
+
+.desktop-panel-collapse:hover {
+  border-color: var(--accent-sage);
+  color: var(--accent-sage);
+}
+
+.desktop-panel-reopen {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 26;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
 .console-panel-body {
   display: flex;
   flex-direction: column;
@@ -1203,12 +1244,21 @@ button:disabled {
     border-left: 1px solid rgba(212, 204, 188, 0.90);
     padding: 12px;
   }
+  .desktop-panel-collapse,
+  .desktop-panel-reopen {
+    display: none !important;
+  }
+  .console-floating-panel.is-desktop-collapsed {
+    transform: none;
+    pointer-events: auto;
+  }
   .console-floating-panel.is-sheet-collapsed {
     min-height: 0;
-    max-height: 152px;
+    max-height: 112px;
     overflow: hidden;
   }
-  .console-floating-panel.is-sheet-collapsed .console-panel-body {
+  .console-floating-panel.is-sheet-collapsed .console-panel-body,
+  .console-floating-panel.is-sheet-collapsed .mobile-quick-actions {
     display: none;
   }
   .map-layers-btn {

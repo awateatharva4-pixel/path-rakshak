@@ -89,38 +89,6 @@ const FALLBACK_HOSPITALS: SuggestionItem[] = [
   { id: "H14_St_Marthas_Hospital", label: "St. Martha's Hospital" },
 ];
 
-interface PresetTrip {
-  label: string;
-  originId: string;
-  originLabel: string;
-  destinationId: string;
-  destinationLabel: string;
-}
-
-const PRESET_TRIPS: PresetTrip[] = [
-  {
-    label: "Cheluvadi Palya → Victoria",
-    originId: "W11",
-    originLabel: "Cheluvadi Palya",
-    destinationId: "H1_Victoria_Hospital",
-    destinationLabel: "Victoria Hospital",
-  },
-  {
-    label: "Jayanagar → St. John's",
-    originId: "W18",
-    originLabel: "Jayanagar",
-    destinationId: "H2_St_John_s_Medical_Coll",
-    destinationLabel: "St. John's Medical College Hospital",
-  },
-  {
-    label: "Sarakki → Jayadeva",
-    originId: "W20",
-    originLabel: "Sarakki",
-    destinationId: "H4_Sri_Jayadeva_Institute",
-    destinationLabel: "Sri Jayadeva Institute of Cardiology",
-  },
-];
-
 function readInitialTravelMode(): TravelModeId {
   try {
     const saved = window.sessionStorage.getItem("pr_travel_mode") as TravelModeId | null;
@@ -474,7 +442,6 @@ export const LandingPage: React.FC = () => {
   const [destination, setDestination] = useState<string>("Victoria Hospital");
   const [destinationId, setDestinationId] = useState<string | null>("H1_Victoria_Hospital");
   const [travelMode, setTravelMode] = useState<TravelModeId>(readInitialTravelMode);
-  const [activePreset, setActivePreset] = useState<string>(PRESET_TRIPS[0].label);
 
   useEffect(() => {
     document.title = "Path Rakshak — Safe Bengaluru Routes";
@@ -526,7 +493,6 @@ export const LandingPage: React.FC = () => {
     setDestination(origin);
     setOriginId(destinationId);
     setDestinationId(originId);
-    setActivePreset("");
   };
 
   const resolveOriginParam = (raw: string): string => {
@@ -918,7 +884,6 @@ export const LandingPage: React.FC = () => {
                     onChange={(e) => {
                       setOrigin(e.target.value);
                       setOriginId(null);
-                      setActivePreset("");
                     }}
                     maxLength={80}
                     placeholder="Starting Bengaluru ward"
@@ -941,7 +906,6 @@ export const LandingPage: React.FC = () => {
                       onClick={() => {
                         setOrigin("");
                         setOriginId(null);
-                        setActivePreset("");
                       }}
                       aria-label="Clear starting ward"
                     >
@@ -979,7 +943,6 @@ export const LandingPage: React.FC = () => {
                     onChange={(e) => {
                       setDestination(e.target.value);
                       setDestinationId(null);
-                      setActivePreset("");
                     }}
                     maxLength={80}
                     placeholder="Hospital, school, market, or ward"
@@ -1002,7 +965,6 @@ export const LandingPage: React.FC = () => {
                       onClick={() => {
                         setDestination("");
                         setDestinationId(null);
-                        setActivePreset("");
                       }}
                       aria-label="Clear destination"
                     >
@@ -1033,32 +995,6 @@ export const LandingPage: React.FC = () => {
                 <option key={d.id} value={d.label} />
               ))}
             </datalist>
-
-            {/* Quick Bengaluru Preset Chips (replaces unsolicited GPS prompt) */}
-            <div
-              className="landing-chips"
-              role="group"
-              aria-label="Suggested Bengaluru routes"
-              style={{ marginTop: 0 }}
-            >
-              {PRESET_TRIPS.map((p) => (
-                <button
-                  key={p.label}
-                  type="button"
-                  className={`landing-chip${activePreset === p.label ? " is-active" : ""}`}
-                  aria-pressed={activePreset === p.label}
-                  onClick={() => {
-                    setOrigin(p.originLabel);
-                    setOriginId(p.originId);
-                    setDestination(p.destinationLabel);
-                    setDestinationId(p.destinationId);
-                    setActivePreset(p.label);
-                  }}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
 
             {/* 4-Mode Travel Selector */}
             <div role="group" aria-label="Travel mode" className="lp-mode-grid">

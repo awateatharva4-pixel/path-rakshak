@@ -3,6 +3,8 @@ import { useNavigate } from "react-router-dom";
 import {
   ArrowLeftRight,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Info,
   ListOrdered,
@@ -114,6 +116,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
 
   const navigate = useNavigate();
   const [sheetExpanded, setSheetExpanded] = useState<boolean>(false);
+  const [desktopCollapsed, setDesktopCollapsed] = useState<boolean>(false);
 
   const kpis = simulation?.kpis;
   const totalWards = simulation?.ward_states?.length ?? null;
@@ -379,12 +382,29 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
   // Only count user-modified non-default toggles so "More options" doesn't show "1 on" on first open.
   const activeMoreCount = (policePing ? 1 : 0) + (gtfsMode !== "full_gtfs" ? 1 : 0);
 
+  const visibleQueryOrder: QueryKind[] = engineerView
+    ? QUERY_ORDER
+    : QUERY_ORDER.filter((q) => q !== "city_sweep");
+
   return (
-    <aside
-      className={`console-floating-panel frosted-panel ${sheetExpanded ? "" : "is-sheet-collapsed"}`}
-      aria-label="Route Controls"
-    >
-      {/* Header + Mobile 2-Snap Sheet Toggle */}
+    <>
+      {desktopCollapsed && (
+        <button
+          type="button"
+          className="desktop-panel-reopen frosted-pill"
+          onClick={() => setDesktopCollapsed(false)}
+          aria-label="Show trip controls"
+          title="Show trip controls"
+        >
+          <span>Plan a trip</span>
+          <ChevronRight size={15} aria-hidden="true" />
+        </button>
+      )}
+      <aside
+        className={`console-floating-panel frosted-panel ${sheetExpanded ? "" : "is-sheet-collapsed"} ${desktopCollapsed ? "is-desktop-collapsed" : ""}`}
+        aria-label="Route Controls"
+      >
+      {/* Header + Collapse Arrow (Desktop ‹/› & Phone ⌄/⌃) */}
       <div
         style={{
           borderBottom: "1px solid rgba(221, 214, 199, 0.78)",
@@ -406,6 +426,16 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
 
         <button
           type="button"
+          className="desktop-panel-collapse"
+          onClick={() => setDesktopCollapsed(true)}
+          aria-label="Hide trip controls"
+          title="Hide panel to view full map"
+        >
+          <ChevronLeft size={16} aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
           className="mobile-sheet-toggle"
           onClick={() => setSheetExpanded((prev) => !prev)}
           aria-expanded={sheetExpanded}
@@ -413,11 +443,11 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
         >
           {sheetExpanded ? (
             <>
-              Minimize <ChevronDown size={14} aria-hidden="true" />
+              Hide <ChevronDown size={15} aria-hidden="true" />
             </>
           ) : (
             <>
-              Controls <ChevronUp size={14} aria-hidden="true" />
+              Plan a trip <ChevronUp size={15} aria-hidden="true" />
             </>
           )}
         </button>
@@ -490,8 +520,8 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
         <div id="where-group-label" style={{ fontSize: 12, fontWeight: 700, color: "var(--text-secondary)" }}>
           Where?
         </div>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 4 }}>
-          {QUERY_ORDER.map((slug) => {
+        <div style={{ display: "grid", gridTemplateColumns: `repeat(${visibleQueryOrder.length}, 1fr)`, gap: 4 }}>
+          {visibleQueryOrder.map((slug) => {
             const active = queryKind === slug;
             const q = QUERY_LABELS[slug];
             return (
@@ -1050,32 +1080,22 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
         </div>
       )}
 
-      {/* Collapsible Secondary Options (collapsed by default in Human View) */}
-      {engineerView ? (
-        <div className="glass-well" style={{ padding: "7px 9px" }}>
-          <div style={{ fontSize: 12, fontWeight: 700, color: "var(--text-secondary)" }}>
-            Fine-tune, compare &amp; alerts
-          </div>
-          {fineTuneControls}
-          {secondaryToggles}
-        </div>
-      ) : (
-        <details className="panel-more-details">
-          <summary className="pr-disclosure-summary">
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-              More options
-              {activeMoreCount > 0 && (
-                <span className="caveat-chip" style={{ marginLeft: 0 }}>
-                  {activeMoreCount} on
-                </span>
-              )}
-            </span>
-            <ChevronDown size={14} aria-hidden="true" className="pr-disclosure-chevron" />
-          </summary>
-          {fineTuneControls}
-          {secondaryToggles}
-        </details>
-      )}
+      {/* Collapsible Secondary Options (stays collapsed even when Dev Mode is ON!) */}
+      <details className="panel-more-details">
+        <summary className="pr-disclosure-summary">
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+            More options
+            {activeMoreCount > 0 && (
+              <span className="caveat-chip" style={{ marginLeft: 0 }}>
+                {activeMoreCount} on
+              </span>
+            )}
+          </span>
+          <ChevronDown size={14} aria-hidden="true" className="pr-disclosure-chevron" />
+        </summary>
+        {fineTuneControls}
+        {secondaryToggles}
+      </details>
 
       <div className="sr-only" aria-live="polite">
         {loadingSim
@@ -1107,5 +1127,6 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
       </div>
       </div>
     </aside>
+    </>
   );
 };

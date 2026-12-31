@@ -843,11 +843,11 @@ function buildCorridorColorExpr(
     isBlocked,
     "#b51f24",
     ["boolean", ["feature-state", "caution"], false],
-    "#eb6a00",
+    "#eab308",
     ["==", ["get", "mode"], "bus"],
-    "#006fc4",
+    "#7c3aed",
     ["==", ["get", "mode"], "bridge"],
-    "#006fc4",
+    "#7b5836",
     "#b5afa2",
   ];
 }
@@ -1121,7 +1121,7 @@ export const MapCanvas: React.FC = () => {
             "fill-color": [
               "case",
               ["boolean", ["feature-state", "isolated"], false],
-              isDuskRef.current ? "#f46b6e" : "#b51f24",
+              isDuskRef.current ? "#f472b6" : "#c21875",
               isDuskRef.current ? "#31404f" : "#e4ddd0",
             ],
             "fill-opacity": [
@@ -1141,7 +1141,7 @@ export const MapCanvas: React.FC = () => {
             "line-color": [
               "case",
               ["boolean", ["feature-state", "isolated"], false],
-              isDuskRef.current ? "#f46b6e" : "#b51f24",
+              isDuskRef.current ? "#f472b6" : "#c21875",
               isDuskRef.current ? "#4b5d70" : "#c4bba8",
             ],
             "line-width": 1.1,
@@ -1165,7 +1165,7 @@ export const MapCanvas: React.FC = () => {
           layout: { "line-cap": "butt" },
           paint: {
             "line-width": 1.6,
-            "line-color": "#78716c",
+            "line-color": "#1b2028",
             "line-dasharray": [2, 2.5],
             "line-opacity": 0.12,
           },
@@ -1283,7 +1283,7 @@ export const MapCanvas: React.FC = () => {
           layout: { "line-cap": "butt", "line-join": "round" },
           paint: {
             "line-width": 2.8,
-            "line-color": isDuskRef.current ? "#f59e0b" : "#9e4700",
+            "line-color": isDuskRef.current ? "#f59e0b" : "#6e7175",
             "line-dasharray": [10, 6],
             "line-opacity": 0.92,
           },
@@ -1308,7 +1308,7 @@ export const MapCanvas: React.FC = () => {
           layout: { "line-cap": "round", "line-join": "round" },
           paint: {
             "line-width": 5,
-            "line-color": isDuskRef.current ? "#34d399" : "#0f766e",
+            "line-color": isDuskRef.current ? "#34d399" : "#137a55",
             "line-opacity": 1,
           },
         });
@@ -1982,13 +1982,13 @@ export const MapCanvas: React.FC = () => {
       map.setPaintProperty("wards-fill", "fill-color", [
         "case",
         ["boolean", ["feature-state", "isolated"], false],
-        isDusk ? "#f46b6e" : "#b51f24",
+        isDusk ? "#f472b6" : "#c21875",
         isDusk ? "#31404f" : "#e4ddd0",
       ]);
       map.setPaintProperty("wards-fill", "fill-opacity", [
         "case",
         ["boolean", ["feature-state", "isolated"], false],
-        0.12,
+        0.09,
         isLargeGraph ? 0.08 : 0.2,
       ]);
     }
@@ -1996,7 +1996,7 @@ export const MapCanvas: React.FC = () => {
       map.setPaintProperty("wards-outline", "line-color", [
         "case",
         ["boolean", ["feature-state", "isolated"], false],
-        isDusk ? "#f46b6e" : "#b51f24",
+        isDusk ? "#f472b6" : "#c21875",
         isDusk ? "#4b5d70" : "#c4bba8",
       ]);
     }
@@ -2008,7 +2008,7 @@ export const MapCanvas: React.FC = () => {
       map.setPaintProperty("naive-route-casing", "line-color", isDusk ? "#1b2028" : "#fcfbf8");
     }
     if (map.getLayer("naive-route-line")) {
-      map.setPaintProperty("naive-route-line", "line-color", isDusk ? "#f59e0b" : "#9e4700");
+      map.setPaintProperty("naive-route-line", "line-color", isDusk ? "#f59e0b" : "#6e7175");
     }
     if (map.getLayer("corridors-line")) {
       map.setPaintProperty(
@@ -2018,8 +2018,8 @@ export const MapCanvas: React.FC = () => {
       );
     }
     if (map.getLayer("pois-active-ring")) {
-      map.setPaintProperty("pois-active-ring", "circle-color", isDusk ? "#34d399" : "#0f766e");
-      map.setPaintProperty("pois-active-ring", "circle-stroke-color", isDusk ? "#34d399" : "#0f766e");
+      map.setPaintProperty("pois-active-ring", "circle-color", isDusk ? "#34d399" : "#137a55");
+      map.setPaintProperty("pois-active-ring", "circle-stroke-color", isDusk ? "#34d399" : "#137a55");
     }
     if (map.getLayer("active-route-halo")) {
       map.setPaintProperty("active-route-halo", "line-width", isDusk ? 10.5 : 9.5);
@@ -2027,7 +2027,7 @@ export const MapCanvas: React.FC = () => {
       map.setPaintProperty("active-route-halo", "line-opacity", isDusk ? 0.65 : 0.96);
     }
     if (map.getLayer("active-route-line")) {
-      map.setPaintProperty("active-route-line", "line-color", isDusk ? "#34d399" : "#0f766e");
+      map.setPaintProperty("active-route-line", "line-color", isDusk ? "#34d399" : "#137a55");
     }
     if (map.getLayer("corridors-transit-bus")) {
       map.setPaintProperty("corridors-transit-bus", "line-color", buildBgBusColorExpr(isDusk));
@@ -2136,14 +2136,16 @@ export const MapCanvas: React.FC = () => {
     const toggle = (id: string, on: boolean) => {
       if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
     };
-    const showBgTransit = layers.transit;
-    toggle("corridors-unlit", layers.unlit);
-    toggle("corridors-stairs", layers.stairs);
+    const showBgTransit = layers.transit || policyMode === "combined";
+    const showUnlit = layers.unlit || policyMode === "safe_lit";
+    const showStairs = layers.stairs || policyMode === "step_free";
+    toggle("corridors-unlit", showUnlit);
+    toggle("corridors-stairs", showStairs);
     toggle("corridors-transit-bus", showBgTransit);
     toggle("corridors-transit-metro", showBgTransit);
     toggle("disrupted-line", layers.disrupted);
-    toggle("naive-route-casing", showNaiveOverlay);
-    toggle("naive-route-line", showNaiveOverlay);
+    toggle("naive-route-casing", showNaiveOverlay || policyMode === "fastest_msa");
+    toggle("naive-route-line", showNaiveOverlay || policyMode === "fastest_msa");
 
     const baseCorridorFilter: maplibregl.FilterSpecification | null = showBgTransit
       ? null
@@ -2161,7 +2163,12 @@ export const MapCanvas: React.FC = () => {
           ? ["==", ["get", "lit"], false]
           : ["all", ["!=", ["get", "mode"], "bus"], ["==", ["get", "lit"], false]]
       );
-      map.setPaintProperty("corridors-unlit", "line-opacity", isLargeGraph ? 0.12 : 0.22);
+      map.setPaintProperty(
+        "corridors-unlit",
+        "line-opacity",
+        policyMode === "safe_lit" ? 0.72 : isLargeGraph ? 0.12 : 0.22
+      );
+      map.setPaintProperty("corridors-unlit", "line-width", policyMode === "safe_lit" ? 2.4 : 1.6);
     }
     if (map.getLayer("corridors-stairs")) {
       map.setFilter(
@@ -2170,7 +2177,12 @@ export const MapCanvas: React.FC = () => {
           ? ["==", ["get", "step_free"], false]
           : ["all", ["!=", ["get", "mode"], "bus"], ["==", ["get", "step_free"], false]]
       );
-      map.setPaintProperty("corridors-stairs", "line-opacity", isLargeGraph ? 0.15 : 0.26);
+      map.setPaintProperty(
+        "corridors-stairs",
+        "line-opacity",
+        policyMode === "step_free" ? 0.85 : isLargeGraph ? 0.15 : 0.26
+      );
+      map.setPaintProperty("corridors-stairs", "line-width", policyMode === "step_free" ? 2.8 : 1.8);
     }
     if (map.getLayer("corridors-transit-bus")) {
       map.setPaintProperty(
@@ -2203,7 +2215,7 @@ export const MapCanvas: React.FC = () => {
         buildCorridorOpacityExpr(isDusk, gtfsMode === "road_only", isLargeGraph, layers.disrupted)
       );
     }
-  }, [mapLoaded, layers, showNaiveOverlay, gtfsMode, isDusk, isLargeGraph]);
+  }, [mapLoaded, layers, showNaiveOverlay, gtfsMode, isDusk, isLargeGraph, policyMode]);
 
   const topRoi = simulation?.overlays.simulated_planning_roi.top3?.[0];
   const policeOverlay = simulation?.overlays.simulated_police_a9f2;
