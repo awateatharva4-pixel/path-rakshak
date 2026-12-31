@@ -1,11 +1,34 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowRight, MapPin, Plus, ShieldCheck, X } from "lucide-react";
+import {
+  ArrowRight,
+  Ban,
+  Construction,
+  MapPin,
+  Moon,
+  ShieldCheck,
+  TrafficCone,
+  Waves,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import { ApiHttpError, apiClient } from "../api/client";
 import { RoadSearchPicker } from "../components/faults/RoadSearchPicker";
 import { useApp } from "../state/AppContext";
+import type { FaultCategory } from "../types/api";
 import { createCorridorLabelResolver } from "../utils/corridorLabels";
 import { FAULT_LABELS, quorumPlainLabel } from "../utils/plainLabels";
+
+const SPAM_ISSUE_OPTIONS: Array<{
+  value: FaultCategory;
+  Icon: LucideIcon;
+}> = [
+  { value: "broken_bridge", Icon: Construction },
+  { value: "waterlogging", Icon: Waves },
+  { value: "dark_street", Icon: Moon },
+  { value: "blocked_stairs", Icon: Ban },
+  { value: "lane_cut", Icon: TrafficCone },
+];
 
 function shortCorridorId(id: string): string {
   return id.length > 20 ? `…${id.slice(-16)}` : id;
@@ -60,7 +83,6 @@ export const FaultGuardPage: React.FC = () => {
     refreshMetadata,
     runSimulation,
     engineerView,
-    openFaultModal,
     practiceFaultsByCity,
     addPracticeFault,
     removePracticeFault,
@@ -79,6 +101,7 @@ export const FaultGuardPage: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string>("");
   const [busy, setBusy] = useState<boolean>(false);
   const [confirmReset, setConfirmReset] = useState<boolean>(false);
+  const [showSpamIssuePicker, setShowSpamIssuePicker] = useState<boolean>(false);
   const [showWatchCta, setShowWatchCta] = useState<boolean>(false);
 
   const mountedRef = useRef(true);
@@ -163,8 +186,19 @@ export const FaultGuardPage: React.FC = () => {
   }, [baseMap?.active_faults]);
   const totalDisplayedReports = liveFaults.length + practiceFaultsList.length;
 
-  const handleSpamTest = async () => {
+  useEffect(() => {
+    if (!showSpamIssuePicker) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      if (e.key === "Escape") setShowSpamIssuePicker(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showSpamIssuePicker]);
+
+  const handleSpamTest = async (category: FaultCategory) => {
     if (!targetCorridorId) return;
+    setShowSpamIssuePicker(false);
     setBusy(true);
     setErrorMsg("");
     setSpamLog("");
@@ -180,7 +214,7 @@ export const FaultGuardPage: React.FC = () => {
           {
             city_id: cityId,
             corridor_id: targetCorridorId,
-            category: "lane_cut",
+            category,
             ephemeral_nonce: ephemeralNonce,
             session_burst: 1,
           },
@@ -207,12 +241,13 @@ export const FaultGuardPage: React.FC = () => {
         lastResData = res.data;
       }
       const roadLabel = targetLabel?.combined ?? targetCorridorObj?.display_name ?? "Selected road";
+      const issueLabel = FAULT_LABELS[category].label;
       const mockSuffixHuman = startedMock || forceMock ? " (Offline Mode)" : "";
       if (lastResData && mountedRef.current) {
         setSpamLog(
           engineerView
-            ? `6× spam from ${ephemeralNonce} on ${targetCorridorId} → held at ${lastResData.unique_ephemeral_sessions}/${lastResData.quorum_threshold} ${lastResData.status} (0B PII)`
-            : `Spam blocked! 6 taps from 1 device on "${roadLabel}" stayed at ${lastResData.unique_ephemeral_sessions} of ${lastResData.quorum_threshold} (${quorumPlainLabel(lastResData.status)}) · nothing personal saved${mockSuffixHuman}.`
+            ? `6× spam (${category}) from ${ephemeralNonce} on ${targetCorridorId} → held at ${lastResData.unique_ephemeral_sessions}/${lastResData.quorum_threshold} ${lastResData.status} (0B PII)`
+            : `Spam blocked! 6 taps from 1 device on "${roadLabel}" (${issueLabel}) stayed at ${lastResData.unique_ephemeral_sessions} of ${lastResData.quorum_threshold} (${quorumPlainLabel(lastResData.status)}) · nothing personal saved${mockSuffixHuman}.`
         );
       }
       await refreshMetadata();
@@ -372,13 +407,6 @@ export const FaultGuardPage: React.FC = () => {
             One rumor can&apos;t close a road — five different neighbors confirm it first. Zero names or phones stored.
           </p>
         </div>
-        <button
-          type="button"
-          className="btn btn-primary"
-          onClick={() => openFaultModal(targetCorridorId || defaultCorridorId, "waterlogging")}
-        >
-          <Plus size={15} aria-hidden="true" /> Report a Road
-        </button>
       </header>
 
       {simError && (
@@ -500,14 +528,6 @@ export const FaultGuardPage: React.FC = () => {
               <div style={{ fontSize: 13, color: "var(--text-secondary)", maxWidth: 420 }}>
                 Spotted flooding, a dark stretch, or blocked stairs? Report it anonymously — five neighbors confirm before a road closes.
               </div>
-              <button
-                type="button"
-                className="btn btn-primary"
-                style={{ marginTop: 4 }}
-                onClick={() => openFaultModal(defaultCorridorId, "waterlogging")}
-              >
-                <Plus size={15} aria-hidden="true" /> Report a Road
-              </button>
             </div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -822,7 +842,11 @@ export const FaultGuardPage: React.FC = () => {
                 className="btn"
                 style={{ flex: "1 1 220px" }}
                 disabled={busy || !targetCorridorId}
-                onClick={() => void handleSpamTest()}
+                aria-expanded={showSpamIssuePicker}
+                onClick={() => {
+                  setConfirmReset(false);
+                  setShowSpamIssuePicker((prev) => !prev);
+                }}
               >
                 Try 6 fake reports (same device)
               </button>
@@ -832,11 +856,90 @@ export const FaultGuardPage: React.FC = () => {
                 className="btn btn-primary"
                 style={{ flex: "1 1 220px" }}
                 disabled={busy || !targetCorridorId}
-                onClick={() => void handleFiveSessions()}
+                onClick={() => {
+                  setShowSpamIssuePicker(false);
+                  void handleFiveSessions();
+                }}
               >
                 SIMULATED: 5 different neighbors confirm
               </button>
             </div>
+
+            {showSpamIssuePicker && (
+              <div
+                role="group"
+                aria-label="Choose problem for 6 fake reports"
+                style={{
+                  padding: 12,
+                  borderRadius: 12,
+                  background: "var(--bg-muted)",
+                  border: "1px solid var(--border-subtle)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 10,
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 8,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <div style={{ fontSize: 13, fontWeight: 700, color: "var(--text-primary)" }}>
+                    What problem should the 6 fake reports claim?
+                  </div>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: "4px 10px", fontSize: 12 }}
+                    onClick={() => setShowSpamIssuePicker(false)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+                    gap: 8,
+                  }}
+                >
+                  {SPAM_ISSUE_OPTIONS.map(({ value, Icon }) => {
+                    const meta = FAULT_LABELS[value];
+                    return (
+                      <button
+                        key={value}
+                        type="button"
+                        className="btn"
+                        disabled={busy || !targetCorridorId}
+                        onClick={() => void handleSpamTest(value)}
+                        style={{
+                          justifyContent: "flex-start",
+                          alignItems: "flex-start",
+                          textAlign: "left",
+                          padding: "8px 10px",
+                          height: "auto",
+                          gap: 8,
+                        }}
+                      >
+                        <Icon size={16} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+                        <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                          <span style={{ fontSize: 13, fontWeight: 700, color: "var(--text-primary)" }}>
+                            {meta.label}
+                          </span>
+                          <span style={{ fontSize: 11.5, fontWeight: 500, color: "var(--text-secondary)" }}>
+                            {meta.hint}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {(showWatchCta || practiceFaultsList.length > 0) && (
               <button
