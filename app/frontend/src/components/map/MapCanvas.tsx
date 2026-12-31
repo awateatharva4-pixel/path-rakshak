@@ -945,6 +945,7 @@ export const MapCanvas: React.FC = () => {
     setSelectedEdge,
     focusedCorridor,
     clearFocusedCorridor,
+    practiceFaultsByCity,
     activeFallbackOptionId,
     selectedStepCoords,
     clearSelectedStep,
@@ -1530,30 +1531,8 @@ export const MapCanvas: React.FC = () => {
           },
         });
 
-        // Dedicated focused-corridor highlight (survives removeFeatureState & layers.disrupted=false)
+        // Dedicated focused-corridor source (layer placed right below route-pins-circle so it pops above blue bus & blocked lines)
         map.addSource("focused-corridor", { type: "geojson", data: EMPTY_FC });
-        map.addLayer({
-          id: "focused-corridor-halo",
-          type: "line",
-          source: "focused-corridor",
-          layout: { "line-cap": "round", "line-join": "round" },
-          paint: {
-            "line-width": 14,
-            "line-color": isDuskRef.current ? "#f4c95d" : "#137a55",
-            "line-opacity": 0.36,
-          },
-        });
-        map.addLayer({
-          id: "focused-corridor-line",
-          type: "line",
-          source: "focused-corridor",
-          layout: { "line-cap": "round", "line-join": "round" },
-          paint: {
-            "line-width": 5.5,
-            "line-color": isDuskRef.current ? "#34d399" : "#137a55",
-            "line-opacity": 0.95,
-          },
-        });
 
         // Ward centroid name labels
         map.addSource("ward-labels", { type: "geojson", data: EMPTY_FC });
@@ -1753,6 +1732,31 @@ export const MapCanvas: React.FC = () => {
             "circle-radius": isCoarsePointer ? 22 : 16,
             "circle-opacity": 0,
             "circle-stroke-opacity": 0,
+          },
+        });
+
+        // Focused-corridor highlight (status-colored: red=closed/5+, amber=reported 1-4, green=open)
+        // Placed strictly above blue bus dashed lines, route lines, and blocked lines; below A/B pins.
+        map.addLayer({
+          id: "focused-corridor-halo",
+          type: "line",
+          source: "focused-corridor",
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-width": 16,
+            "line-color": isDuskRef.current ? "#34d399" : "#0f9f6e",
+            "line-opacity": 0.34,
+          },
+        });
+        map.addLayer({
+          id: "focused-corridor-line",
+          type: "line",
+          source: "focused-corridor",
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-width": 6.5,
+            "line-color": isDuskRef.current ? "#34d399" : "#0f9f6e",
+            "line-opacity": 0.98,
           },
         });
 
@@ -1982,6 +1986,7 @@ export const MapCanvas: React.FC = () => {
     clearAllMapSources(map);
     clearDynamicImages(map, dynamicImagesRef.current);
     loadedGeoJsonRef.current = null;
+    lastZoomedFocusReqRef.current = null;
 
     const split = splitBaseGeoJson(baseGeoJson);
     const propsById = new Map<string, GeoJsonCorridorProps>();
@@ -2308,12 +2313,6 @@ export const MapCanvas: React.FC = () => {
     }
     if (map.getLayer("active-route-fallback-halo")) {
       map.setPaintProperty("active-route-fallback-halo", "line-color", isDusk ? "#f59e0b" : "#fef3c7");
-    }
-    if (map.getLayer("focused-corridor-halo")) {
-      map.setPaintProperty("focused-corridor-halo", "line-color", isDusk ? "#f4c95d" : "#137a55");
-    }
-    if (map.getLayer("focused-corridor-line")) {
-      map.setPaintProperty("focused-corridor-line", "line-color", isDusk ? "#34d399" : "#137a55");
     }
     if (map.getLayer("route-alerts-icon")) {
       map.setLayoutProperty("route-alerts-icon", "icon-image", [
@@ -2668,6 +2667,60 @@ export const MapCanvas: React.FC = () => {
       })),
     });
   }, [mapLoaded, routeAlerts]);
+
+  const activeFocusTone = useMemo<"blocked" | "reported" | "open">(() => {
+    const id = focusedCorridor?.corridorId ?? selectedEdge?.id;
+    if (!id) return "open";
+    if (practiceFaultsByCity[cityId]?.[id]) return "blocked";
+    const st = simulation?.corridor_states?.[id];
+    const fault = baseMap?.active_faults.find((f) => f.corridor_id === id);
+    if (
+      st?.status === "disrupted" ||
+      st?.status === "quorum_blocked" ||
+      fault?.status === "EDGE_BLOCK"
+    ) {
+      return "blocked";
+    }
+    if (
+      fault?.status === "CAUTION" ||
+      fault?.status === "UNVERIFIED_LOGGED" ||
+      st?.quorum_status === "CAUTION" ||
+      (fault && fault.unique_ephemeral_sessions >= 1)
+    ) {
+      return "reported";
+    }
+    return "open";
+  }, [
+    focusedCorridor?.corridorId,
+    selectedEdge?.id,
+    practiceFaultsByCity,
+    cityId,
+    simulation?.corridor_states,
+    baseMap?.active_faults,
+  ]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded) return;
+    const color =
+      activeFocusTone === "blocked"
+        ? isDusk
+          ? "#f87171"
+          : "#dc2626"
+        : activeFocusTone === "reported"
+          ? isDusk
+            ? "#fbbf24"
+            : "#d97706"
+          : isDusk
+            ? "#34d399"
+            : "#0f9f6e";
+    if (map.getLayer("focused-corridor-halo")) {
+      map.setPaintProperty("focused-corridor-halo", "line-color", color);
+    }
+    if (map.getLayer("focused-corridor-line")) {
+      map.setPaintProperty("focused-corridor-line", "line-color", color);
+    }
+  }, [mapLoaded, activeFocusTone, isDusk]);
 
   useEffect(() => {
     const map = mapRef.current;

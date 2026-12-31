@@ -78,6 +78,8 @@ export const SvgFallbackMap: React.FC<{ isDusk: boolean; showBlocked?: boolean }
   const {
     baseGeoJson,
     baseMap,
+    cityId,
+    practiceFaultsByCity,
     simulation,
     showNaiveOverlay,
     selectedEdge,
@@ -297,6 +299,38 @@ export const SvgFallbackMap: React.FC<{ isDusk: boolean; showBlocked?: boolean }
     [focusedFeature, project]
   );
 
+  const focusedColor = useMemo(() => {
+    const id = focusedCorridor?.corridorId ?? selectedEdge?.id;
+    if (!id) return isDusk ? "#34d399" : "#0f9f6e";
+    if (practiceFaultsByCity[cityId]?.[id]) return isDusk ? "#f87171" : "#dc2626";
+    const st = simulation?.corridor_states?.[id];
+    const fault = baseMap?.active_faults.find((f) => f.corridor_id === id);
+    if (
+      st?.status === "disrupted" ||
+      st?.status === "quorum_blocked" ||
+      fault?.status === "EDGE_BLOCK"
+    ) {
+      return isDusk ? "#f87171" : "#dc2626";
+    }
+    if (
+      fault?.status === "CAUTION" ||
+      fault?.status === "UNVERIFIED_LOGGED" ||
+      st?.quorum_status === "CAUTION" ||
+      (fault && fault.unique_ephemeral_sessions >= 1)
+    ) {
+      return isDusk ? "#fbbf24" : "#d97706";
+    }
+    return isDusk ? "#34d399" : "#0f9f6e";
+  }, [
+    focusedCorridor?.corridorId,
+    selectedEdge?.id,
+    practiceFaultsByCity,
+    cityId,
+    simulation?.corridor_states,
+    baseMap?.active_faults,
+    isDusk,
+  ]);
+
   const openAlertEdge = (corridorId: string, fallbackName: string) => {
     const props = corridorPropsById.get(corridorId);
     const meta = baseMap?.corridors.find((c) => c.corridor_id === corridorId);
@@ -507,8 +541,8 @@ export const SvgFallbackMap: React.FC<{ isDusk: boolean; showBlocked?: boolean }
             <path
               d={focusedPath}
               fill="none"
-              stroke={isDusk ? "#f4c95d" : "#137a55"}
-              strokeWidth={13}
+              stroke={focusedColor}
+              strokeWidth={15}
               strokeLinecap="round"
               strokeLinejoin="round"
               strokeOpacity={0.34}
@@ -516,11 +550,11 @@ export const SvgFallbackMap: React.FC<{ isDusk: boolean; showBlocked?: boolean }
             <path
               d={focusedPath}
               fill="none"
-              stroke={isDusk ? "#34d399" : "#137a55"}
-              strokeWidth={5.5}
+              stroke={focusedColor}
+              strokeWidth={6}
               strokeLinecap="round"
               strokeLinejoin="round"
-              strokeOpacity={0.95}
+              strokeOpacity={0.98}
             />
           </g>
         )}
