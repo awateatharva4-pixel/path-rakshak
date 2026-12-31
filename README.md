@@ -15,7 +15,7 @@
 | **Live Demo (Frontend, Vercel)** | [https://path-rakshak-seven.vercel.app](https://path-rakshak-seven.vercel.app) |
 | **Live Backend API (Render)** | [https://path-rakshak.onrender.com](https://path-rakshak.onrender.com) (health: [`/health`](https://path-rakshak.onrender.com/health) · OpenAPI: [`/docs`](https://path-rakshak.onrender.com/docs)) |
 | **GitHub Repository** | [https://github.com/awateatharva4-pixel/path-rakshak](https://github.com/awateatharva4-pixel/path-rakshak) |
-| **3–5 Min Demo Video URL** | https://www.youtube.com/watch?v=d1bMq4L9Xg4 |
+| **3–5 Min Demo Video URL** | https://www.youtube.com/watch?v=YXoGZlsERYc |
 
 > **Deployment Topology:** Production runs as a **split deploy** — static React/MapLibre SPA on **Vercel** talking over CORS (`PR_CORS_ORIGINS`) to the pure-Python Docker FastAPI service on **Render Free Tier** (`~122 MB / 512 MB` RAM). A **unified single-origin Docker Blueprint** ([render.yaml](render.yaml)) is also included for 1-command offline or single-host deployment.
 
