@@ -16,6 +16,7 @@ interface Props {
   selectedId: string;
   onSelect: (corridorId: string) => void;
   engineerView: boolean;
+  loading?: boolean;
 }
 
 const ROW_HEIGHT = 60;
@@ -29,6 +30,7 @@ export const RoadSearchPicker: React.FC<Props> = ({
   selectedId,
   onSelect,
   engineerView,
+  loading = false,
 }) => {
   const inputId = useId();
   const listboxId = useId();
@@ -247,7 +249,24 @@ export const RoadSearchPicker: React.FC<Props> = ({
           position: "relative",
         }}
       >
-        {total === 0 ? (
+        {loading && corridors.length === 0 ? (
+          <div
+            role="status"
+            aria-live="polite"
+            style={{
+              height: "100%",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: 16,
+              textAlign: "center",
+              color: "var(--text-secondary)",
+              fontSize: 13,
+            }}
+          >
+            Loading road list...
+          </div>
+        ) : total === 0 ? (
           <div
             style={{
               height: "100%",

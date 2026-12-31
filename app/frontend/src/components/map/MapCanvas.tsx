@@ -5,7 +5,12 @@ import { ChevronDown, ChevronUp, Layers, Navigation, Route, Wrench, X } from "lu
 import { splitBaseGeoJson } from "../../api/client";
 import { useApp } from "../../state/AppContext";
 import { resolveActiveRouteView } from "../../utils/activeRoute";
-import type { BaseMapResponse, GeoJsonCorridorProps, GeoJsonFeatureCollection } from "../../types/api";
+import type {
+  BaseMapResponse,
+  GeoJsonCorridorProps,
+  GeoJsonFeatureCollection,
+  SimulateResponse,
+} from "../../types/api";
 import {
   cityShortLabel,
   cleanPoiName,
@@ -894,6 +899,8 @@ export const MapCanvas: React.FC = () => {
   const corridorCoordsRef = useRef<Map<string, GeoJSON.Position[]>>(new Map());
   const dynamicImagesRef = useRef<Set<string>>(new Set());
   const lastFitKeyRef = useRef<string | null>(null);
+  const lastRouteInputKeyRef = useRef<string | null>(null);
+  const lastRouteSimRef = useRef<SimulateResponse | null>(null);
   const isDuskRef = useRef<boolean>(isDusk);
   const basemapFailedRef = useRef<boolean>(false);
   const basemapFailCountRef = useRef<number>(0);
@@ -954,7 +961,7 @@ export const MapCanvas: React.FC = () => {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [visiblePoi, layersOpen, opsOpen, trackerOpen]);
+  }, [visiblePoi, layersOpen, opsOpen, trackerOpen, setTrackerOpen]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -1495,10 +1502,10 @@ export const MapCanvas: React.FC = () => {
           filter: ["==", ["get", "id"], "__none__"],
           paint: {
             "circle-radius": 15,
-            "circle-color": isDuskRef.current ? "#34d399" : "#0f766e",
+            "circle-color": isDuskRef.current ? "#34d399" : "#137a55",
             "circle-opacity": 0.24,
             "circle-stroke-width": 2.5,
-            "circle-stroke-color": isDuskRef.current ? "#34d399" : "#0f766e",
+            "circle-stroke-color": isDuskRef.current ? "#34d399" : "#137a55",
           },
         });
 
@@ -1575,7 +1582,7 @@ export const MapCanvas: React.FC = () => {
           source: "route-pins",
           paint: {
             "circle-radius": 10.5,
-            "circle-color": ["match", ["get", "role"], "start", "#0f766e", "#b51f24"],
+            "circle-color": ["match", ["get", "role"], "start", "#137a55", "#b51f24"],
             "circle-stroke-width": 2.5,
             "circle-stroke-color": "#fcfbf8",
           },
@@ -1692,6 +1699,8 @@ export const MapCanvas: React.FC = () => {
       loadedCityRef.current = null;
       loadedGeoJsonRef.current = null;
       lastFitKeyRef.current = null;
+      lastRouteInputKeyRef.current = null;
+      lastRouteSimRef.current = null;
       setMapLoaded(false);
     };
   }, [setSelectedEdge, webglFailed]);
@@ -1706,6 +1715,8 @@ export const MapCanvas: React.FC = () => {
       loadedCityRef.current = null;
       loadedGeoJsonRef.current = null;
       lastFitKeyRef.current = null;
+      lastRouteInputKeyRef.current = null;
+      lastRouteSimRef.current = null;
     }
   }, [mapLoaded, cityId]);
 
@@ -1720,6 +1731,8 @@ export const MapCanvas: React.FC = () => {
       loadedGeoJsonRef.current = null;
       corridorCoordsRef.current = new Map();
       lastFitKeyRef.current = null;
+      lastRouteInputKeyRef.current = null;
+      lastRouteSimRef.current = null;
       return;
     }
     if (
@@ -1834,7 +1847,7 @@ export const MapCanvas: React.FC = () => {
       (simulation.disrupted_geojson ?? EMPTY_FC) as unknown as GeoJSON.FeatureCollection
     );
 
-    const { start, end, bounds } = extractRouteEndpoints(activeFc);
+    const { start, end } = extractRouteEndpoints(activeFc);
     const pinFeatures: GeoJSON.Feature[] = [];
     if (queryKind !== "city_sweep" && start) {
       pinFeatures.push({
@@ -1851,22 +1864,50 @@ export const MapCanvas: React.FC = () => {
       });
     }
     pinsSrc?.setData({ type: "FeatureCollection", features: pinFeatures });
+  }, [mapLoaded, baseGeoJson, simulation, showNaiveOverlay, queryKind, activeFallbackOptionId]);
 
-    const fitKey = `${simulation.city_id}:${queryKind}:${originWard}:${destinationId}:${activeFallbackOptionId ?? "primary"}`;
-    if (queryKind !== "city_sweep" && bounds && lastFitKeyRef.current !== fitKey) {
-      lastFitKeyRef.current = fitKey;
-      const isNarrow = typeof window !== "undefined" && window.innerWidth <= 900;
-      map.fitBounds(bounds, {
-        padding: isNarrow
-          ? { top: 80, right: 54, bottom: 180, left: 32 }
-          : { top: 84, right: 80, bottom: 110, left: 390 },
-        maxZoom: 15,
-        duration: prefersReducedMotion() ? 0 : 450,
-      });
-    } else if (queryKind === "city_sweep") {
-      lastFitKeyRef.current = fitKey;
+  // Fit bounds once per new custom_od / nearest_er route once its fresh simulation arrives
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded || !simulation || simulation.city_id !== loadedCityRef.current) {
+      return;
     }
-  }, [mapLoaded, simulation, showNaiveOverlay, queryKind, originWard, destinationId, activeFallbackOptionId]);
+    const routeInputKey = `${simulation.city_id}:${queryKind}:${originWard}:${destinationId}`;
+    const fitKey = `${routeInputKey}:${activeFallbackOptionId ?? "primary"}`;
+    if (queryKind === "city_sweep") {
+      lastFitKeyRef.current = fitKey;
+      lastRouteInputKeyRef.current = routeInputKey;
+      lastRouteSimRef.current = simulation;
+      return;
+    }
+    if (lastFitKeyRef.current === fitKey) {
+      lastRouteSimRef.current = simulation;
+      return;
+    }
+    const routeChanged = lastRouteInputKeyRef.current !== routeInputKey;
+    const simIsFresh =
+      lastRouteSimRef.current === null
+        ? !loadingSim
+        : !routeChanged || simulation !== lastRouteSimRef.current;
+    if (!simIsFresh) return;
+
+    const fbView = resolveActiveRouteView(simulation, activeFallbackOptionId);
+    const activeFc = (fbView.routesGeoJson ?? EMPTY_FC) as unknown as GeoJSON.FeatureCollection;
+    const { bounds } = extractRouteEndpoints(activeFc);
+    if (!bounds) return;
+
+    lastFitKeyRef.current = fitKey;
+    lastRouteInputKeyRef.current = routeInputKey;
+    lastRouteSimRef.current = simulation;
+    const isNarrow = typeof window !== "undefined" && window.innerWidth <= 900;
+    map.fitBounds(bounds, {
+      padding: isNarrow
+        ? { top: 80, right: 54, bottom: 180, left: 32 }
+        : { top: 84, right: 80, bottom: 110, left: 390 },
+      maxZoom: 15,
+      duration: prefersReducedMotion() ? 0 : 450,
+    });
+  }, [mapLoaded, simulation, loadingSim, queryKind, originWard, destinationId, activeFallbackOptionId]);
 
   // Highlight and zoom cleanly to clicked turn-by-turn segment (zero base-map re-render!)
   useEffect(() => {
@@ -2014,6 +2055,9 @@ export const MapCanvas: React.FC = () => {
     }
     if (map.getLayer("active-route-line")) {
       map.setPaintProperty("active-route-line", "line-color", isDusk ? "#34d399" : "#137a55");
+    }
+    if (map.getLayer("active-route-fallback-halo")) {
+      map.setPaintProperty("active-route-fallback-halo", "line-color", isDusk ? "#f59e0b" : "#fef3c7");
     }
     if (map.getLayer("corridors-unlit")) {
       map.setPaintProperty("corridors-unlit", "line-color", isDusk ? "#94a3b8" : "#1b2028");
@@ -2298,7 +2342,7 @@ export const MapCanvas: React.FC = () => {
       ? "Tip: tap any road to inspect it or report a blockage, or press Reset to clear."
       : "Tip: tap Major Flood to watch roads reroute, or tap any road to inspect it.";
 
-  const safeRouteSwatch = isDusk ? "#34d399" : "#0f766e";
+  const safeRouteSwatch = isDusk ? "#34d399" : "#137a55";
   const naiveRouteSwatch = isDusk ? "#f59e0b" : "#9e4700";
   const blockedSwatch = isDusk ? "#f46b6e" : "#b51f24";
   const busSwatch = isDusk ? "#38bdf8" : "#006fc4";

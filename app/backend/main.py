@@ -501,13 +501,44 @@ class _MaxBodySizeMiddleware:
         await self.app(scope, _replay_receive, send)
 
 
+_SECURITY_HEADERS: tuple[tuple[bytes, bytes], ...] = (
+    (b"x-content-type-options", b"nosniff"),
+    (b"referrer-policy", b"strict-origin-when-cross-origin"),
+    (b"x-frame-options", b"DENY"),
+)
+
+
+class _SecurityHeadersMiddleware:
+    """Append defensive HTTP security headers without buffering streaming responses."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def _send_with_headers(message: dict[str, Any]) -> None:
+            if message["type"] == "http.response.start":
+                raw_headers = list(message.get("headers") or ())
+                existing = {k.lower() for k, _ in raw_headers}
+                for k, v in _SECURITY_HEADERS:
+                    if k not in existing:
+                        raw_headers.append((k, v))
+                message = {**message, "headers": raw_headers}
+            await send(message)
+
+        await self.app(scope, receive, _send_with_headers)
+
+
 app.add_middleware(_MaxBodySizeMiddleware, max_bytes=_MAX_POST_BODY_BYTES)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_CORS_ORIGINS,
     allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Accept", "If-None-Match"],
     expose_headers=["ETag", "Server-Timing", "Vary", "Retry-After"],
 )
 class _StrictGZipMiddleware:
@@ -531,6 +562,7 @@ class _StrictGZipMiddleware:
 # Starlette 1.x GZipMiddleware skips responses that already set Content-Encoding (no double-gzip),
 # and _StrictGZipMiddleware prevents Starlette's naive `"gzip" in header` check from compressing gzip;q=0.
 app.add_middleware(_StrictGZipMiddleware, minimum_size=1024, compresslevel=4)
+app.add_middleware(_SecurityHeadersMiddleware)
 
 
 def _get_city_or_404(store: CityStoreManager, city_id: str) -> CityContext:
@@ -704,6 +736,29 @@ async def health() -> Any:
     rss_mb, rss_method = measure_process_rss_mb()
     available_cities = list(store.list_cities_snapshot())
     if snap is None:
+        is_loading = store.is_loading()
+        if not is_loading:
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "status": "degraded",
+                    "rss_mb": rss_mb,
+                    "rss_method": rss_method,
+                    "memory_limit_mb": MEMORY_LIMIT_MB,
+                    "loaded_city": "unavailable",
+                    "available_cities": available_cities,
+                    "nodes_count": 0,
+                    "edges_count": 0,
+                    "raw_edge_count": 0,
+                    "corridors_count": 0,
+                    "dead_corridors": 0,
+                    "lit_osm_pct": 0.0,
+                    "step_osm_pct": 0.0,
+                    "benchmark_50k_ms": app.state.benchmark_50k_ms,
+                    "fault_version": 0,
+                    "pii_stored_bytes": 0,
+                },
+            )
         return HealthResponse(
             status="ok",
             rss_mb=rss_mb,
@@ -932,6 +987,14 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
     eval_epoch = base_eval_cache.city_epoch(body.city_id)
     roi_epoch = roi_cache.city_epoch(body.city_id)
 
+    # Charge heavy_solve before switching to a known inactive city (matches /api/base-map).
+    snap = store.get_health_snapshot()
+    is_switch = snap is None or snap.city_id != body.city_id
+    charged_heavy = False
+    if is_switch and any(c.get("city_id") == body.city_id for c in store.list_cities_snapshot()):
+        _check_rate_or_429("heavy_solve")
+        charged_heavy = True
+
     try:
         ctx = _get_city_or_404(store, body.city_id)
         is_large = ctx.meta["corridor_count"] >= LARGE_GRAPH_CORRIDOR_THRESHOLD
@@ -968,7 +1031,8 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
         preview_blocked_idxs = frozenset(preview_blocked_idxs_mut)
         is_preview = bool(preview_blocked_idxs)
     except HTTPException:
-        _check_rate_or_429("read")
+        if not charged_heavy:
+            _check_rate_or_429("read")
         raise
 
     # Single atomic fault snapshot prevents TOCTOU fault_version mismatch.
@@ -1021,7 +1085,8 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
             fault_version=fault_version,
         )
         if preset_gz is not None:
-            _check_rate_or_429("read")
+            if not charged_heavy:
+                _check_rate_or_429("read")
             return _build_cached_sim_response(
                 (fault_version, preset_gz),
                 fault_version=fault_version,
@@ -1052,7 +1117,8 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
 
     cached_entry = sim_cache.get(cache_key)
     if cached_entry is not None:
-        _check_rate_or_429("read")
+        if not charged_heavy:
+            _check_rate_or_429("read")
         return _build_cached_sim_response(
             cached_entry,
             fault_version=fault_version,
@@ -1060,7 +1126,8 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
             t0=t0,
         )
 
-    _check_rate_or_429("heavy_solve")
+    if not charged_heavy:
+        _check_rate_or_429("heavy_solve")
 
     sim_lock = _get_sim_flight_lock(cache_key)
     if not sim_lock.acquire(timeout=_SIM_SLOT_TIMEOUT_SEC):
@@ -1717,9 +1784,14 @@ def assistant_endpoint(body: AssistantRequest) -> Any:
     try:
         return handle_assistant_request(body, ctx)
     except ValueError as exc:
+        detail = (
+            "Message cannot be empty."
+            if "empty" in str(exc).lower()
+            else "Personal contact details are not sent or stored."
+        )
         raise HTTPException(
             status_code=400,
-            detail="Personal contact details are not sent or stored.",
+            detail=detail,
         ) from exc
 
 
@@ -1736,9 +1808,14 @@ def assistant_tts_endpoint(body: AssistantTtsRequest) -> Response:
     try:
         cleaned_text = sanitize_tts_text(body.text)
     except ValueError as exc:
+        detail = (
+            "Text cannot be empty."
+            if "empty" in str(exc).lower()
+            else "Personal contact details are not sent or stored."
+        )
         raise HTTPException(
             status_code=400,
-            detail="Personal contact details are not sent or stored.",
+            detail=detail,
         ) from exc
 
     wav_bytes, fallback_reason = synthesize_assistant_speech(cleaned_text)

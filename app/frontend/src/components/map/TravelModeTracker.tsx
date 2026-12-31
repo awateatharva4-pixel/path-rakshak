@@ -435,6 +435,11 @@ export const TravelModeTracker: React.FC<TravelModeTrackerProps> = ({
   const progressRef = useRef<number>(0);
   const gpsWatchRef = useRef<number | null>(null);
   const toggleBtnRef = useRef<HTMLButtonElement | null>(null);
+  const routeCoordsRef = useRef<[number, number][]>(routeCoords);
+
+  useEffect(() => {
+    routeCoordsRef.current = routeCoords;
+  }, [routeCoords]);
 
   const modeCfg = TRAVEL_MODES[mode];
   const hasRoute = routeCoords.length >= 2;
@@ -709,7 +714,7 @@ export const TravelModeTracker: React.FC<TravelModeTrackerProps> = ({
     gpsWatchRef.current = navigator.geolocation.watchPosition(
       (pos) => {
         const cur: [number, number] = [pos.coords.longitude, pos.coords.latitude];
-        const projected = projectPointOntoPolyline(routeCoords, cur);
+        const projected = projectPointOntoPolyline(routeCoordsRef.current, cur);
         if (!projected) return;
         progressRef.current = projected.progress;
         setProgress(projected.progress);

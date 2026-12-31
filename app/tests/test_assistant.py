@@ -32,8 +32,10 @@ class _FakeHttpResponse:
     def __init__(self, payload: bytes) -> None:
         self._payload = payload
 
-    def read(self) -> bytes:
-        return self._payload
+    def read(self, n: int = -1) -> bytes:
+        if n is None or n < 0:
+            return self._payload
+        return self._payload[:n]
 
     def __enter__(self) -> "_FakeHttpResponse":
         return self
@@ -262,9 +264,10 @@ class TestAssistantAPI(unittest.TestCase):
         self.assertEqual(body["actions"][0]["policy_mode"], "safe_lit")
         self.assertEqual(body["actions"][1]["origin_ward_id"], "W20")
         self.assertEqual(body["actions"][1]["destination_id"], "H1_Victoria_Hospital")
-        # Deterministic reply synthesized from validated actions & live names
+        # Deterministic reply synthesized from validated actions & live names (without "(7w)" suffix)
         self.assertIn("44.8%", body["reply"])
-        self.assertIn(ctx.wards[ctx.ward_id_to_idx["W20"]]["ward_name"], body["reply"])
+        self.assertIn("Sarakki Zone", body["reply"])
+        self.assertNotIn("(7w)", body["reply"])
         self.assertIn("Victoria Hospital", body["reply"])
 
     def test_hallucinations_invalid_values_and_outputs_fallback(self) -> None:
@@ -524,6 +527,112 @@ class TestAssistantAPI(unittest.TestCase):
         self.assertEqual(seen_models, ["gemini-3.5-flash-lite"] * 3)
         self.assertEqual(len(body["actions"]), 1)
         self.assertEqual(body["actions"][0]["severity_pct"], 44.8)
+
+    def test_nearest_er_reply_clean_and_strips_ward_suffix_and_stale_dest(self) -> None:
+        fake_resp = {
+            "steps": [
+                {
+                    "type": "function_call",
+                    "name": "set_route",
+                    "arguments": {
+                        "query_kind": "nearest_er",
+                        "origin_ward_id": "W20",
+                        "destination_id": "H1_Victoria_Hospital",
+                        "travel_mode": "scooty",
+                    },
+                }
+            ]
+        }
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "fake-key"}):
+            with patch(
+                "urllib.request.urlopen",
+                return_value=_FakeHttpResponse(json.dumps(fake_resp).encode("utf-8")),
+            ):
+                resp = self.client.post(
+                    "/api/assistant",
+                    json={"city_id": "bengaluru", "message": "nearest hospital from Sarakki by scooty"},
+                )
+        self.assertEqual(resp.status_code, 200, resp.text)
+        body = resp.json()
+        self.assertEqual(body["source"], "gemini")
+        self.assertEqual(
+            body["reply"],
+            "Routing to the nearest reachable hospital from Sarakki Zone by scooty.",
+        )
+        self.assertNotIn("(7w)", body["reply"])
+        self.assertNotIn("Victoria Hospital", body["reply"])
+        self.assertNotIn("Updated route nearest hospital", body["reply"])
+
+    def test_timeout_failover_caps_attempt_and_uses_second_key(self) -> None:
+        seen_keys: list[str] = []
+        seen_timeouts: list[float] = []
+
+        def _fake_urlopen(req: Any, timeout: float = 0.0) -> _FakeHttpResponse:
+            headers = {k.lower(): v for k, v in req.header_items()}
+            seen_keys.append(headers["x-goog-api-key"])
+            seen_timeouts.append(timeout)
+            if len(seen_keys) == 1:
+                raise socket.timeout("timed out")
+            return _FakeHttpResponse(
+                json.dumps(
+                    {
+                        "steps": [
+                            {"type": "function_call", "name": "reset_scenario", "arguments": None}
+                        ]
+                    }
+                ).encode("utf-8")
+            )
+
+        env = {
+            "GEMINI_API_KEY": "",
+            "GEMINI_API_KEYS": "",
+            "GEMINI_API_KEY_1": "key-timeout-1",
+            "GEMINI_API_KEY_2": "key-ok-2",
+            "GEMINI_API_KEY_3": "",
+            "PR_ASSISTANT_TIMEOUT_SEC": "4.0",
+        }
+        with patch.dict(os.environ, env):
+            with patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+                resp = self.client.post(
+                    "/api/assistant",
+                    json={"city_id": "bengaluru", "message": "reset scenario"},
+                )
+        self.assertEqual(resp.status_code, 200, resp.text)
+        body = resp.json()
+        self.assertEqual(body["source"], "gemini")
+        self.assertEqual(seen_keys, ["key-timeout-1", "key-ok-2"])
+        self.assertLessEqual(seen_timeouts[0], 2.1)
+        self.assertEqual(len(body["actions"]), 1)
+        self.assertEqual(body["actions"][0]["tool"], "reset_scenario")
+
+    def test_whitespace_message_returns_empty_error_detail(self) -> None:
+        resp = self.client.post(
+            "/api/assistant",
+            json={"city_id": "bengaluru", "message": "   \t  "},
+        )
+        self.assertEqual(resp.status_code, 400, resp.text)
+        self.assertEqual(resp.json()["detail"], "Message cannot be empty.")
+
+    def test_reset_scenario_null_arguments_accepted(self) -> None:
+        ctx = self._get_bengaluru_ctx()
+        act = _validate_action("reset_scenario", None, ctx)
+        self.assertIsNotNone(act)
+        assert act is not None
+        self.assertEqual(act.tool, "reset_scenario")
+
+    def test_oversized_upstream_payload_falls_back_safely(self) -> None:
+        oversized = b'{"steps":[]}' + (b" " * 70000)
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "fake-key"}):
+            with patch("urllib.request.urlopen", return_value=_FakeHttpResponse(oversized)):
+                resp = self.client.post(
+                    "/api/assistant",
+                    json={"city_id": "bengaluru", "message": "major flood"},
+                )
+        self.assertEqual(resp.status_code, 200, resp.text)
+        body = resp.json()
+        self.assertEqual(body["source"], "local_fallback")
+        self.assertEqual(body["fallback_reason"], "invalid_tool_output")
+        self.assertEqual(body["actions"], [])
 
 
 if __name__ == "__main__":

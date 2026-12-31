@@ -13,43 +13,10 @@ APP_ROOT = BACKEND_DIR.parent
 REPO_ROOT = APP_ROOT.parent
 sys.path.insert(0, str(REPO_ROOT))
 
-from app.backend.models import (  # noqa: E402
-    BaseMapResponse,
-    CitiesResponse,
-    HealthResponse,
-    ReportFaultRequest,
-    ReportFaultResponse,
-    ResetFaultsRequest,
-    ResetFaultsResponse,
-    SimulateRequest,
-    SimulateResponse,
-)
-
 
 def build_contract_app() -> FastAPI:
-    app = FastAPI(title="Path Rakshak API", version="1.0.0")
-
-    @app.get("/health", response_model=HealthResponse, tags=["system"])
-    @app.get("/api/health", response_model=HealthResponse, tags=["system"])
-    def health() -> Any: ...
-
-    @app.get("/api/cities", response_model=CitiesResponse, tags=["cities"])
-    def list_cities() -> Any: ...
-
-    @app.get("/api/base-map", response_model=BaseMapResponse, tags=["map"])
-    def base_map(city_id: str = "synthetic_pilot", include_geojson: bool = False) -> Any: ...
-
-    @app.get("/api/base-map/geojson", tags=["map"])
-    def base_map_geojson(city_id: str = "synthetic_pilot") -> Any: ...
-
-    @app.post("/api/simulate", response_model=SimulateResponse, tags=["simulation"])
-    def simulate(body: SimulateRequest) -> Any: ...
-
-    @app.post("/api/report-fault", response_model=ReportFaultResponse, tags=["faults"])
-    def report_fault(body: ReportFaultRequest) -> Any: ...
-
-    @app.post("/api/reset-faults", response_model=ResetFaultsResponse, tags=["faults"])
-    def reset_faults(body: ResetFaultsRequest) -> Any: ...
+    """Return the live FastAPI app as the single OpenAPI source of truth."""
+    from app.backend.main import app  # noqa: PLC0415
 
     return app
 

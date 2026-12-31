@@ -5,7 +5,7 @@ import { ControlPanel } from "../components/console/ControlPanel";
 import { MapCanvas } from "../components/map/MapCanvas";
 import { RouteStepsDrawer } from "../components/map/RouteStepsDrawer";
 import { useApp } from "../state/AppContext";
-import type { CityId, PolicyMode } from "../types/api";
+import type { CityId, PolicyMode, TravelMode } from "../types/api";
 
 const VALID_MODES: ReadonlySet<PolicyMode> = new Set([
   "combined",
@@ -47,6 +47,7 @@ export const RecoveryConsolePage: React.FC = () => {
     setOriginWard,
     setDestinationId,
     setPreviewRepairId,
+    setTravelMode,
     stepsDrawerOpen,
     setStepsDrawerOpen,
   } = useApp();
@@ -120,11 +121,7 @@ export const RecoveryConsolePage: React.FC = () => {
     if (travelParam) {
       const normalizedTravel = travelParam.trim().toLowerCase();
       if (VALID_TRAVEL_MODES.has(normalizedTravel)) {
-        try {
-          window.sessionStorage.setItem("pr_travel_mode", normalizedTravel);
-        } catch {
-          // Ignore storage access errors in restricted contexts
-        }
+        setTravelMode(normalizedTravel as TravelMode);
       } else {
         notices.push(`Unknown travel mode '${travelParam}' ignored`);
       }
@@ -268,6 +265,8 @@ export const RecoveryConsolePage: React.FC = () => {
     setQueryKind,
     setSearchParams,
     setSeverityPct,
+    setStepsDrawerOpen,
+    setTravelMode,
   ]);
 
   return (

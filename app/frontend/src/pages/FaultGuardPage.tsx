@@ -784,6 +784,7 @@ export const FaultGuardPage: React.FC = () => {
               selectedId={targetCorridorId}
               onSelect={(id) => setSelectedCorridorId(id)}
               engineerView={engineerView}
+              loading={loadingMap || (!baseMap && !simError)}
             />
 
             <div

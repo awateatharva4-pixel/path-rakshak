@@ -105,6 +105,11 @@ class TestAssistantTts(unittest.TestCase):
         res = self.client.post("/api/assistant/tts", json={"text": "a" * 241})
         self.assertEqual(res.status_code, 422)
 
+    def test_whitespace_text_returns_empty_error_detail(self) -> None:
+        res = self.client.post("/api/assistant/tts", json={"text": "   \t  "})
+        self.assertEqual(res.status_code, 400, res.text)
+        self.assertEqual(res.json()["detail"], "Text cannot be empty.")
+
     def test_sanitize_preserves_valid_text(self) -> None:
         text = "Updated map to Major Flood, 45 percent, Safe at Night."
         self.assertEqual(sanitize_tts_text(text), text)

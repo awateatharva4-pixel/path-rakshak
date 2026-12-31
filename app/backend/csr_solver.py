@@ -667,7 +667,7 @@ def _emergency_penalty_dijkstra(
     has_restores = bool(restored_repair_idxs)
     has_flows = bool(use_crowding and flows is not None)
     max_r = MAX_BPR_RATIO
-    is_gate_auto_cut = (not gate_overridden) and (severity_pct >= 20.0 - SEVERITY_EPS)
+    is_gate_auto_cut = (not gate_overridden) and (severity_pct >= DYNAMIC_GATE_BLOCK_MIN_PCT - SEVERITY_EPS)
 
     inf = math.inf
     heappop = heapq.heappop

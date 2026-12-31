@@ -35,9 +35,11 @@ logger = logging.getLogger(__name__)
 _MAX_MESSAGE_CHARS = 240
 _MAX_REPLY_CHARS = 400
 _MAX_ACTIONS = 4
+_MAX_UPSTREAM_RESPONSE_BYTES = 65535
 _PRESET_SNAP_TOL = 0.3
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
 _MULTI_SPACE_RE = re.compile(r"\s+")
+_WARD_COUNT_SUFFIX_RE = re.compile(r"\s*\(\d+w\)\s*$")
 
 _ALLOWED_QUERY_KINDS = frozenset({"city_sweep", "custom_od", "nearest_er"})
 _ALLOWED_POLICY_MODES = frozenset({"combined", "safe_lit", "step_free", "fastest_msa"})
@@ -246,6 +248,8 @@ def _snap_severity(raw: Any) -> float | None:
 def _validate_action(name: Any, args: Any, ctx: CityContext) -> AssistantAction | None:
     if not isinstance(name, str) or name not in _ALLOWED_TOOLS:
         return None
+    if name == "reset_scenario" and args is None:
+        args = {}
     if not isinstance(args, dict):
         return None
 
@@ -310,10 +314,14 @@ def _validate_action(name: Any, args: Any, ctx: CityContext) -> AssistantAction 
     )
 
 
+def _clean_ward_label(name: str) -> str:
+    return _WARD_COUNT_SUFFIX_RE.sub("", name).strip()
+
+
 def _lookup_place_name(place_id: str, ctx: CityContext) -> str:
     w_idx = ctx.ward_id_to_idx.get(place_id)
     if w_idx is not None:
-        return str(ctx.wards[w_idx]["ward_name"])
+        return _clean_ward_label(str(ctx.wards[w_idx]["ward_name"]))
     poi = ctx.poi_id_to_meta.get(place_id)
     if poi is not None:
         return str(poi["poi_name"])
@@ -329,22 +337,33 @@ def _synthesize_action_reply(actions: list[AssistantAction], ctx: CityContext) -
             label = _UI_ACTION_LABELS.get(act.action, act.action.replace("_", " "))
             parts.append(f"Opened {label}")
         elif act.tool == "set_route":
-            route_bits: list[str] = []
             if act.query_kind == "nearest_er":
-                route_bits.append("nearest hospital route")
+                er_bits = ["Routing to the nearest reachable hospital"]
+                if act.origin_ward_id:
+                    er_bits.append(f"from {_lookup_place_name(act.origin_ward_id, ctx)}")
+                if act.travel_mode:
+                    er_bits.append(f"by {act.travel_mode}")
+                parts.append(" ".join(er_bits))
             elif act.query_kind == "city_sweep":
-                route_bits.append("city sweep view")
-            if act.origin_ward_id and act.destination_id:
-                orig = _lookup_place_name(act.origin_ward_id, ctx)
-                dest = _lookup_place_name(act.destination_id, ctx)
-                route_bits.append(f"from {orig} to {dest}")
-            elif act.origin_ward_id:
-                route_bits.append(f"from {_lookup_place_name(act.origin_ward_id, ctx)}")
-            elif act.destination_id:
-                route_bits.append(f"to {_lookup_place_name(act.destination_id, ctx)}")
-            if act.travel_mode:
-                route_bits.append(f"by {act.travel_mode}")
-            parts.append("Updated route " + " ".join(route_bits) if route_bits else "Updated route")
+                sweep_bits = ["Switched to city sweep view"]
+                if act.origin_ward_id:
+                    sweep_bits.append(f"from {_lookup_place_name(act.origin_ward_id, ctx)}")
+                if act.travel_mode:
+                    sweep_bits.append(f"by {act.travel_mode}")
+                parts.append(" ".join(sweep_bits))
+            else:
+                route_bits: list[str] = []
+                if act.origin_ward_id and act.destination_id:
+                    orig = _lookup_place_name(act.origin_ward_id, ctx)
+                    dest = _lookup_place_name(act.destination_id, ctx)
+                    route_bits.append(f"from {orig} to {dest}")
+                elif act.origin_ward_id:
+                    route_bits.append(f"from {_lookup_place_name(act.origin_ward_id, ctx)}")
+                elif act.destination_id:
+                    route_bits.append(f"to {_lookup_place_name(act.destination_id, ctx)}")
+                if act.travel_mode:
+                    route_bits.append(f"by {act.travel_mode}")
+                parts.append("Updated route " + " ".join(route_bits) if route_bits else "Updated route")
         elif act.tool == "set_conditions":
             cond_bits: list[str] = []
             if act.severity_pct is not None:
@@ -469,9 +488,14 @@ def handle_assistant_request(req: AssistantRequest, ctx: CityContext) -> Assista
             },
         )
         has_next = idx + 1 < len(api_keys)
+        attempt_timeout = (
+            min(remaining, max(1.0, remaining / 2.0))
+            if (has_next and remaining > 1.2)
+            else remaining
+        )
         try:
-            with urllib.request.urlopen(http_req, timeout=remaining) as resp:
-                raw_bytes = resp.read()
+            with urllib.request.urlopen(http_req, timeout=attempt_timeout) as resp:
+                raw_bytes = resp.read(_MAX_UPSTREAM_RESPONSE_BYTES + 1)
                 break
         except urllib.error.HTTPError as exc:
             try:
@@ -491,12 +515,20 @@ def handle_assistant_request(req: AssistantRequest, ctx: CityContext) -> Assista
             return _local_fallback(last_reason, last_reply)
         except (TimeoutError, socket.timeout):
             logger.info("Gemini assistant timed out (key #%d)", idx + 1)
-            return _local_fallback("timeout", "AI assistant timed out; switched to local mode.")
+            last_reason = "timeout"
+            last_reply = "AI assistant timed out; switched to local mode."
+            if has_next and (deadline - time.monotonic()) >= 0.4:
+                continue
+            return _local_fallback(last_reason, last_reply)
         except urllib.error.URLError as exc:
             reason = exc.reason
             if isinstance(reason, (TimeoutError, socket.timeout)) or "timed out" in str(reason).lower():
                 logger.info("Gemini assistant URLError timeout (key #%d)", idx + 1)
-                return _local_fallback("timeout", "AI assistant timed out; switched to local mode.")
+                last_reason = "timeout"
+                last_reply = "AI assistant timed out; switched to local mode."
+                if has_next and (deadline - time.monotonic()) >= 0.4:
+                    continue
+                return _local_fallback(last_reason, last_reply)
             logger.warning("Gemini assistant network error (key #%d)", idx + 1)
             last_reason = "upstream_error"
             last_reply = "AI assistant unreachable; switched to local mode."
@@ -513,6 +545,9 @@ def handle_assistant_request(req: AssistantRequest, ctx: CityContext) -> Assista
 
     if raw_bytes is None:
         return _local_fallback(last_reason, last_reply)
+    if len(raw_bytes) > _MAX_UPSTREAM_RESPONSE_BYTES:
+        logger.warning("Gemini assistant upstream payload exceeded %d bytes", _MAX_UPSTREAM_RESPONSE_BYTES)
+        return _local_fallback("invalid_tool_output", "AI response could not be parsed; using local mode.")
 
     try:
         raw_json = json.loads(raw_bytes.decode("utf-8"))

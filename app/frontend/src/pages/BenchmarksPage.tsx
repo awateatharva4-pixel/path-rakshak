@@ -244,7 +244,7 @@ export const BenchmarksPage: React.FC = () => {
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))",
+          gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
           gap: 12,
         }}
       >
@@ -606,11 +606,20 @@ export const BenchmarksPage: React.FC = () => {
                 : "Connecting to server to load benchmark rows..."}
           </p>
         ) : (
-          <div style={{ overflowX: "auto", maxHeight: 520, overflowY: "auto" }}>
+          <div
+            style={{
+              overflowX: "auto",
+              maxHeight: 520,
+              overflowY: "auto",
+              scrollbarGutter: "stable",
+              paddingBottom: 4,
+              WebkitOverflowScrolling: "touch",
+            }}
+          >
             <table
               style={{
                 width: "100%",
-                minWidth: 760,
+                minWidth: 780,
                 borderCollapse: "collapse",
                 fontSize: 13,
               }}
@@ -622,6 +631,7 @@ export const BenchmarksPage: React.FC = () => {
                     borderBottom: "1px solid var(--border-subtle)",
                     position: "sticky",
                     top: 0,
+                    zIndex: 1,
                     background: "var(--bg-surface)",
                     whiteSpace: "nowrap",
                   }}
@@ -637,7 +647,7 @@ export const BenchmarksPage: React.FC = () => {
                     {engineerView ? "Peak Load (MSA)" : "Crowding"}
                   </th>
                   <th style={{ padding: 8 }}>Lit Streets</th>
-                  <th style={{ padding: 8 }}>Step-Free</th>
+                  <th style={{ padding: "8px 16px 8px 8px" }}>Step-Free</th>
                 </tr>
               </thead>
               <tbody>
@@ -686,14 +696,22 @@ export const BenchmarksPage: React.FC = () => {
                       <td style={{ padding: 8, whiteSpace: "nowrap" }} className="mono">
                         {r.effective_er_min.toFixed(1)} min
                       </td>
-                      <td style={{ padding: 8, whiteSpace: "nowrap" }} className="mono">
-                        {r.max_edge_load_ratio.toFixed(2)}×
-                        {engineerView ? "" : ` (${formatCrowdingLabel(r.max_edge_load_ratio)})`}
+                      <td
+                        style={{
+                          padding: 8,
+                          whiteSpace: "nowrap",
+                          color: r.use_crowding ? undefined : "var(--text-muted)",
+                        }}
+                        className={r.use_crowding ? "mono" : undefined}
+                      >
+                        {r.use_crowding
+                          ? `${r.max_edge_load_ratio.toFixed(2)}×${engineerView ? "" : ` (${formatCrowdingLabel(r.max_edge_load_ratio)})`}`
+                          : "Off"}
                       </td>
-                      <td style={{ padding: 8 }} className="mono">
+                      <td style={{ padding: 8, whiteSpace: "nowrap" }} className="mono">
                         {r.safe_lit_share_pct.toFixed(1)}%
                       </td>
-                      <td style={{ padding: 8 }} className="mono">
+                      <td style={{ padding: "8px 16px 8px 8px", whiteSpace: "nowrap" }} className="mono">
                         {r.step_free_share_pct.toFixed(1)}%
                       </td>
                     </tr>

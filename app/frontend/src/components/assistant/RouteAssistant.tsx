@@ -191,6 +191,7 @@ export const RouteAssistant: React.FC<RouteAssistantProps> = ({
   const bestVoiceRef = useRef<SpeechSynthesisVoice | null>(null);
   const turnSeqRef = useRef<number>(1);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
+  const mountedRef = useRef<boolean>(true);
 
   const speechSupported = getSpeechRecognitionCtor() !== null;
   const synthesisSupported =
@@ -243,19 +244,34 @@ export const RouteAssistant: React.FC<RouteAssistantProps> = ({
   const stopRecognition = useCallback((abort = true) => {
     const rec = recognitionRef.current;
     if (rec) {
-      recognitionRef.current = null;
-      rec.onresult = null;
-      rec.onerror = null;
-      rec.onend = null;
-      try {
-        if (abort) rec.abort();
-        else rec.stop();
-      } catch {
-        // Ignore already-stopped recognition errors
+      if (abort) {
+        recognitionRef.current = null;
+        rec.onresult = null;
+        rec.onerror = null;
+        rec.onend = null;
+        try {
+          rec.abort();
+        } catch {
+          // Ignore already-stopped recognition errors
+        }
+        setListening(false);
+        setInterimText("");
+      } else {
+        try {
+          rec.stop();
+        } catch {
+          recognitionRef.current = null;
+          rec.onresult = null;
+          rec.onerror = null;
+          rec.onend = null;
+          setListening(false);
+          setInterimText("");
+        }
       }
+    } else {
+      setListening(false);
+      setInterimText("");
     }
-    setListening(false);
-    setInterimText("");
   }, []);
 
   const speakWithBrowserFallback = useCallback(
@@ -387,6 +403,11 @@ export const RouteAssistant: React.FC<RouteAssistantProps> = ({
 
   const closePanel = useCallback(
     (restoreFocus = true) => {
+      if (abortRef.current) {
+        abortRef.current.abort();
+        abortRef.current = null;
+        setBusy(false);
+      }
       stopRecognition(true);
       stopSpeechOutput();
       setOpen(false);
@@ -441,9 +462,12 @@ export const RouteAssistant: React.FC<RouteAssistantProps> = ({
 
   // Cleanup on unmount (revoke all cached TTS blob URLs)
   useEffect(() => {
+    mountedRef.current = true;
     const cache = ttsCacheRef.current;
     return () => {
+      mountedRef.current = false;
       abortRef.current?.abort();
+      abortRef.current = null;
       stopRecognition(true);
       stopSpeechOutput();
       for (const url of cache.values()) {
@@ -745,11 +769,15 @@ export const RouteAssistant: React.FC<RouteAssistantProps> = ({
           controller.signal
         );
 
+        if (controller.signal.aborted || !mountedRef.current || abortRef.current !== controller) {
+          return;
+        }
+
         let finalSource: AssistantSource = res.source;
         let finalReply = res.reply;
         let finalActions = res.actions;
 
-        if (res.source === "local_fallback" || (!res.reply && res.actions.length === 0)) {
+        if (res.source === "local_fallback" || !res.reply.trim()) {
           const local = runLocalAssistantParser(
             trimmed,
             localCtx,
@@ -771,10 +799,16 @@ export const RouteAssistant: React.FC<RouteAssistantProps> = ({
         setTurns((prev) => [...prev, turn].slice(-MAX_TURNS));
         speakReply(finalReply);
       } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") {
+        if (
+          (err instanceof DOMException && err.name === "AbortError") ||
+          controller.signal.aborted ||
+          !mountedRef.current ||
+          abortRef.current !== controller
+        ) {
           return;
         }
         if (err instanceof ApiHttpError && err.status === 400) {
+          setInput(trimmed);
           setErrorMsg(
             err.detail || "Please remove personal contact details — zero PII is stored."
           );
@@ -792,7 +826,10 @@ export const RouteAssistant: React.FC<RouteAssistantProps> = ({
         setTurns((prev) => [...prev, turn].slice(-MAX_TURNS));
         speakReply(local.reply);
       } finally {
-        setBusy(false);
+        if (abortRef.current === controller) {
+          abortRef.current = null;
+          if (mountedRef.current) setBusy(false);
+        }
       }
     },
     [
@@ -889,7 +926,7 @@ export const RouteAssistant: React.FC<RouteAssistantProps> = ({
       stopRecognition(true);
       setVoiceNote("Couldn't start microphone — type your request below.");
     }
-  }, [listening, stopRecognition, stopSpeechOutput, submitMessage]);
+  }, [listening, stopRecognition, stopSpeechOutput]);
 
   const toggleTts = useCallback(() => {
     setTtsEnabled((prev) => {
@@ -903,7 +940,16 @@ export const RouteAssistant: React.FC<RouteAssistantProps> = ({
       ref={triggerRef}
       type="button"
       className={variant === "mobile" ? "assistant-trigger-mobile" : "nav-item assistant-trigger-desktop"}
-      onClick={() => (open ? closePanel(true) : setOpen(true))}
+      onClick={() => {
+        if (open) {
+          closePanel(true);
+        } else {
+          if (typeof window !== "undefined" && window.innerWidth <= 1024) {
+            setStepsDrawerOpen(false);
+          }
+          setOpen(true);
+        }
+      }}
       aria-expanded={open}
       aria-controls="route-assistant-panel"
       aria-label="Ask AI Route Assistant"

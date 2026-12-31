@@ -550,7 +550,8 @@ export function runLocalAssistantParser(
   let unmatchedRouteNotice: string | null = null;
 
   if (fromTo) {
-    const destMatch = resolvePoi(fromTo.toRaw, ctx.baseMap);
+    const destMatch =
+      resolvePoi(fromTo.toRaw, ctx.baseMap) ?? resolveWard(fromTo.toRaw, ctx.baseMap);
     const currentOriginWard =
       ctx.baseMap?.wards.find((w) => w.ward_id === ctx.originWard) ?? null;
     const originMatch =

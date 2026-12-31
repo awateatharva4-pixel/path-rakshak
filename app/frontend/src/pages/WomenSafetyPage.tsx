@@ -165,7 +165,7 @@ export const WomenSafetyPage: React.FC = () => {
             </div>
           </div>
         </div>
-        <span className="badge-simulated">Simulated</span>
+        <span className="badge-simulated">Simulated Patrol</span>
       </div>
 
       <div
@@ -267,7 +267,7 @@ export const WomenSafetyPage: React.FC = () => {
               <span style={{ fontSize: 13, fontWeight: 700 }}>
                 Unlit Streets Avoided at Night
               </span>
-              {totalUnlitCount > 8 && (
+              {!simError && simulation && !loadingSim && totalUnlitCount > 8 && (
                 <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
                   Showing 8 of {totalUnlitCount}
                 </span>

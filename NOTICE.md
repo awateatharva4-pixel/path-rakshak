@@ -53,16 +53,28 @@ Every corridor in the baked bundles and UI exposes `lit_source` and `step_source
 | Backend API Framework | `fastapi` (`>=0.115,<1.0`) | MIT |
 | Schema Validation | `pydantic` (`>=2.7,<3.0`) | MIT |
 | ASGI Server | `uvicorn` (`>=0.30,<1.0`, optional Linux `uvloop`/`httptools` extras) | BSD-3-Clause |
+| Async Runtime *(transitive via FastAPI)* | `anyio` (`4.x`) | MIT |
 | Offline Baker *(Dev-Only; excluded from runtime image)* | `numpy` (`>=1.26.0`), `scipy` (`>=1.11.0`) | BSD-3-Clause |
 
 ---
 
-## 4. `0 B` PII & Simulated Overlays Notice
+## 4. External Runtime Services Disclosure
+
+When optional AI, voice, or webfont features are invoked in the live app, the following external services may be contacted:
+
+- **Google Gemini API (Chat) — `POST /api/assistant`:** Uses `gemini-3.5-flash-lite` via `https://generativelanguage.googleapis.com/v1/interactions` (`Api-Revision: 2026-05-20`) with `store: false` (zero prompt retention). Receives only the PII-scrubbed prompt and non-PII live UI context (ward/POI IDs, mode, severity, summary KPIs). Personal emails/phones are rejected with HTTP `400` before calling Gemini. Skipped completely when no `GEMINI_API_KEY*` is set (`local_fallback`).
+- **Google Gemini API (TTS) — `POST /api/assistant/tts`:** Uses `gemini-3.8-flash-lite-tts` via `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` with a **strictly isolated `GEMINI_TTS_API_KEY`** (never shares chat keys). Responses carry `Cache-Control: no-store`; synthesized WAV blobs are cached only as an LRU of up to 8 replies in browser RAM (revoked on eviction/unmount). Returns `204 No Content` when unconfigured or unavailable.
+- **Browser Web Speech API (`SpeechRecognition` / `speechSynthesis`):** Strictly opt-in on explicit button click (`en-IN`). When voice input is enabled, audio capture and transcription are handled by the browser vendor's speech service (Path Rakshak's backend never receives microphone audio). `speechSynthesis` serves as the browser-local fallback for spoken replies.
+- **Google Fonts (`fonts.googleapis.com` / `fonts.gstatic.com`):** Loaded externally by the browser for display, body, and monospace webfonts (`Bricolage Grotesque`, `Newsreader`, `Plus Jakarta Sans`, `JetBrains Mono`).
+
+---
+
+## 5. `0 B` PII & Simulated Overlays Notice
 
 Path Rakshak is built for hackathon demonstration, civic resilience planning, and transparent evaluation with **zero live municipal, emergency, or personal-data risk**:
 
-- **`0 B` Persistent PII:** No user accounts, logins, names, emails, phone numbers, device IDs, tracking cookies, or background GPS location histories are collected or persisted anywhere in the backend, database, or browser storage.
-- **Ephemeral Quorum Guard:** Community fault confirmations in `QuorumGuard` reside strictly in process RAM (resetting cleanly on container restart or spin-down). Confirmation tokens are hashed with a per-process salted SHA-256 nonce; raw nonces are never stored or logged.
+- **`0 B` Persistent PII:** No user accounts, logins, names, emails, phone numbers, device IDs, `localStorage`, tracking cookies, or server-side IP/access logs (`uvicorn --no-access-log`; client-agnostic global token-bucket rate limiting) exist in the stack. `sessionStorage` stores only 3 non-PII tab-local UI flags (`pr_travel_mode`, `pr_engineer_view`, `pr_first_hint_dismissed`), plus optional tab-local Practice Preview corridor IDs (`pr_practice_faults_v1`). Optional live GPS (`TravelModeTracker`) stays strictly in-browser.
+- **Ephemeral Quorum Guard & RAM-Only Note Broadcast:** Community fault confirmations in `QuorumGuard` reside strictly in process RAM (resetting cleanly on container restart or spin-down). Confirmation tokens are hashed with a per-process salted SHA-256 nonce; raw nonces are never stored or logged. Up to the last 3 unique scrubbed (`<= 80`-char) notes per corridor are retained in RAM and returned to clients via `all_faults` / `active_faults`. For hackathon demos, `POST /api/reset-faults` is an unauthenticated global reset per `city_id`, and client-supplied `ephemeral_nonce` provides a demonstration Sybil quorum (not hardware/identity attestation).
 - **Note Scrubber Caveat:** User-entered fault report notes pass through NFKC normalization, zero-width character stripping, and regex PII screening (returning HTTP `400` on detected emails/phones). As with any regex filter, novel obfuscated free text cannot be guaranteed 100% caught — users are instructed never to enter personal information, and notes are never written to disk.
 - **Explicitly `SIMULATED` Operational Overlays:** All tactical and dispatch-like cues displayed in the UI are **simulated approximations** — Path Rakshak performs **zero** live traffic-signal, transit, police, or hospital control:
   1. **Simulated Flood Severity:** Deterministic percentage-cut disruption tiers (`0%–45%` / `44.8%` preset sweeps) applied to baked road/underpass vulnerability profiles, **not** live rainfall, IMD, or IoT water-level sensor feeds.
@@ -72,6 +84,6 @@ Path Rakshak is built for hackathon demonstration, civic resilience planning, an
 
 ---
 
-## 5. AI-Assisted Development Disclosure
+## 6. AI-Assisted Development Disclosure
 
 Portions of boilerplate scaffolding, documentation drafting, test authoring, and targeted code reviews were assisted by AI coding tools under direct human architectural direction, verification, and testing by Team Shadow. Runtime benchmarks, API contracts, and bundled graph metrics are reproduced from deterministic execution against this repository.

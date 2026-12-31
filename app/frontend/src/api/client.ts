@@ -917,7 +917,7 @@ export const apiClient = {
       return await fetchWithTimeout<AssistantResponse>(
         `${cleanBase}/api/assistant`,
         { method: "POST", body: JSON.stringify(req) },
-        4500,
+        6500,
         signal
       );
     } catch (err) {
