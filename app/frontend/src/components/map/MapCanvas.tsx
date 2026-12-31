@@ -1156,7 +1156,7 @@ export const MapCanvas: React.FC = () => {
           layout: { "line-cap": "butt" },
           paint: {
             "line-width": 1.6,
-            "line-color": "#1b2028",
+            "line-color": isDuskRef.current ? "#94a3b8" : "#1b2028",
             "line-dasharray": [2, 2.5],
             "line-opacity": 0.12,
           },
@@ -2019,6 +2019,9 @@ export const MapCanvas: React.FC = () => {
     }
     if (map.getLayer("active-route-line")) {
       map.setPaintProperty("active-route-line", "line-color", isDusk ? "#34d399" : "#137a55");
+    }
+    if (map.getLayer("corridors-unlit")) {
+      map.setPaintProperty("corridors-unlit", "line-color", isDusk ? "#94a3b8" : "#1b2028");
     }
     if (map.getLayer("corridors-transit-bus")) {
       map.setPaintProperty("corridors-transit-bus", "line-color", buildBgBusColorExpr(isDusk));
