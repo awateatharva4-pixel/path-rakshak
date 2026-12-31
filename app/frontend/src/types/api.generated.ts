@@ -335,6 +335,7 @@ export interface SimulateRequest {
   msa_iters?: number;
   origin_ward?: string;
   police_opt_in?: boolean;
+  preview_blocked_corridor_ids?: Array<string>;
   preview_repair_id?: string | null;
   query_kind?: "city_sweep" | "custom_od" | "nearest_er";
   quorum_threshold?: number;

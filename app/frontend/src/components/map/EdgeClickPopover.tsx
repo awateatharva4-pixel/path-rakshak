@@ -18,6 +18,8 @@ export const EdgeClickPopover: React.FC = () => {
     selectedStepFlooded,
     stepsDrawerOpen,
     clearSelectedStep,
+    cityId,
+    practiceFaultsByCity,
     simulation,
     simError,
     baseMap,
@@ -196,6 +198,24 @@ export const EdgeClickPopover: React.FC = () => {
           </strong>
         </div>
       </div>
+
+      {practiceFaultsByCity[cityId]?.[selectedEdge.id] && (
+        <div
+          role="note"
+          style={{
+            marginTop: 8,
+            padding: "6px 9px",
+            borderRadius: 9,
+            background: "rgba(254, 243, 199, 0.6)",
+            border: "1px solid rgba(217, 119, 6, 0.4)",
+            color: "#78350f",
+            fontSize: 11.5,
+            fontWeight: 600,
+          }}
+        >
+          SIMULATED · Practice Preview (5/5 blocked for this tab only)
+        </div>
+      )}
 
       <button
         type="button"

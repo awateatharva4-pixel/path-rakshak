@@ -2183,6 +2183,15 @@
             "title": "Police Opt In",
             "type": "boolean"
           },
+          "preview_blocked_corridor_ids": {
+            "description": "Stateless per-request corridor IDs temporarily treated as 5/5 blocked for Practice Preview only (never mutates QuorumGuard).",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 5,
+            "title": "Preview Blocked Corridor Ids",
+            "type": "array"
+          },
           "preview_repair_id": {
             "anyOf": [
               {

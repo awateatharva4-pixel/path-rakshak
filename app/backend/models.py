@@ -245,6 +245,11 @@ class SimulateRequest(BaseModel):
     use_crowding: bool = True
     use_caution: bool = True
     preview_repair_id: Optional[str] = Field(default=None, max_length=128)
+    preview_blocked_corridor_ids: list[str] = Field(
+        default_factory=list,
+        max_length=5,
+        description="Stateless per-request corridor IDs temporarily treated as 5/5 blocked for Practice Preview only (never mutates QuorumGuard).",
+    )
     msa_iters: int = Field(default=4, ge=1, le=8)
     quorum_threshold: int = Field(default=5, ge=2, le=10)
     disconnected_penalty_min: float = Field(default=60.0, ge=10.0, le=300.0, allow_inf_nan=False)

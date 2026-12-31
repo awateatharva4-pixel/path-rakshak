@@ -21,6 +21,29 @@ import type {
   SimulateResponse,
   TravelMode,
 } from "../types/api";
+import type { PracticeFaultEntry } from "../utils/routeHazards";
+
+type PracticeFaultMap = Partial<Record<CityId, Record<string, PracticeFaultEntry>>>;
+const PRACTICE_FAULTS_KEY = "pr_practice_faults_v1";
+
+function readPracticeFaults(): PracticeFaultMap {
+  try {
+    const raw = window.sessionStorage.getItem(PRACTICE_FAULTS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? (parsed as PracticeFaultMap) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writePracticeFaults(next: PracticeFaultMap): void {
+  try {
+    window.sessionStorage.setItem(PRACTICE_FAULTS_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function makeEphemeralNonce(): string {
   const bytes = new Uint8Array(8);
@@ -138,6 +161,9 @@ interface AppContextValue {
   simError: string | null;
   selectedEdge: GeoJsonCorridorProps | null;
   setSelectedEdge: (edge: GeoJsonCorridorProps | null) => void;
+  focusedCorridor: { corridorId: string; requestId: number } | null;
+  requestFocusCorridor: (corridorId: string) => void;
+  clearFocusedCorridor: () => void;
   activeFallbackOptionId: string | null;
   setActiveFallbackOptionId: (id: string | null) => void;
   selectedStepIdx: number | null;
@@ -153,6 +179,10 @@ interface AppContextValue {
   trackerOpen: boolean;
   setTrackerOpen: (open: boolean) => void;
   clearSelectedStep: () => void;
+  practiceFaultsByCity: PracticeFaultMap;
+  addPracticeFault: (entry: PracticeFaultEntry) => { ok: boolean; reason?: string };
+  removePracticeFault: (corridorId: string) => void;
+  clearPracticeFaults: (targetCityId?: CityId) => void;
   faultModalOpen: boolean;
   faultModalCorridorId: string;
   faultModalDefaultType: FaultCategory;
@@ -201,6 +231,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [simError, setSimError] = useState<string | null>(null);
 
   const [selectedEdge, setSelectedEdge] = useState<GeoJsonCorridorProps | null>(null);
+  const [focusedCorridor, setFocusedCorridor] = useState<{
+    corridorId: string;
+    requestId: number;
+  } | null>(null);
   const [activeFallbackOptionId, setActiveFallbackOptionId] = useState<string | null>(null);
   const [selectedStepIdx, setSelectedStepIdx] = useState<number | null>(null);
   const [selectedStepCoords, setSelectedStepCoords] = useState<number[][] | null>(null);
@@ -208,7 +242,60 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [stepsDrawerOpen, setStepsDrawerOpen] = useState<boolean>(false);
   const [travelMode, setTravelModeState] = useState<TravelMode>(readSavedTravelMode);
   const [trackerOpen, setTrackerOpen] = useState<boolean>(false);
+  const [practiceFaultsByCity, setPracticeFaultsByCity] = useState<PracticeFaultMap>(readPracticeFaults);
   const [faultModalOpen, setFaultModalOpen] = useState<boolean>(false);
+  const cityIdRef = useRef<CityId>(cityId);
+
+  const addPracticeFault = useCallback(
+    (entry: PracticeFaultEntry): { ok: boolean; reason?: string } => {
+      const curCity = practiceFaultsByCity[cityId] ?? {};
+      if (!curCity[entry.corridor_id] && Object.keys(curCity).length >= 5) {
+        return {
+          ok: false,
+          reason: "Practice Preview supports up to 5 roads at once. Reset or remove one first.",
+        };
+      }
+      const next: PracticeFaultMap = {
+        ...practiceFaultsByCity,
+        [cityId]: {
+          ...curCity,
+          [entry.corridor_id]: entry,
+        },
+      };
+      setPracticeFaultsByCity(next);
+      writePracticeFaults(next);
+      return { ok: true };
+    },
+    [cityId, practiceFaultsByCity]
+  );
+
+  const removePracticeFault = useCallback(
+    (corridorId: string) => {
+      setPracticeFaultsByCity((prev) => {
+        const curCity = prev[cityId];
+        if (!curCity || !(corridorId in curCity)) return prev;
+        const copy = { ...curCity };
+        delete copy[corridorId];
+        const next: PracticeFaultMap = { ...prev, [cityId]: copy };
+        writePracticeFaults(next);
+        return next;
+      });
+    },
+    [cityId]
+  );
+
+  const clearPracticeFaults = useCallback(
+    (targetCityId?: CityId) => {
+      setPracticeFaultsByCity((prev) => {
+        const targetCity = targetCityId ?? cityId;
+        if (!prev[targetCity]) return prev;
+        const next: PracticeFaultMap = { ...prev, [targetCity]: {} };
+        writePracticeFaults(next);
+        return next;
+      });
+    },
+    [cityId]
+  );
 
   const setTravelMode = useCallback((mode: TravelMode) => {
     setTravelModeState(mode);
@@ -246,7 +333,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const simReqIdRef = useRef<number>(0);
   const mapReqIdRef = useRef<number>(0);
   const metaReqIdRef = useRef<number>(0);
-  const cityIdRef = useRef<CityId>(cityId);
   const simAbortRef = useRef<AbortController | null>(null);
   const mapAbortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef<boolean>(true);
@@ -254,6 +340,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const policePingRef = useRef<boolean>(policePing);
   const severityDebounceRef = useRef<number | null>(null);
   const mapIsMockRef = useRef<boolean>(false);
+  const focusSeqRef = useRef<number>(0);
+  const selectedEdgeRef = useRef<GeoJsonCorridorProps | null>(selectedEdge);
+  const lastSyncedFaultVerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    selectedEdgeRef.current = selectedEdge;
+  }, [selectedEdge]);
 
   useEffect(() => {
     cityIdRef.current = cityId;
@@ -301,6 +394,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     cityIdRef.current = id;
     setCityIdState(id);
     setSelectedEdge(null);
+    setFocusedCorridor(null);
+    lastSyncedFaultVerRef.current = null;
     setActiveFallbackOptionId(null);
     setSelectedStepIdx(null);
     setSelectedStepCoords(null);
@@ -346,8 +441,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     []
   );
 
+  const requestFocusCorridor = useCallback((corridorId: string) => {
+    const trimmed = corridorId.trim();
+    if (!trimmed) return;
+    focusSeqRef.current += 1;
+    setFocusedCorridor({ corridorId: trimmed, requestId: focusSeqRef.current });
+  }, []);
+
+  const clearFocusedCorridor = useCallback(() => {
+    setFocusedCorridor(null);
+  }, []);
+
   const closeFaultModal = useCallback(() => {
     setFaultModalOpen(false);
+    if (selectedEdgeRef.current === null) {
+      setFocusedCorridor(null);
+    }
   }, []);
 
   const refreshAll = useCallback(async () => {
@@ -439,6 +548,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               police_opt_in: policePing,
               ephemeral_nonce: nonceRef.current,
               preview_repair_id: previewRepairId,
+              preview_blocked_corridor_ids: Object.keys(
+                practiceFaultsByCity[cityId] ?? {}
+              ).slice(0, 5),
             },
             apiBaseUrl,
             forceMock,
@@ -509,6 +621,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     policePing,
     policyMode,
     previewRepairId,
+    practiceFaultsByCity,
     queryKind,
   ]);
 
@@ -536,6 +649,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!forceMock && baseMap?.city_id !== cityId) return;
     void runSimulation();
   }, [isLandingRoute, healthResolved, forceMock, baseMap?.city_id, cityId, runSimulation]);
+
+  useEffect(() => {
+    if (isLandingRoute) return;
+    if (!simulation || !baseMap) return;
+    if (simulation.city_id !== baseMap.city_id) return;
+    const simVer = simulation.fault_version;
+    const baseVer = baseMap.fault_summary.fault_version;
+    if (simVer <= baseVer) {
+      if (simVer === baseVer) lastSyncedFaultVerRef.current = null;
+      return;
+    }
+    if (lastSyncedFaultVerRef.current !== simVer) {
+      lastSyncedFaultVerRef.current = simVer;
+      void refreshMetadata();
+    }
+  }, [isLandingRoute, simulation, baseMap, refreshMetadata]);
 
   const contextValue = useMemo<AppContextValue>(
     () => ({
@@ -582,6 +711,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       simError,
       selectedEdge,
       setSelectedEdge,
+      focusedCorridor,
+      requestFocusCorridor,
+      clearFocusedCorridor,
       activeFallbackOptionId,
       setActiveFallbackOptionId,
       selectedStepIdx,
@@ -597,6 +729,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       trackerOpen,
       setTrackerOpen,
       clearSelectedStep,
+      practiceFaultsByCity,
+      addPracticeFault,
+      removePracticeFault,
+      clearPracticeFaults,
       faultModalOpen,
       faultModalCorridorId,
       faultModalDefaultType,
@@ -640,6 +776,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       loadingSim,
       simError,
       selectedEdge,
+      focusedCorridor,
+      requestFocusCorridor,
+      clearFocusedCorridor,
       activeFallbackOptionId,
       selectedStepIdx,
       selectedStepCoords,
@@ -649,6 +788,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setTravelMode,
       trackerOpen,
       clearSelectedStep,
+      practiceFaultsByCity,
+      addPracticeFault,
+      removePracticeFault,
+      clearPracticeFaults,
       faultModalOpen,
       faultModalCorridorId,
       faultModalDefaultType,

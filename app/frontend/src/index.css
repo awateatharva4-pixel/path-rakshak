@@ -2323,3 +2323,72 @@ button:disabled {
     animation: none;
   }
 }
+
+
+/* In-route hazard warning pill & expandable card inside .console-top-bar */
+.route-hazard-banner {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.route-hazard-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(217, 119, 6, 0.45);
+  background: rgba(254, 243, 199, 0.94);
+  color: #78350f;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  backdrop-filter: blur(8px);
+}
+
+.route-hazard-pill.is-alert {
+  border-color: rgba(181, 31, 36, 0.45);
+  background: rgba(254, 226, 226, 0.95);
+  color: #991b1b;
+}
+
+.route-hazard-practice-tag {
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(120, 53, 15, 0.14);
+  font-size: 9.5px;
+  letter-spacing: 0.02em;
+}
+
+.route-hazard-card {
+  position: absolute;
+  top: 36px;
+  left: 0;
+  width: min(340px, calc(100vw - 28px));
+  max-height: 260px;
+  overflow-y: auto;
+  border-radius: 14px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 30;
+}
+
+.route-hazard-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.route-hazard-row:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}

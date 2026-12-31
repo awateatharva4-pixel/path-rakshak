@@ -14,6 +14,8 @@ import {
   formatPoiTypeLabel,
 } from "../../utils/plainLabels";
 import { EdgeClickPopover } from "./EdgeClickPopover";
+import { RouteHazardBanner } from "./RouteHazardBanner";
+import { getCorridorCoordsMap } from "../../utils/corridorCoords";
 import { SvgFallbackMap } from "./SvgFallbackMap";
 import {
   TravelModeTracker,
@@ -1739,14 +1741,7 @@ export const MapCanvas: React.FC = () => {
     loadedGeoJsonRef.current = null;
 
     const split = splitBaseGeoJson(baseGeoJson);
-    const coordIndex = new Map<string, GeoJSON.Position[]>();
-    for (const feat of split.corridors.features) {
-      if (feat.geometry.type === "LineString") {
-        const cid = String(feat.properties.corridor_id ?? feat.properties.id ?? feat.id ?? "");
-        if (cid) coordIndex.set(cid, feat.geometry.coordinates as GeoJSON.Position[]);
-      }
-    }
-    corridorCoordsRef.current = coordIndex;
+    corridorCoordsRef.current = getCorridorCoordsMap(baseGeoJson) as Map<string, GeoJSON.Position[]>;
 
     corridorsSrc.setData(split.corridors as unknown as GeoJSON.FeatureCollection);
     wardsSrc?.setData(split.wards as unknown as GeoJSON.FeatureCollection);
@@ -2408,6 +2403,8 @@ export const MapCanvas: React.FC = () => {
               </button>
             </div>
           )}
+
+          <RouteHazardBanner />
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
