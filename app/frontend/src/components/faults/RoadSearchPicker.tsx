@@ -1,6 +1,7 @@
 import React, { useDeferredValue, useId, useMemo, useRef, useState } from "react";
-import { Search, X } from "lucide-react";
-import type { CorridorMeta } from "../../types/api";
+import { Check, Search, X } from "lucide-react";
+import type { CorridorMeta, GeoJsonFeatureCollection, WardMeta } from "../../types/api";
+import { createCorridorLabelResolver } from "../../utils/corridorLabels";
 import { uiModePlain } from "../../utils/plainLabels";
 import {
   buildRoadSearchIndex,
@@ -10,21 +11,21 @@ import {
 
 interface Props {
   corridors: CorridorMeta[];
+  wards?: WardMeta[];
+  baseGeoJson?: GeoJsonFeatureCollection | null;
   selectedId: string;
   onSelect: (corridorId: string) => void;
   engineerView: boolean;
 }
 
-const ROW_HEIGHT = 56;
+const ROW_HEIGHT = 60;
 const LIST_HEIGHT = 280;
 const OVERSCAN = 6;
 
-function shortId(id: string): string {
-  return id.length > 20 ? `…${id.slice(-16)}` : id;
-}
-
 export const RoadSearchPicker: React.FC<Props> = ({
   corridors,
+  wards = [],
+  baseGeoJson = null,
   selectedId,
   onSelect,
   engineerView,
@@ -34,7 +35,7 @@ export const RoadSearchPicker: React.FC<Props> = ({
   const [query, setQuery] = useState("");
   const [modeFilter, setModeFilter] = useState<RoadModeFilter>("all");
   const [scrollTop, setScrollTop] = useState(0);
-  const [activeIdx, setActiveIdx] = useState(0);
+  const [activeIdx, setActiveIdx] = useState(-1); // Never ghost-highlight row 0!
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const deferredQuery = useDeferredValue(query);
@@ -43,10 +44,14 @@ export const RoadSearchPicker: React.FC<Props> = ({
     () => searchCorridors(index, deferredQuery, modeFilter),
     [index, deferredQuery, modeFilter]
   );
+  const labelResolver = useMemo(
+    () => createCorridorLabelResolver(corridors, wards, baseGeoJson),
+    [corridors, wards, baseGeoJson]
+  );
 
   const resetListScroll = () => {
     setScrollTop(0);
-    setActiveIdx(0);
+    setActiveIdx(-1);
     if (scrollRef.current) {
       scrollRef.current.scrollTop = 0;
     }
@@ -60,7 +65,7 @@ export const RoadSearchPicker: React.FC<Props> = ({
 
   const ensureVisible = (idx: number) => {
     const el = scrollRef.current;
-    if (!el) return;
+    if (!el || idx < 0) return;
     const itemTop = idx * ROW_HEIGHT;
     const itemBot = itemTop + ROW_HEIGHT;
     if (itemTop < el.scrollTop) {
@@ -76,6 +81,7 @@ export const RoadSearchPicker: React.FC<Props> = ({
         e.preventDefault();
         setQuery("");
         setModeFilter("all");
+        resetListScroll();
       }
       return;
     }
@@ -99,11 +105,12 @@ export const RoadSearchPicker: React.FC<Props> = ({
       ensureVisible(total - 1);
     } else if (e.key === "Enter") {
       e.preventDefault();
-      const picked = matches[activeIdx];
+      const picked = activeIdx >= 0 ? matches[activeIdx] : undefined;
       if (picked) onSelect(picked.corridor_id);
     } else if (e.key === "Escape" && query) {
       e.preventDefault();
       setQuery("");
+      resetListScroll();
     }
   };
 
@@ -115,7 +122,11 @@ export const RoadSearchPicker: React.FC<Props> = ({
   ];
 
   const activeDescendant =
-    total > 0 && matches[activeIdx] ? `${listboxId}-opt-${activeIdx}` : undefined;
+    activeIdx >= 0 && total > 0 && matches[activeIdx]
+      ? `${listboxId}-opt-${activeIdx}`
+      : undefined;
+
+  const isSearching = query.trim().length > 0;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -123,14 +134,18 @@ export const RoadSearchPicker: React.FC<Props> = ({
         <label htmlFor={inputId} style={{ fontSize: 13, fontWeight: 700 }}>
           Search &amp; Pick Road
         </label>
-        <span
-          role="status"
-          aria-live="polite"
-          className="tabular"
-          style={{ fontSize: 12, color: "var(--text-secondary)", fontWeight: 600 }}
-        >
-          Showing {total.toLocaleString()} of {index.counts.all.toLocaleString()}
-        </span>
+        {(engineerView || isSearching) && (
+          <span
+            role="status"
+            aria-live="polite"
+            className="tabular"
+            style={{ fontSize: 12, color: "var(--text-secondary)", fontWeight: 600 }}
+          >
+            {engineerView
+              ? `Showing ${total.toLocaleString()} of ${index.counts.all.toLocaleString()}`
+              : `${total.toLocaleString()} matching ${total === 1 ? "road" : "roads"}`}
+          </span>
+        )}
       </div>
 
       <div style={{ position: "relative" }}>
@@ -156,9 +171,12 @@ export const RoadSearchPicker: React.FC<Props> = ({
           aria-autocomplete="list"
           className="pr-input"
           value={query}
-          onChange={(e) => { setQuery(e.target.value); resetListScroll(); }}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            resetListScroll();
+          }}
           onKeyDown={handleKeyDown}
-          placeholder="Try 'chamarajapet', 'majestic', 'kanakapura'..."
+          placeholder="Search street, flyover, or area..."
           style={{ paddingLeft: 32, paddingRight: query ? 34 : 10 }}
         />
         {query && (
@@ -166,7 +184,10 @@ export const RoadSearchPicker: React.FC<Props> = ({
             type="button"
             className="icon-btn"
             aria-label="Clear road search"
-            onClick={() => { setQuery(""); resetListScroll(); }}
+            onClick={() => {
+              setQuery("");
+              resetListScroll();
+            }}
             style={{
               position: "absolute",
               right: 4,
@@ -188,7 +209,10 @@ export const RoadSearchPicker: React.FC<Props> = ({
             <button
               key={chip.id}
               type="button"
-              onClick={() => { setModeFilter(chip.id); resetListScroll(); }}
+              onClick={() => {
+                setModeFilter(chip.id);
+                resetListScroll();
+              }}
               aria-pressed={active}
               style={{
                 padding: "4px 10px",
@@ -201,7 +225,7 @@ export const RoadSearchPicker: React.FC<Props> = ({
                 cursor: "pointer",
               }}
             >
-              {chip.label} ({chip.count.toLocaleString()})
+              {engineerView ? `${chip.label} (${chip.count.toLocaleString()})` : chip.label}
             </button>
           );
         })}
@@ -213,6 +237,7 @@ export const RoadSearchPicker: React.FC<Props> = ({
         role="listbox"
         aria-label="Matching roads"
         onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+        onMouseLeave={() => setActiveIdx(-1)}
         style={{
           height: LIST_HEIGHT,
           overflowY: "auto",
@@ -259,7 +284,8 @@ export const RoadSearchPicker: React.FC<Props> = ({
             {matches.slice(startIdx, endIdx).map((c, offset) => {
               const idx = startIdx + offset;
               const isSelected = c.corridor_id === selectedId;
-              const isActive = idx === activeIdx;
+              const isHovered = idx === activeIdx && !isSelected;
+              const lbl = labelResolver.getLabel(c.corridor_id, engineerView);
               return (
                 <div
                   key={c.corridor_id}
@@ -285,10 +311,11 @@ export const RoadSearchPicker: React.FC<Props> = ({
                     gap: 2,
                     cursor: "pointer",
                     borderBottom: "1px solid var(--border-subtle)",
+                    borderLeft: isSelected ? "3px solid var(--accent-sage)" : "3px solid transparent",
                     background: isSelected
                       ? "rgba(44, 94, 79, 0.14)"
-                      : isActive
-                        ? "var(--bg-muted)"
+                      : isHovered
+                        ? "rgba(0, 0, 0, 0.035)"
                         : "transparent",
                   }}
                 >
@@ -302,6 +329,9 @@ export const RoadSearchPicker: React.FC<Props> = ({
                   >
                     <span
                       style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 5,
                         fontSize: 13,
                         fontWeight: isSelected ? 700 : 600,
                         color: isSelected ? "var(--accent-sage-text)" : "var(--text-primary)",
@@ -310,16 +340,36 @@ export const RoadSearchPicker: React.FC<Props> = ({
                         whiteSpace: "nowrap",
                       }}
                     >
-                      {c.display_name}
+                      {isSelected && <Check size={13} aria-hidden="true" style={{ flexShrink: 0 }} />}
+                      <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+                        {lbl.title}
+                      </span>
                     </span>
-                    <span
-                      className="mono"
-                      style={{ fontSize: 11, color: "var(--text-muted)", flexShrink: 0 }}
-                    >
-                      {engineerView ? c.corridor_id : shortId(c.corridor_id)}
-                    </span>
+                    {engineerView && (
+                      <span
+                        className="mono"
+                        style={{ fontSize: 11, color: "var(--text-muted)", flexShrink: 0 }}
+                      >
+                        {c.corridor_id}
+                      </span>
+                    )}
                   </div>
-                  <div style={{ fontSize: 11, color: "var(--text-secondary)", display: "flex", gap: 8 }}>
+                  <div
+                    style={{
+                      fontSize: 11,
+                      color: "var(--text-secondary)",
+                      display: "flex",
+                      gap: 8,
+                      overflow: "hidden",
+                      whiteSpace: "nowrap",
+                      textOverflow: "ellipsis",
+                    }}
+                  >
+                    {lbl.subtitle && (
+                      <span style={{ color: "var(--text-primary)", fontWeight: 500 }}>
+                        {lbl.subtitle}
+                      </span>
+                    )}
                     <span>{uiModePlain(c.ui_mode)}</span>
                     <span>{c.lit ? "Lit" : "Unlit"}</span>
                     <span>{c.step_free ? "Step-free" : "Stairs"}</span>

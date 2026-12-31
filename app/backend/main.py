@@ -951,6 +951,22 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
                     detail=f"Unknown preview_repair_id '{body.preview_repair_id}' in city '{ctx.city_id}'",
                 )
             restored_repair_idxs = frozenset((r_idx,))
+
+        # Stateless read-only Practice Preview closures (never mutates QuorumGuard!)
+        preview_blocked_idxs_mut: set[int] = set()
+        for raw_cid in body.preview_blocked_corridor_ids:
+            cid = str(raw_cid).strip()
+            if not cid:
+                continue
+            p_idx = ctx.corridor_id_to_idx.get(cid)
+            if p_idx is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Unknown preview_blocked_corridor_id '{cid}' in city '{ctx.city_id}'",
+                )
+            preview_blocked_idxs_mut.add(p_idx)
+        preview_blocked_idxs = frozenset(preview_blocked_idxs_mut)
+        is_preview = bool(preview_blocked_idxs)
     except HTTPException:
         _check_rate_or_429("read")
         raise
@@ -961,7 +977,9 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
     )
     fault_version = int(fault_summary["fault_version"])
     fault_by_cid = {card["corridor_id"]: card for card in cards}
-    topo_key = (tuple(sorted(q_blocked)), tuple(sorted(q_caution)), bool(gate_overridden))
+    q_blocked_effective = q_blocked | preview_blocked_idxs
+    preview_blocked_key = tuple(sorted(preview_blocked_idxs))
+    topo_key = (tuple(sorted(q_blocked_effective)), tuple(sorted(q_caution)), bool(gate_overridden))
     quorum_state_key = (
         topo_key,
         tuple((c["corridor_id"], c["unique_ephemeral_sessions"], c["status"]) for c in cards),
@@ -981,6 +999,7 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
         is_sparse
         and ctx.city_id == "bengaluru"
         and body.preview_repair_id is None
+        and not is_preview
         and norm_mode in _STATIC_PRESET_MODES
         and norm_gtfs == "full_gtfs"
         and raw_sev in PRESET_SEVERITIES
@@ -1023,6 +1042,7 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
         bool(body.use_crowding),
         bool(body.use_caution),
         body.preview_repair_id or "",
+        preview_blocked_key,
         int(body.msa_iters),
         int(body.quorum_threshold),
         raw_disc_pen,
@@ -1106,7 +1126,7 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
                     severity_pct=sev_key,
                     use_crowding=body.use_crowding,
                     use_caution=body.use_caution,
-                    quorum_blocked_idxs=q_blocked,
+                    quorum_blocked_idxs=q_blocked_effective,
                     quorum_caution_idxs=q_caution,
                     gate_overridden=gate_overridden,
                     restored_repair_idxs=restored_repair_idxs,
@@ -1115,13 +1135,13 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
                     fault_version=fault_version,
                     quorum_threshold=body.quorum_threshold,
                     include_diagnostics=True,
-                    store_flow_cache=True,
+                    store_flow_cache=not is_preview,
                 )
                 eval_bundle = {
                     "active_res": active_res,
                     "naive_res": active_res if active_is_naive else None,
                 }
-                if quorum.get_fault_version(ctx.city_id) == fault_version:
+                if not is_preview and quorum.get_fault_version(ctx.city_id) == fault_version:
                     base_eval_cache.put(
                         eval_key, eval_bundle, is_large=is_large, expected_epoch=eval_epoch
                     )
@@ -1142,7 +1162,7 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
                             severity_pct=sev_key,
                             use_crowding=False,
                             use_caution=False,
-                            quorum_blocked_idxs=q_blocked,
+                            quorum_blocked_idxs=q_blocked_effective,
                             quorum_caution_idxs=q_caution,
                             gate_overridden=gate_overridden,
                             restored_repair_idxs=restored_repair_idxs,
@@ -1154,7 +1174,8 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
                             store_flow_cache=False,
                         )
                         if (
-                            quorum.get_fault_version(ctx.city_id) == fault_version
+                            not is_preview
+                            and quorum.get_fault_version(ctx.city_id) == fault_version
                             and base_eval_cache.city_epoch(ctx.city_id) == eval_epoch
                         ):
                             with _EVAL_BUNDLE_LOCK:
@@ -1213,7 +1234,7 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
                                         severity_pct=sev_key,
                                         use_crowding=body.use_crowding,
                                         use_caution=body.use_caution,
-                                        quorum_blocked_idxs=q_blocked,
+                                        quorum_blocked_idxs=q_blocked_effective,
                                         quorum_caution_idxs=q_caution,
                                         gate_overridden=gate_overridden,
                                         restored_repair_idxs=frozenset(),
@@ -1222,9 +1243,9 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
                                         fault_version=fault_version,
                                         quorum_threshold=body.quorum_threshold,
                                         include_diagnostics=True,
-                                        store_flow_cache=True,
+                                        store_flow_cache=not is_preview,
                                     )
-                                    if quorum.get_fault_version(ctx.city_id) == fault_version:
+                                    if not is_preview and quorum.get_fault_version(ctx.city_id) == fault_version:
                                         base_eval_cache.put(
                                             base_unrep_key,
                                             {
@@ -1242,7 +1263,7 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
                                 severity_pct=sev_key,
                                 use_crowding=body.use_crowding,
                                 use_caution=body.use_caution,
-                                quorum_blocked_idxs=q_blocked,
+                                quorum_blocked_idxs=q_blocked_effective,
                                 quorum_caution_idxs=q_caution,
                                 gate_overridden=gate_overridden,
                                 disconnected_penalty_min=disc_pen_key,
@@ -1250,7 +1271,7 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
                                 quorum_threshold=body.quorum_threshold,
                             )
                             cached_roi = (top3, pruned, roi_meta)
-                            if quorum.get_fault_version(ctx.city_id) == fault_version:
+                            if not is_preview and quorum.get_fault_version(ctx.city_id) == fault_version:
                                 roi_cache.put(
                                     roi_key, cached_roi, is_large=is_large, expected_epoch=roi_epoch
                                 )
@@ -1289,7 +1310,7 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
                     use_crowding=body.use_crowding,
                     use_caution=body.use_caution,
                     flows=active_res["flows"],
-                    quorum_blocked_idxs=q_blocked,
+                    quorum_blocked_idxs=q_blocked_effective,
                     quorum_caution_idxs=q_caution,
                     gate_overridden=gate_overridden,
                     restored_repair_idxs=restored_repair_idxs,
@@ -1315,7 +1336,7 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
                         use_crowding=body.use_crowding,
                         use_caution=body.use_caution,
                         flows=active_res["flows"],
-                        quorum_blocked_idxs=q_blocked,
+                        quorum_blocked_idxs=q_blocked_effective,
                         quorum_caution_idxs=q_caution,
                         gate_overridden=gate_overridden,
                         restored_repair_idxs=restored_repair_idxs,
@@ -1364,7 +1385,7 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
                             use_crowding=False,
                             use_caution=False,
                             flows=None,
-                            quorum_blocked_idxs=q_blocked,
+                            quorum_blocked_idxs=q_blocked_effective,
                             quorum_caution_idxs=q_caution,
                             gate_overridden=gate_overridden,
                             restored_repair_idxs=restored_repair_idxs,
@@ -1446,7 +1467,7 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
                 if is_dg and gate_status == "EDGE_BLOCK":
                     q_status = "EDGE_BLOCK"
 
-                would_be_blocked = (ci in q_blocked) or (is_dg and gate_status == "EDGE_BLOCK")
+                would_be_blocked = (ci in q_blocked_effective) or (is_dg and gate_status == "EDGE_BLOCK")
                 would_be_disrupted = c["disruption_tier"] > 0 and (
                     c["cut_rank_pct"] <= sev_eps or c["disruption_tier"] <= sev_tier
                 )
@@ -1610,7 +1631,7 @@ def simulate(body: SimulateRequest, request: Request) -> Any:
                 "pii_stored_bytes": 0,
             }
 
-            cacheable = quorum.get_fault_version(ctx.city_id) == fault_version
+            cacheable = (not is_preview) and quorum.get_fault_version(ctx.city_id) == fault_version
             gz_cached, out_bytes = _encode_sim_responses(
                 payload_dict,
                 live_source=source_label,

@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, X, XCircle } from "lucide-react";
 import { useApp } from "../../state/AppContext";
 import type { GeoJsonFeatureCollection, ItineraryStep, UiMode } from "../../types/api";
 import { resolveActiveRouteView } from "../../utils/activeRoute";
+import { getCorridorCoordsMap } from "../../utils/corridorCoords";
 import {
   cleanPoiName,
   cleanWardZoneName,
@@ -93,28 +94,10 @@ export const RouteStepsDrawer: React.FC<Props> = ({ open, onClose }) => {
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
-  // Build fallback corridor coordinate lookup only if a step lacks segment_coords
-  const corridorCoordsById = useMemo(() => {
-    const map = new Map<string, number[][]>();
-    const fc = baseGeoJson as GeoJsonFeatureCollection | null;
-    if (!fc?.features) return map;
-    for (const f of fc.features) {
-      const props = f.properties;
-      if (props?.feature_kind && props.feature_kind !== "corridor") continue;
-      const cid = String(props?.corridor_id ?? props?.id ?? f.id ?? "");
-      if (!cid || !f.geometry) continue;
-      if (f.geometry.type === "LineString") {
-        map.set(cid, f.geometry.coordinates as number[][]);
-      } else if (f.geometry.type === "MultiLineString") {
-        const flat: number[][] = [];
-        for (const line of f.geometry.coordinates as number[][][]) {
-          appendDedup(flat, line);
-        }
-        if (flat.length >= 2) map.set(cid, flat);
-      }
-    }
-    return map;
-  }, [baseGeoJson]);
+  const corridorCoordsById = useMemo(
+    () => getCorridorCoordsMap(baseGeoJson as GeoJsonFeatureCollection | null),
+    [baseGeoJson]
+  );
 
   const activeView = useMemo(
     () => resolveActiveRouteView(simulation, activeFallbackOptionId),
@@ -358,6 +341,25 @@ export const RouteStepsDrawer: React.FC<Props> = ({ open, onClose }) => {
                     Flooded crossing (2.5× slower)
                   </div>
                 )}
+                {(() => {
+                  const rep = baseMap?.active_faults.find((f) => f.corridor_id === step.corridor_id);
+                  if (!rep) return null;
+                  return (
+                    <div
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 4,
+                        fontSize: 11,
+                        fontWeight: 700,
+                        color: "#9a2c20",
+                      }}
+                    >
+                      <AlertTriangle size={11} aria-hidden="true" />
+                      Community report ({rep.unique_ephemeral_sessions}/{rep.quorum_threshold})
+                    </div>
+                  );
+                })()}
                 <div
                   style={{
                     fontSize: 12,
