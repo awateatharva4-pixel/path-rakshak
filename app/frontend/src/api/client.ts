@@ -797,7 +797,7 @@ export const apiClient = {
         city_id: cityId,
         mode: "combined",
         gtfs_mode: "full_gtfs",
-        severity_pct: 44.8,
+        severity_pct: 0,
         compare_naive_gps: false,
       });
       return { rows: mockSim.benchmark_rows, isMock: true };
@@ -834,7 +834,7 @@ export const apiClient = {
         city_id: cityId,
         mode: "combined",
         gtfs_mode: "full_gtfs",
-        severity_pct: 44.8,
+        severity_pct: 0,
         compare_naive_gps: false,
       });
       return { rows: mockSim.benchmark_rows, isMock: true };

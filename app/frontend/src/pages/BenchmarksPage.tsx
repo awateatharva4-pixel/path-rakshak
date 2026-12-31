@@ -111,7 +111,7 @@ export const BenchmarksPage: React.FC = () => {
   } | null>(null);
   const [benchRetryTick, setBenchRetryTick] = useState<number>(0);
   const [loadingBench, setLoadingBench] = useState<boolean>(false);
-  const [sweepTier, setSweepTier] = useState<"all" | 0 | 10 | 28 | 45>(45);
+  const [sweepTier, setSweepTier] = useState<"all" | 0 | 10 | 28 | 45>("all");
 
   const benchKey = `${apiBaseUrl}::${cityId}::${forceMock ? "mock" : "live"}::${benchRetryTick}`;
   const simRows = simulation?.benchmark_rows ?? [];

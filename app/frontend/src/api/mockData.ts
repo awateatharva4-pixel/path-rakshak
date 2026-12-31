@@ -640,7 +640,7 @@ export function getMockSimulation(
 ): SimulateResponse {
   const cityId = (req.city_id ?? "bengaluru") as CityId;
   const isBlr = cityId === "bengaluru";
-  const sev = req.severity_pct ?? 44.8;
+  const sev = req.severity_pct ?? 0;
   const isSevere = sev >= 27.6;
   const isMod = sev >= 10.3 && sev < 27.6;
   const isRoadOnly = req.gtfs_mode === "road_only";
