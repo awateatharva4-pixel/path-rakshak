@@ -47,7 +47,27 @@ Incursion2027_Track1_Rogue_Protocol.pdf
 Incursion2027_Track2_Firewall_Zero.pdf
 Incursion2027_Track3_Final_Hour.pdf
 Incursion2027_Track4_Glass_Wall.pdf
+Incursion2027_Track5_Survival_City.pdf
 Incursion2027_Idea_Submission_Template_Final.pptx
+
+# Internal planning drafts, archives & pitch decks (kept locally, untracked in git)
+plans/
+docs/archive/
+docs/audit_v5_team2_scorecard.md
+Path_Rakshak_SC1_Incursion2027.pptx
+Path_Rakshak_SC1_Incursion2027.pdf
+slide5_map_ui.png
+pilot_sim.py
+build_ppt.py
+DATABASE_BAKER_HANDOFF.md
+BACKEND_ARCHITECTURE_SKELETON.md
+BACKEND_100_TASKS_ROADMAP.md
+SC1_PPT_CONTENT_DRAFT.md
+DATA_AND_BAKER_AUDIT_REPORT.md
+FRONTEND_UI_SKELETON_HANDOFF.md
+BACKEND_FIRST_PRINCIPLES_GUIDE.md
+TEAM_ONBOARDING_BRIEF.md
+INCURSION_2027_OFFICIAL_GUIDELINES.md
 
 # OS files
 .DS_Store

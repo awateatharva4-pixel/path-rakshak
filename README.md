@@ -242,7 +242,7 @@ All Round 1 pitch-deck figures are transparently reconciled against the frozen R
 - **`synthetic_pilot`:** Controlled 6-ward, 31-node, 98-edge dendritic network (`49` total corridors, `6` POIs, `7` repair candidates) for deterministic regression testing and clean baseline storytelling.
 - **`bengaluru` (Option B Central BBox `[77.515, 12.905, 77.645, 13.015]`):**
   - **Road & POI Base:** OpenStreetMap (`313,980` raw source edges; `lit_osm_pct=4.48%`, `step_osm_pct=0.78%`), contracted to `10,510` nodes, `28,169` directed edges, `14,376` corridors, `largest_scc_ratio=1.0` (`dead_corridors=0`).
-  - **Streetlight Inventory (K-GIS):** `548,857` raw Karnataka GIS (K-GIS) Bengaluru streetlight pole points *(per project data ingestion log in [TEAM_ONBOARDING_BRIEF.md](TEAM_ONBOARDING_BRIEF.md); raw pole JSON stays offline outside `app/data/`)* spatially snapped to `11,605` road/bridge corridors (`12,042` total corridors including `437` bus corridors) as `lit_source='official_gis'`.
+  - **Streetlight Inventory (K-GIS):** `548,857` raw Karnataka GIS (K-GIS) Bengaluru streetlight pole points *(raw pole JSON stays offline outside `app/data/`)* spatially snapped to `11,605` road/bridge corridors (`12,042` total corridors including `437` bus corridors) as `lit_source='official_gis'`.
   - **Hydrology & Wards:** `329` K-GIS flood-vulnerable/low-lying points + `1,033` stormwater drains (SWDs); `369` GBA ward polygons clustered into `20` demand zones.
   - **Public Transit (GTFS):** BMTC + Namma Metro GTFS feeds (`220` GTFS stops, `1,088` `gtfs_ride` edges, `95` OSM `bus_stop` fallback nodes, `338` `bus_ride` edges).
 - **Per-Corridor Provenance Tags (`lit_source` / `step_source`):** Every corridor carries an explicit honesty badge in SQLite, GeoJSON, and the UI:
