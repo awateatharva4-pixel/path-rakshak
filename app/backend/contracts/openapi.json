@@ -235,6 +235,33 @@
         "title": "AssistantResponse",
         "type": "object"
       },
+      "AssistantTtsRequest": {
+        "properties": {
+          "city_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City Id"
+          },
+          "text": {
+            "maxLength": 240,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "AssistantTtsRequest",
+        "type": "object"
+      },
       "AssistantUiContext": {
         "properties": {
           "corridors_cut": {
@@ -2970,6 +2997,49 @@
           }
         },
         "summary": "Assistant Endpoint",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/tts": {
+      "post": {
+        "operationId": "assistant_tts_endpoint_api_assistant_tts_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantTtsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "audio/wav": {}
+            },
+            "description": "Synthesized WAV audio"
+          },
+          "204": {
+            "description": "TTS unavailable; client falls back to browser speechSynthesis"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Assistant Tts Endpoint",
         "tags": [
           "assistant"
         ]

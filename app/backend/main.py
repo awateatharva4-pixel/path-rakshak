@@ -26,6 +26,7 @@ from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.backend.assistant import handle_assistant_request
+from app.backend.assistant_tts import sanitize_tts_text, synthesize_assistant_speech
 from app.backend.config import (
     ALLOWED_CORS_ORIGINS,
     BASE_EVAL_CACHE_MAX,
@@ -61,6 +62,7 @@ from app.backend.data_store import CityContext, CityStoreManager
 from app.backend.models import (
     AssistantRequest,
     AssistantResponse,
+    AssistantTtsRequest,
     BaseMapResponse,
     BenchmarksResponse,
     CitiesResponse,
@@ -1698,6 +1700,43 @@ def assistant_endpoint(body: AssistantRequest) -> Any:
             status_code=400,
             detail="Personal contact details are not sent or stored.",
         ) from exc
+
+
+@app.post(
+    "/api/assistant/tts",
+    tags=["assistant"],
+    responses={
+        200: {"content": {"audio/wav": {}}, "description": "Synthesized WAV audio"},
+        204: {"description": "TTS unavailable; client falls back to browser speechSynthesis"},
+    },
+)
+def assistant_tts_endpoint(body: AssistantTtsRequest) -> Response:
+    _check_rate_or_429("assistant_tts")
+    try:
+        cleaned_text = sanitize_tts_text(body.text)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="Personal contact details are not sent or stored.",
+        ) from exc
+
+    wav_bytes, fallback_reason = synthesize_assistant_speech(cleaned_text)
+    if wav_bytes is None:
+        return Response(
+            status_code=204,
+            headers={
+                "Cache-Control": "no-store",
+                "X-TTS-Fallback-Reason": fallback_reason or "upstream_error",
+            },
+        )
+    return Response(
+        content=wav_bytes,
+        media_type="audio/wav",
+        headers={
+            "Cache-Control": "no-store",
+            "X-TTS-Source": "gemini",
+        },
+    )
 
 
 # Optional unified offline SPA catch-all (excluded from OpenAPI schema so frozen contract stays exact)

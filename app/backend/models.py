@@ -542,3 +542,8 @@ class AssistantResponse(BaseModel):
     actions: list[AssistantAction] = Field(default_factory=list, max_length=4)
     fallback_reason: Optional[AssistantFallbackReason] = None
     pii_stored_bytes: Literal[0] = 0
+
+
+class AssistantTtsRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=240)
+    city_id: Optional[str] = Field(default=None, max_length=128)

@@ -950,4 +950,55 @@ export const apiClient = {
       };
     }
   },
+
+  async synthesizeSpeech(
+    text: string,
+    cityId: string | null,
+    baseUrl = DEFAULT_BASE_URL,
+    forceMock = false,
+    signal?: AbortSignal
+  ): Promise<Blob | null> {
+    if (forceMock || !text.trim()) return null;
+    const cleanBase = normalizeBaseUrl(baseUrl);
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 4000);
+    const onExternalAbort = () => controller.abort();
+    if (signal) {
+      if (signal.aborted) {
+        window.clearTimeout(timer);
+        throw new DOMException("Aborted", "AbortError");
+      }
+      signal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+    try {
+      const res = await fetch(`${cleanBase}/api/assistant/tts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: text.slice(0, 240),
+          ...(cityId ? { city_id: cityId } : {}),
+        }),
+        signal: controller.signal,
+      });
+      if (res.status !== 200) return null;
+      const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+      if (!contentType.startsWith("audio/")) return null;
+      const blob = await res.blob();
+      return blob.size > 0 ? blob : null;
+    } catch (err) {
+      if (!timedOut && err instanceof DOMException && err.name === "AbortError") {
+        throw err;
+      }
+      return null;
+    } finally {
+      window.clearTimeout(timer);
+      if (signal) {
+        signal.removeEventListener("abort", onExternalAbort);
+      }
+    }
+  },
 };

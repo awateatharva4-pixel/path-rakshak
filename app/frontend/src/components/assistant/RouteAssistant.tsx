@@ -24,6 +24,7 @@ import type {
 } from "../../types/api";
 import { runLocalAssistantParser } from "../../utils/assistantParser";
 import { detectPiiNote } from "../../utils/piiGuard";
+import { cleanSpokenText, pickBestBrowserVoice } from "../../utils/speechText";
 import {
   cleanPoiName,
   cleanWardZoneName,
@@ -124,6 +125,7 @@ const ACTION_ORDER: Record<AssistantAction["tool"], number> = {
 };
 
 const MAX_TURNS = 4;
+const MAX_TTS_CACHE = 8;
 
 export interface RouteAssistantProps {
   triggerPortalTarget: HTMLElement | null;
@@ -182,14 +184,53 @@ export const RouteAssistant: React.FC<RouteAssistantProps> = ({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const ttsAbortRef = useRef<AbortController | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const ttsCacheRef = useRef<Map<string, string>>(new Map());
+  const ttsSeqRef = useRef<number>(0);
+  const bestVoiceRef = useRef<SpeechSynthesisVoice | null>(null);
   const turnSeqRef = useRef<number>(1);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
 
   const speechSupported = getSpeechRecognitionCtor() !== null;
-  const ttsSupported =
+  const synthesisSupported =
     typeof window !== "undefined" && "speechSynthesis" in window;
+  const ttsSupported = typeof window !== "undefined" && (synthesisSupported || typeof Audio !== "undefined");
+
+  // Keep ranked browser fallback voice fresh across async voiceschanged events
+  useEffect(() => {
+    if (!synthesisSupported) return;
+    const refreshVoices = () => {
+      try {
+        bestVoiceRef.current = pickBestBrowserVoice(window.speechSynthesis.getVoices());
+      } catch {
+        bestVoiceRef.current = null;
+      }
+    };
+    refreshVoices();
+    const synth = window.speechSynthesis;
+    if (typeof synth.addEventListener === "function") {
+      synth.addEventListener("voiceschanged", refreshVoices);
+      return () => synth.removeEventListener("voiceschanged", refreshVoices);
+    }
+    return undefined;
+  }, [synthesisSupported]);
 
   const stopSpeechOutput = useCallback(() => {
+    ttsSeqRef.current += 1;
+    if (ttsAbortRef.current) {
+      ttsAbortRef.current.abort();
+      ttsAbortRef.current = null;
+    }
+    if (audioRef.current) {
+      try {
+        audioRef.current.pause();
+        audioRef.current.src = "";
+      } catch {
+        // Ignore audio teardown errors
+      }
+      audioRef.current = null;
+    }
     try {
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
@@ -217,20 +258,131 @@ export const RouteAssistant: React.FC<RouteAssistantProps> = ({
     setInterimText("");
   }, []);
 
-  const speakReply = useCallback(
-    (text: string) => {
-      if (!ttsEnabled || !ttsSupported || !text.trim()) return;
+  const speakWithBrowserFallback = useCallback(
+    (cleaned: string) => {
+      if (!synthesisSupported || !cleaned) return;
       try {
-        stopSpeechOutput();
-        const utter = new SpeechSynthesisUtterance(text);
-        utter.lang = "en-IN";
-        utter.rate = 1.02;
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(cleaned);
+        const voice = bestVoiceRef.current ?? pickBestBrowserVoice(window.speechSynthesis.getVoices());
+        if (voice) {
+          utter.voice = voice;
+          utter.lang = voice.lang || "en-IN";
+        } else {
+          utter.lang = "en-IN";
+        }
+        utter.rate = 0.96;
+        utter.pitch = 1.0;
         window.speechSynthesis.speak(utter);
       } catch {
         // Ignore synthesis errors
       }
     },
-    [stopSpeechOutput, ttsEnabled, ttsSupported]
+    [synthesisSupported]
+  );
+
+  const cacheTtsBlobUrl = useCallback((key: string, url: string) => {
+    const cache = ttsCacheRef.current;
+    if (cache.has(key)) {
+      const prev = cache.get(key)!;
+      if (prev !== url) URL.revokeObjectURL(prev);
+      cache.delete(key);
+    }
+    cache.set(key, url);
+    while (cache.size > MAX_TTS_CACHE) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldestUrl = cache.get(oldestKey);
+      cache.delete(oldestKey);
+      if (oldestUrl) URL.revokeObjectURL(oldestUrl);
+    }
+  }, []);
+
+  const playAudioUrl = useCallback(
+    async (url: string, seq: number): Promise<boolean> => {
+      if (seq !== ttsSeqRef.current) return true;
+      try {
+        const audio = new Audio(url);
+        audioRef.current = audio;
+        audio.onended = () => {
+          if (audioRef.current === audio) audioRef.current = null;
+        };
+        await audio.play();
+        return true;
+      } catch {
+        if (audioRef.current) {
+          audioRef.current = null;
+        }
+        return false;
+      }
+    },
+    []
+  );
+
+  const speakReply = useCallback(
+    (rawText: string) => {
+      if (!ttsEnabled || !ttsSupported) return;
+      const cleaned = cleanSpokenText(rawText);
+      if (!cleaned) return;
+
+      stopSpeechOutput();
+      const mySeq = ttsSeqRef.current;
+
+      // Fast path: LRU RAM blob cache hit (last 8 replies)
+      const cachedUrl = ttsCacheRef.current.get(cleaned);
+      if (cachedUrl) {
+        // Refresh LRU recency
+        ttsCacheRef.current.delete(cleaned);
+        ttsCacheRef.current.set(cleaned, cachedUrl);
+        void playAudioUrl(cachedUrl, mySeq).then((ok) => {
+          if (!ok && mySeq === ttsSeqRef.current) {
+            speakWithBrowserFallback(cleaned);
+          }
+        });
+        return;
+      }
+
+      // Async backend Gemini TTS (never blocks text render or map updates)
+      const controller = new AbortController();
+      ttsAbortRef.current = controller;
+      void apiClient
+        .synthesizeSpeech(cleaned, cityId, apiBaseUrl, forceMock, controller.signal)
+        .then(async (blob) => {
+          if (mySeq !== ttsSeqRef.current) return;
+          if (!blob) {
+            speakWithBrowserFallback(cleaned);
+            return;
+          }
+          const url = URL.createObjectURL(blob);
+          cacheTtsBlobUrl(cleaned, url);
+          const ok = await playAudioUrl(url, mySeq);
+          if (!ok && mySeq === ttsSeqRef.current) {
+            speakWithBrowserFallback(cleaned);
+          }
+        })
+        .catch((err) => {
+          if (err instanceof DOMException && err.name === "AbortError") return;
+          if (mySeq === ttsSeqRef.current) {
+            speakWithBrowserFallback(cleaned);
+          }
+        })
+        .finally(() => {
+          if (ttsAbortRef.current === controller) {
+            ttsAbortRef.current = null;
+          }
+        });
+    },
+    [
+      apiBaseUrl,
+      cacheTtsBlobUrl,
+      cityId,
+      forceMock,
+      playAudioUrl,
+      speakWithBrowserFallback,
+      stopSpeechOutput,
+      ttsEnabled,
+      ttsSupported,
+    ]
   );
 
   const closePanel = useCallback(
@@ -287,12 +439,21 @@ export const RouteAssistant: React.FC<RouteAssistantProps> = ({
     }
   }, [open, turns]);
 
-  // Cleanup on unmount
+  // Cleanup on unmount (revoke all cached TTS blob URLs)
   useEffect(() => {
+    const cache = ttsCacheRef.current;
     return () => {
       abortRef.current?.abort();
       stopRecognition(true);
       stopSpeechOutput();
+      for (const url of cache.values()) {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // Ignore revoke errors
+        }
+      }
+      cache.clear();
     };
   }, [stopRecognition, stopSpeechOutput]);
 

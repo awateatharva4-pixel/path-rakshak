@@ -127,3 +127,36 @@ def get_assistant_timeout_sec() -> float:
     if not math.isfinite(parsed):
         return 4.0
     return max(0.5, min(10.0, parsed))
+
+
+# Dedicated AI Voice TTS (strictly isolated GEMINI_TTS_API_KEY — never shares chat keys)
+ASSISTANT_TTS_URL_TEMPLATE: str = (
+    "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+)
+DEFAULT_GEMINI_TTS_MODEL: str = "gemini-3.8-flash-lite-tts"
+DEFAULT_GEMINI_TTS_VOICE: str = "Kore"
+
+
+def get_gemini_tts_api_key() -> str | None:
+    """Return dedicated GEMINI_TTS_API_KEY only (zero fallback to chat GEMINI_API_KEY*)."""
+    raw = os.getenv("GEMINI_TTS_API_KEY", "").strip()
+    return raw or None
+
+
+def get_gemini_tts_model() -> str:
+    return os.getenv("PR_GEMINI_TTS_MODEL", DEFAULT_GEMINI_TTS_MODEL).strip() or DEFAULT_GEMINI_TTS_MODEL
+
+
+def get_gemini_tts_voice() -> str:
+    return os.getenv("PR_GEMINI_TTS_VOICE", DEFAULT_GEMINI_TTS_VOICE).strip() or DEFAULT_GEMINI_TTS_VOICE
+
+
+def get_assistant_tts_timeout_sec() -> float:
+    raw = os.getenv("PR_ASSISTANT_TTS_TIMEOUT_SEC", "3.5").strip()
+    try:
+        parsed = float(raw)
+    except ValueError:
+        return 3.5
+    if not math.isfinite(parsed):
+        return 3.5
+    return max(0.5, min(8.0, parsed))
