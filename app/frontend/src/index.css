@@ -1030,6 +1030,9 @@ button:disabled {
 
 /* Compact tablet / 1024x768 desktop tuning so legend, attribution, Tip & Zoom never collide */
 @media (max-width: 1180px) and (min-width: 901px) {
+  .map-stage.is-steps-open .console-right-stack {
+    max-width: calc(100% - 712px);
+  }
   .console-floating-panel {
     width: 308px;
   }

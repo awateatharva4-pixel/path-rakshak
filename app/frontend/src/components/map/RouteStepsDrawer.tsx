@@ -122,7 +122,7 @@ export const RouteStepsDrawer: React.FC<Props> = ({ open, onClose }) => {
   );
   const steps = useMemo(() => mergeAdjacentSteps(activeView.steps), [activeView.steps]);
 
-  // Non-modal ordered Escape: clear popup/highlight first, second Escape closes drawer
+  // Focus save/restore strictly on drawer open/close (never steal focus when selecting a step)
   useEffect(() => {
     if (!open) {
       if (previousFocusRef.current) {
@@ -135,7 +135,14 @@ export const RouteStepsDrawer: React.FC<Props> = ({ open, onClose }) => {
     const focusTimer = window.setTimeout(() => {
       closeBtnRef.current?.focus();
     }, 0);
+    return () => {
+      window.clearTimeout(focusTimer);
+    };
+  }, [open]);
 
+  // Non-modal ordered Escape: clear popup/highlight first, second Escape closes drawer
+  useEffect(() => {
+    if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
       if (e.key === "Escape") {
@@ -151,7 +158,6 @@ export const RouteStepsDrawer: React.FC<Props> = ({ open, onClose }) => {
 
     window.addEventListener("keydown", onKeyDown);
     return () => {
-      window.clearTimeout(focusTimer);
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [open, onClose, selectedEdge, selectedStepIdx, setSelectedEdge, clearSelectedStep]);

@@ -219,6 +219,8 @@ def build_itinerary_steps(
             cur["lit_source"] = _more_conservative_source(cur["lit_source"], lit_source)
             cur["step_source"] = _more_conservative_source(cur["step_source"], step_source)
             if include_coords and seg_pts:
+                if cur["segment_coords"] is None:
+                    cur["segment_coords"] = []
                 existing: list[list[float]] = cur["segment_coords"]
                 for pt in seg_pts:
                     if not existing or existing[-1][0] != pt[0] or existing[-1][1] != pt[1]:

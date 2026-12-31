@@ -197,7 +197,7 @@ export const RoadSearchPicker: React.FC<Props> = ({
                 fontWeight: 600,
                 border: active ? "1px solid var(--accent-sage)" : "1px solid var(--border-subtle)",
                 background: active ? "rgba(44, 94, 79, 0.12)" : "var(--bg-surface)",
-                color: active ? "var(--accent-sage)" : "var(--text-secondary)",
+                color: active ? "var(--accent-sage-text)" : "var(--text-secondary)",
                 cursor: "pointer",
               }}
             >
@@ -304,7 +304,7 @@ export const RoadSearchPicker: React.FC<Props> = ({
                       style={{
                         fontSize: 13,
                         fontWeight: isSelected ? 700 : 600,
-                        color: isSelected ? "var(--accent-sage)" : "var(--text-primary)",
+                        color: isSelected ? "var(--accent-sage-text)" : "var(--text-primary)",
                         overflow: "hidden",
                         textOverflow: "ellipsis",
                         whiteSpace: "nowrap",

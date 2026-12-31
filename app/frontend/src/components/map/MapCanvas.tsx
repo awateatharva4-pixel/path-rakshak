@@ -384,17 +384,33 @@ function isRideStepMode(mode: string): boolean {
 }
 
 function buildActiveRouteOverlay(
-  steps: ReadonlyArray<{ corridor_id: string; display_name: string; mode: string }>,
+  steps: ReadonlyArray<{
+    corridor_id: string;
+    display_name: string;
+    mode: string;
+    segment_coords?: ReadonlyArray<ReadonlyArray<number>> | null;
+  }>,
   corridorCoords: Map<string, GeoJSON.Position[]>
 ): { modeFc: GeoJSON.FeatureCollection; stopFc: GeoJSON.FeatureCollection; hasTransit: boolean } {
   const modeFeatures: GeoJSON.Feature[] = [];
   const stopFeatures: GeoJSON.Feature[] = [];
   const seenStops = new Set<string>();
   let hasTransit = false;
+  const resolveCoords = (
+    s: {
+      corridor_id: string;
+      segment_coords?: ReadonlyArray<ReadonlyArray<number>> | null;
+    }
+  ): GeoJSON.Position[] | undefined => {
+    if (s.segment_coords && s.segment_coords.length >= 2) {
+      return s.segment_coords as GeoJSON.Position[];
+    }
+    return corridorCoords.get(s.corridor_id);
+  };
 
   for (let i = 0; i < steps.length; i++) {
     const step = steps[i];
-    const coords = corridorCoords.get(step.corridor_id);
+    const coords = resolveCoords(step);
     if (!coords || coords.length < 2) continue;
 
     if (
@@ -416,7 +432,7 @@ function buildActiveRouteOverlay(
 
     if (i === 0) continue;
     const prev = steps[i - 1];
-    const prevCoords = corridorCoords.get(prev.corridor_id);
+    const prevCoords = resolveCoords(prev);
     if (!prevCoords) continue;
 
     const prevRide = isRideStepMode(prev.mode);
@@ -1767,6 +1783,7 @@ export const MapCanvas: React.FC = () => {
     if (!map || !mapLoaded) return;
 
     const activeSrc = map.getSource("active-route") as maplibregl.GeoJSONSource | undefined;
+    const activeFallbackSrc = map.getSource("active-route-fallback") as maplibregl.GeoJSONSource | undefined;
     const activeModesSrc = map.getSource("active-route-modes") as maplibregl.GeoJSONSource | undefined;
     const activeStopsSrc = map.getSource("active-route-stops") as maplibregl.GeoJSONSource | undefined;
     const naiveSrc = map.getSource("naive-route") as maplibregl.GeoJSONSource | undefined;
@@ -1775,6 +1792,7 @@ export const MapCanvas: React.FC = () => {
 
     if (!simulation || simulation.city_id !== loadedCityRef.current) {
       activeSrc?.setData(EMPTY_FC);
+      activeFallbackSrc?.setData(EMPTY_FC);
       activeModesSrc?.setData(EMPTY_FC);
       activeStopsSrc?.setData(EMPTY_FC);
       naiveSrc?.setData(EMPTY_FC);
@@ -1805,7 +1823,6 @@ export const MapCanvas: React.FC = () => {
     }
 
     const fbView = resolveActiveRouteView(simulation, activeFallbackOptionId);
-    const activeFallbackSrc = map.getSource("active-route-fallback") as maplibregl.GeoJSONSource | undefined;
     const activeFc = (fbView.routesGeoJson ?? EMPTY_FC) as unknown as GeoJSON.FeatureCollection;
     if (fbView.isFallback && fbView.isCautionOrRisk) {
       activeSrc?.setData(EMPTY_FC);
@@ -2289,7 +2306,7 @@ export const MapCanvas: React.FC = () => {
   const walkLegendSwatch = "#475569";
   const activeUsesTransit = useMemo(
     () =>
-      (simulation?.itinerary_steps ?? []).some(
+      activeRouteView.steps.some(
         (s) =>
           s.mode === "gtfs_ride" ||
           s.mode === "osm_bus" ||
@@ -2297,7 +2314,7 @@ export const MapCanvas: React.FC = () => {
           s.mode === "gtfs_alight" ||
           isTransitWalkId(s.corridor_id)
       ),
-    [simulation?.itinerary_steps]
+    [activeRouteView.steps]
   );
   const showTransitLegend = layers.transit || activeUsesTransit;
 
