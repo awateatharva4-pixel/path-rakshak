@@ -205,53 +205,53 @@ export const WomenSafetyPage: React.FC = () => {
             </button>
           </div>
 
-          <div
-            style={{
-              background: "var(--bg-muted)",
-              padding: 12,
-              borderRadius: 12,
-              border: "1px solid var(--border-subtle)",
-            }}
-          >
-            <div style={{ fontSize: 13, fontWeight: 600, color: "var(--text-primary)" }}>
-              Your temporary code (never shared)
-            </div>
-            <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
-              {engineerView
-                ? "Local Ephemeral Session Nonce (kept strictly in browser memory · 0 B PII)"
-                : "Only kept temporarily in your browser to block spam reports."}
-            </div>
+          {engineerView && (
             <div
               style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                gap: 8,
-                marginTop: 8,
-                flexWrap: "wrap",
+                background: "var(--bg-muted)",
+                padding: 12,
+                borderRadius: 12,
+                border: "1px solid var(--border-subtle)",
               }}
             >
-              <span
-                className="mono"
+              <div style={{ fontSize: 13, fontWeight: 600, color: "var(--text-primary)" }}>
+                Your temporary code (never shared)
+              </div>
+              <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
+                Local Ephemeral Session Nonce (kept strictly in browser memory · 0 B PII)
+              </div>
+              <div
                 style={{
-                  fontWeight: 600,
-                  fontSize: 12,
-                  color: "var(--text-secondary)",
-                  overflowWrap: "anywhere",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: 8,
+                  marginTop: 8,
+                  flexWrap: "wrap",
                 }}
               >
-                {engineerView ? ephemeralNonce : `${ephemeralNonce.slice(0, 10)}…`}
-              </span>
-              <button
-                type="button"
-                className="btn"
-                style={{ padding: "6px 14px", fontSize: 13, borderRadius: 999 }}
-                onClick={rotateNonce}
-              >
-                New Code
-              </button>
+                <span
+                  className="mono"
+                  style={{
+                    fontWeight: 600,
+                    fontSize: 12,
+                    color: "var(--text-secondary)",
+                    overflowWrap: "anywhere",
+                  }}
+                >
+                  {ephemeralNonce}
+                </span>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: "6px 14px", fontSize: 13, borderRadius: 999 }}
+                  onClick={rotateNonce}
+                >
+                  New Code
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
           <div>
             <div

@@ -207,7 +207,7 @@ export const FaultGuardPage: React.FC = () => {
         lastResData = res.data;
       }
       const roadLabel = targetLabel?.combined ?? targetCorridorObj?.display_name ?? "Selected road";
-      const mockSuffixHuman = startedMock || forceMock ? " (Practice Mode)" : "";
+      const mockSuffixHuman = startedMock || forceMock ? " (Offline Mode)" : "";
       if (lastResData && mountedRef.current) {
         setSpamLog(
           engineerView
@@ -247,12 +247,12 @@ export const FaultGuardPage: React.FC = () => {
           created_at: Date.now(),
         });
         if (!added.ok) {
-          setErrorMsg(added.reason ?? "Could not add another practice road.");
+          setErrorMsg(added.reason ?? "Could not add another simulated road.");
           return;
         }
         setShowWatchCta(true);
         setSpamLog(
-          `Practice Preview ON: "${roadLabel}" is temporarily treated as 5/5 Closed for your tab only (real solver reroute, zero effect on other users).`
+          `SIMULATED Preview ON: "${roadLabel}" is temporarily treated as 5/5 Closed for your tab only (real solver reroute, zero effect on other users).`
         );
         return;
       }
@@ -272,7 +272,7 @@ export const FaultGuardPage: React.FC = () => {
       setSpamLog(
         engineerView
           ? `5 distinct sessions on ${targetCorridorId} → ${res.data.unique_ephemeral_sessions}/${res.data.quorum_threshold} ${res.data.status} (Offline Mock)`
-          : `5 different neighbors confirmed "${roadLabel}" → ${quorumPlainLabel(res.data.status)} (Practice Mode).`
+          : `5 different neighbors confirmed "${roadLabel}" → ${quorumPlainLabel(res.data.status)} (Offline Mode).`
       );
       await refreshMetadata();
       await runSimulation();
@@ -463,7 +463,7 @@ export const FaultGuardPage: React.FC = () => {
               <span className="badge-simulated">Simulated 5-Neighbor Feed</span>
               {(forceMock || isOfflineMock) && (
                 <span className="badge-proxy">
-                  {forceMock ? "Offline Mock (Practice Mode)" : "Offline Mock (Server Unreachable)"}
+                  {forceMock ? "Offline Mock (Offline Mode)" : "Offline Mock (Server Unreachable)"}
                 </span>
               )}
             </div>
@@ -493,7 +493,7 @@ export const FaultGuardPage: React.FC = () => {
                 gap: 8,
               }}
             >
-              <ShieldCheck size={28} color="#2c5e4f" aria-hidden="true" />
+              <ShieldCheck size={28} color="#137a55" aria-hidden="true" />
               <div style={{ fontSize: 15, fontWeight: 700, color: "var(--text-primary)" }}>
                 All reported streets are clear right now
               </div>
@@ -550,7 +550,7 @@ export const FaultGuardPage: React.FC = () => {
                             {shortCorridorId(pf.corridor_id)}
                           </span>
                           <span className="badge-simulated" style={{ marginLeft: 8, fontSize: 10 }}>
-                            Practice Preview · Tab Only
+                            SIMULATED Preview · Tab Only
                           </span>
                         </div>
                         {lbl.subtitle && (
@@ -877,7 +877,7 @@ export const FaultGuardPage: React.FC = () => {
                 }}
               >
                 <div style={{ fontSize: 13, fontWeight: 700, color: "#78350f" }}>
-                  Reset all community reports and Practice Previews?
+                  Reset all community reports and SIMULATED previews?
                 </div>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                   <button

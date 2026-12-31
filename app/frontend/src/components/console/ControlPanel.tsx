@@ -246,12 +246,12 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
             dismissFirstHint();
           }}
           aria-valuetext={`${severityPresetName(severityPct)}, ${severityPct.toFixed(1)} percent closed`}
-          style={{ width: "100%", accentColor: "#2c5e4f", minHeight: 24 }}
+          style={{ width: "100%", accentColor: "#137a55", minHeight: 24 }}
         />
         <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 1 }}>
           Closed: {simulation?.scenario.corridors_cut?.toLocaleString() ?? "—"} of{" "}
           {typeof corridorsTotal === "number" ? corridorsTotal.toLocaleString() : corridorsTotal}
-          {realizedCutPct != null ? ` (${realizedCutPct.toFixed(1)}% actually closed)` : ""}
+          {realizedCutPct != null ? ` (${realizedCutPct.toFixed(1)}% surface roads closed)` : ""}
           {engineerView && simulation
             ? ` · Quorum: ${simulation.scenario.corridors_blocked_quorum}`
             : ""}
@@ -353,7 +353,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
       >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
           <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12.5, fontWeight: 700 }}>
-            <Shield size={13} color="#2c5e4f" aria-hidden="true" />
+            <Shield size={13} color="#137a55" aria-hidden="true" />
             Simulated Patrol Alert
           </span>
           <button
@@ -369,7 +369,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
         <div style={{ marginTop: 4 }}>
           {policePing ? (
             <span className="badge-simulated">
-              {engineerView ? "SIMULATED · Patrol #A9F2 · 0B PII" : "Practice alert ON · Private"}
+              {engineerView ? "SIMULATED · Patrol #A9F2 · 0B PII" : "SIMULATED alert ON · Private"}
             </span>
           ) : (
             <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>

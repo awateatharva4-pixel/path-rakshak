@@ -98,6 +98,8 @@ export const BenchmarksPage: React.FC = () => {
     isOfflineMock,
     forceMock,
     engineerView,
+    severityPct,
+    setSeverityPct,
   } = useApp();
 
   const [fetchedBench, setFetchedBench] = useState<{
@@ -335,10 +337,42 @@ export const BenchmarksPage: React.FC = () => {
             <h2 style={{ margin: 0, fontSize: 19 }}>
               Path Rakshak vs Normal GPS
             </h2>
-            <span className="badge-verified">
-              {simSourcePlain(simulation?.source)}
-              {engineerView && simulation?.source ? ` (${simulation.source})` : ""}
-            </span>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <div style={{ display: "inline-flex", gap: 4 }} role="group" aria-label="Compare flood scenario">
+                {([
+                  { val: 0, label: "0% Normal" },
+                  { val: 44.8, label: "45% Flood" },
+                ] as const).map((opt) => {
+                  const active =
+                    opt.val === 0 ? severityPct < 5 : severityPct >= 40;
+                  return (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      aria-pressed={active}
+                      disabled={loadingSim}
+                      onClick={() => setSeverityPct(opt.val, true)}
+                      style={{
+                        padding: "4px 10px",
+                        borderRadius: 999,
+                        border: `1px solid ${active ? "var(--accent-sage)" : "var(--border-subtle)"}`,
+                        background: active ? "var(--accent-sage)" : "var(--bg-surface)",
+                        color: active ? "#ffffff" : "var(--text-secondary)",
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: loadingSim ? "wait" : "pointer",
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <span className="badge-verified">
+                {simSourcePlain(simulation?.source)}
+                {engineerView && simulation?.source ? ` (${simulation.source})` : ""}
+              </span>
+            </div>
           </div>
 
           <div

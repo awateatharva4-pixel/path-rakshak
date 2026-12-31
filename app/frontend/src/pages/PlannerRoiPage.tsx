@@ -219,16 +219,28 @@ export const PlannerRoiPage: React.FC = () => {
             <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0 }}>
               All roads are open right now, so no repairs are ranked. Try a flood scenario to see which single repair helps the most neighborhoods.
             </p>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => {
-                setSeverityPct(majorFloodCut, true);
-                navigate("/console");
-              }}
-            >
-              Try Major Flood (45%)
-            </button>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  setQueryKind("city_sweep");
+                  setSeverityPct(majorFloodCut, true);
+                }}
+              >
+                Preview Major Flood (45%)
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setSeverityPct(majorFloodCut, true);
+                  navigate("/console");
+                }}
+              >
+                Open Map
+              </button>
+            </div>
           </div>
         ) : (
           <div

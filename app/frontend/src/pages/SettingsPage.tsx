@@ -373,7 +373,7 @@ export const SettingsPage: React.FC = () => {
       </AdvancedToolsFold>
 
       <div className="card">
-        <span className="badge-simulated">Practice Mode &amp; Privacy</span>
+        <span className="badge-simulated">SIMULATED · Privacy</span>
         <p
           style={{
             fontSize: 13,
@@ -382,7 +382,7 @@ export const SettingsPage: React.FC = () => {
             lineHeight: 1.55,
           }}
         >
-          This is a practice app — no real police or ambulance alerts are sent. It never asks for your name, phone number, or login. Built by Team Shadow, KIT&apos;s College of Engineering, Kolhapur (MIT License).
+          This is a simulated demo app — no real police or ambulance alerts are sent. It never asks for your name, phone number, or login. Built by Team Shadow, KIT&apos;s College of Engineering, Kolhapur (MIT License).
         </p>
       </div>
 
