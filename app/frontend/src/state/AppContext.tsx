@@ -19,6 +19,7 @@ import type {
   PolicyMode,
   QueryKind,
   SimulateResponse,
+  TravelMode,
 } from "../types/api";
 
 function makeEphemeralNonce(): string {
@@ -55,6 +56,16 @@ function readInitialCityId(): CityId {
     // Ignore URL parsing errors
   }
   return "bengaluru";
+}
+
+function readSavedTravelMode(): TravelMode {
+  try {
+    const val = window.sessionStorage.getItem("pr_travel_mode");
+    if (val === "walk" || val === "bike" || val === "scooty" || val === "car") return val;
+  } catch {
+    // Ignore storage access errors in restricted contexts
+  }
+  return "walk";
 }
 
 function writeSessionFlag(key: string, value: boolean): void {
@@ -137,6 +148,10 @@ interface AppContextValue {
   setSelectedStepFlooded: (flooded: boolean) => void;
   stepsDrawerOpen: boolean;
   setStepsDrawerOpen: (open: boolean) => void;
+  travelMode: TravelMode;
+  setTravelMode: (mode: TravelMode) => void;
+  trackerOpen: boolean;
+  setTrackerOpen: (open: boolean) => void;
   clearSelectedStep: () => void;
   faultModalOpen: boolean;
   faultModalCorridorId: string;
@@ -191,7 +206,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [selectedStepCoords, setSelectedStepCoords] = useState<number[][] | null>(null);
   const [selectedStepFlooded, setSelectedStepFlooded] = useState<boolean>(false);
   const [stepsDrawerOpen, setStepsDrawerOpen] = useState<boolean>(false);
+  const [travelMode, setTravelModeState] = useState<TravelMode>(readSavedTravelMode);
+  const [trackerOpen, setTrackerOpen] = useState<boolean>(false);
   const [faultModalOpen, setFaultModalOpen] = useState<boolean>(false);
+
+  const setTravelMode = useCallback((mode: TravelMode) => {
+    setTravelModeState(mode);
+    try {
+      window.sessionStorage.setItem("pr_travel_mode", mode);
+    } catch {
+      // Ignore storage access errors in restricted contexts
+    }
+  }, []);
 
   const clearSelectedStep = useCallback(() => {
     setSelectedStepIdx(null);
@@ -280,6 +306,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSelectedStepCoords(null);
     setSelectedStepFlooded(false);
     setStepsDrawerOpen(false);
+    setTrackerOpen(false);
     setPreviewRepairId(null);
     setFaultModalOpen(false);
     setFaultModalCorridorId("");
@@ -565,6 +592,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setSelectedStepFlooded,
       stepsDrawerOpen,
       setStepsDrawerOpen,
+      travelMode,
+      setTravelMode,
+      trackerOpen,
+      setTrackerOpen,
       clearSelectedStep,
       faultModalOpen,
       faultModalCorridorId,
@@ -614,6 +645,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       selectedStepCoords,
       selectedStepFlooded,
       stepsDrawerOpen,
+      travelMode,
+      setTravelMode,
+      trackerOpen,
       clearSelectedStep,
       faultModalOpen,
       faultModalCorridorId,

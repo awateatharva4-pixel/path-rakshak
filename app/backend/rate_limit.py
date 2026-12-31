@@ -18,6 +18,7 @@ DEFAULT_ROUTE_POLICIES: dict[str, tuple[float, float]] = {
     "read": (120.0, 240.0),
     "heavy_solve": (10.0, 30.0),
     "quorum_write": (15.0, 30.0),
+    "assistant": (0.25, 12.0),
 }
 _DISABLED_VALUES: frozenset[str] = frozenset({"0", "false", "no", "off"})
 

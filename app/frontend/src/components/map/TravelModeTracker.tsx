@@ -415,6 +415,11 @@ export const TravelModeTracker: React.FC<TravelModeTrackerProps> = ({
   );
 
   const [mode, setMode] = useState<TravelModeId>(initialMode);
+
+  useEffect(() => {
+    setMode(initialMode);
+  }, [initialMode]);
+
   const [progress, setProgress] = useState<number>(0);
   const [playing, setPlaying] = useState<boolean>(false);
   const [speed, setSpeed] = useState<1 | 2 | 4>(1);

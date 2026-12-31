@@ -25,6 +25,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from app.backend.assistant import handle_assistant_request
 from app.backend.config import (
     ALLOWED_CORS_ORIGINS,
     BASE_EVAL_CACHE_MAX,
@@ -58,6 +59,8 @@ from app.backend.csr_solver import (
 )
 from app.backend.data_store import CityContext, CityStoreManager
 from app.backend.models import (
+    AssistantRequest,
+    AssistantResponse,
     BaseMapResponse,
     BenchmarksResponse,
     CitiesResponse,
@@ -1680,6 +1683,21 @@ def reset_faults(body: ResetFaultsRequest) -> Any:
     topo_changed = quorum.get_topology_version(ctx.city_id) != topo_before
     _invalidate_city_caches(app, ctx.city_id, topology_changed=topo_changed)
     return ResetFaultsResponse(**result)
+
+
+@app.post("/api/assistant", response_model=AssistantResponse, tags=["assistant"])
+def assistant_endpoint(body: AssistantRequest) -> Any:
+    _check_rate_or_429("assistant")
+    _ensure_state(app)
+    store: CityStoreManager = app.state.store
+    ctx = _get_city_or_404(store, body.city_id)
+    try:
+        return handle_assistant_request(body, ctx)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="Personal contact details are not sent or stored.",
+        ) from exc
 
 
 # Optional unified offline SPA catch-all (excluded from OpenAPI schema so frozen contract stays exact)

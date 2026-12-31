@@ -18,7 +18,6 @@ import { SvgFallbackMap } from "./SvgFallbackMap";
 import {
   TravelModeTracker,
   haversineMeters,
-  type TravelModeId,
 } from "./TravelModeTracker";
 
 const EMPTY_FC: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
@@ -667,16 +666,6 @@ function annotatePoiLabelImages(
   return { type: "FeatureCollection", features };
 }
 
-function readSavedTravelMode(): TravelModeId {
-  try {
-    const m = sessionStorage.getItem("pr_travel_mode");
-    if (m === "walk" || m === "bike" || m === "scooty" || m === "car") return m;
-  } catch {
-    // ignore storage errors
-  }
-  return "walk";
-}
-
 function polylineLengthMeters(coords: [number, number][]): number {
   let total = 0;
   for (let i = 0; i < coords.length - 1; i++) {
@@ -887,6 +876,10 @@ export const MapCanvas: React.FC = () => {
     engineerView,
     firstHintDismissed,
     dismissFirstHint,
+    travelMode,
+    setTravelMode,
+    trackerOpen,
+    setTrackerOpen,
   } = useApp();
 
   const isDusk = policyMode === "safe_lit";
@@ -919,8 +912,6 @@ export const MapCanvas: React.FC = () => {
   const [webglFailed, setWebglFailed] = useState<boolean>(detectWebglUnsupported);
   const [layersOpen, setLayersOpen] = useState<boolean>(false);
   const [opsOpen, setOpsOpen] = useState<boolean>(false);
-  const [trackerOpen, setTrackerOpen] = useState<boolean>(false);
-  const [travelMode, setTravelMode] = useState<TravelModeId>(readSavedTravelMode);
   const [selectedPoi, setSelectedPoi] = useState<{
     cityId: string;
     id: string;
@@ -2761,11 +2752,6 @@ export const MapCanvas: React.FC = () => {
             }}
             onModeChange={(m) => {
               setTravelMode(m);
-              try {
-                sessionStorage.setItem("pr_travel_mode", m);
-              } catch {
-                // ignore storage errors
-              }
             }}
           />
         )}

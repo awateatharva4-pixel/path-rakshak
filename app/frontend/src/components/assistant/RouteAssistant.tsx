@@ -1,0 +1,942 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useLocation, useNavigate } from "react-router-dom";
+import {
+  Check,
+  Mic,
+  MicOff,
+  Send,
+  Sparkles,
+  Volume2,
+  VolumeX,
+  X,
+} from "lucide-react";
+import { ApiHttpError, apiClient } from "../../api/client";
+import { useApp } from "../../state/AppContext";
+import type {
+  AssistantAction,
+  AssistantSource,
+  AssistantUiContext,
+  GtfsMode,
+  PolicyMode,
+  QueryKind,
+  TravelMode,
+} from "../../types/api";
+import { runLocalAssistantParser } from "../../utils/assistantParser";
+import { detectPiiNote } from "../../utils/piiGuard";
+import {
+  cleanPoiName,
+  cleanWardZoneName,
+  GTFS_LABELS,
+  POLICY_LABELS,
+  severityPresetName,
+} from "../../utils/plainLabels";
+
+// --- Local Web Speech API TS interfaces (zero external dependencies) ---
+
+interface SpeechRecognitionAlternativeLike {
+  transcript: string;
+  confidence: number;
+}
+
+interface SpeechRecognitionResultLike {
+  isFinal: boolean;
+  length: number;
+  [index: number]: SpeechRecognitionAlternativeLike;
+}
+
+interface SpeechRecognitionResultListLike {
+  length: number;
+  [index: number]: SpeechRecognitionResultLike;
+}
+
+interface SpeechRecognitionEventLike {
+  resultIndex: number;
+  results: SpeechRecognitionResultListLike;
+}
+
+interface SpeechRecognitionErrorEventLike {
+  error: string;
+  message?: string;
+}
+
+interface SpeechRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  maxAlternatives: number;
+  onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((ev: SpeechRecognitionErrorEventLike) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+}
+
+type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
+
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === "undefined") return null;
+  const w = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
+
+interface ChatTurn {
+  id: number;
+  prompt: string;
+  reply: string;
+  source: AssistantSource;
+  executedChips: string[];
+}
+
+const STARTER_CHIPS: readonly string[] = [
+  "Major flood + Safe at night",
+  "Sarakki to Victoria by scooty",
+  "Nearest hospital emergency",
+];
+
+const VALID_POLICY_MODES = new Set<PolicyMode>([
+  "combined",
+  "safe_lit",
+  "step_free",
+  "fastest_msa",
+]);
+const VALID_GTFS_MODES = new Set<GtfsMode>([
+  "full_gtfs",
+  "osm_bus_fallback",
+  "road_only",
+]);
+const VALID_QUERY_KINDS = new Set<QueryKind>([
+  "city_sweep",
+  "custom_od",
+  "nearest_er",
+]);
+const VALID_TRAVEL_MODES = new Set<TravelMode>(["walk", "bike", "scooty", "car"]);
+
+const ACTION_ORDER: Record<AssistantAction["tool"], number> = {
+  reset_scenario: 0,
+  set_conditions: 1,
+  set_route: 2,
+  open_ui_action: 3,
+};
+
+const MAX_TURNS = 4;
+
+export interface RouteAssistantProps {
+  triggerPortalTarget: HTMLElement | null;
+  variant: "desktop" | "mobile";
+}
+
+export const RouteAssistant: React.FC<RouteAssistantProps> = ({
+  triggerPortalTarget,
+  variant,
+}) => {
+  const {
+    cityId,
+    policyMode,
+    setPolicyMode,
+    gtfsMode,
+    setGtfsMode,
+    queryKind,
+    setQueryKind,
+    originWard,
+    setOriginWard,
+    destinationId,
+    setDestinationId,
+    severityPct,
+    setSeverityImmediate,
+    setShowNaiveOverlay,
+    setPolicePing,
+    setPreviewRepairId,
+    engineerView,
+    setEngineerView,
+    travelMode,
+    setTravelMode,
+    setTrackerOpen,
+    setStepsDrawerOpen,
+    baseMap,
+    simulation,
+    health,
+    apiBaseUrl,
+    forceMock,
+  } = useApp();
+
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  const [open, setOpen] = useState<boolean>(false);
+  const [input, setInput] = useState<string>("");
+  const [interimText, setInterimText] = useState<string>("");
+  const [busy, setBusy] = useState<boolean>(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [voiceNote, setVoiceNote] = useState<string | null>(null);
+  const [listening, setListening] = useState<boolean>(false);
+  const [ttsEnabled, setTtsEnabled] = useState<boolean>(false); // OFF by default
+  const [turns, setTurns] = useState<ChatTurn[]>([]);
+
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const turnSeqRef = useRef<number>(1);
+  const feedEndRef = useRef<HTMLDivElement | null>(null);
+
+  const speechSupported = getSpeechRecognitionCtor() !== null;
+  const ttsSupported =
+    typeof window !== "undefined" && "speechSynthesis" in window;
+
+  const stopSpeechOutput = useCallback(() => {
+    try {
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    } catch {
+      // Ignore synthesis errors
+    }
+  }, []);
+
+  const stopRecognition = useCallback((abort = true) => {
+    const rec = recognitionRef.current;
+    if (rec) {
+      recognitionRef.current = null;
+      rec.onresult = null;
+      rec.onerror = null;
+      rec.onend = null;
+      try {
+        if (abort) rec.abort();
+        else rec.stop();
+      } catch {
+        // Ignore already-stopped recognition errors
+      }
+    }
+    setListening(false);
+    setInterimText("");
+  }, []);
+
+  const speakReply = useCallback(
+    (text: string) => {
+      if (!ttsEnabled || !ttsSupported || !text.trim()) return;
+      try {
+        stopSpeechOutput();
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = "en-IN";
+        utter.rate = 1.02;
+        window.speechSynthesis.speak(utter);
+      } catch {
+        // Ignore synthesis errors
+      }
+    },
+    [stopSpeechOutput, ttsEnabled, ttsSupported]
+  );
+
+  const closePanel = useCallback(
+    (restoreFocus = true) => {
+      stopRecognition(true);
+      stopSpeechOutput();
+      setOpen(false);
+      if (restoreFocus) {
+        window.requestAnimationFrame(() => triggerRef.current?.focus());
+      }
+    },
+    [stopRecognition, stopSpeechOutput]
+  );
+
+  // Focus input on open
+  useEffect(() => {
+    if (!open) return;
+    const id = window.requestAnimationFrame(() => {
+      inputRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [open]);
+
+  // Escape (capture phase so topmost assistant wins over MapCanvas listeners) & outside pointerdown
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        closePanel(true);
+      }
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (panelRef.current?.contains(target)) return;
+      if (triggerRef.current?.contains(target)) return;
+      closePanel(false);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [closePanel, open]);
+
+  // Scroll latest turn into view
+  useEffect(() => {
+    if (open && turns.length > 0) {
+      feedEndRef.current?.scrollIntoView({ block: "nearest" });
+    }
+  }, [open, turns]);
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+      stopRecognition(true);
+      stopSpeechOutput();
+    };
+  }, [stopRecognition, stopSpeechOutput]);
+
+  const executeActions = useCallback(
+    (rawActions: AssistantAction[]): string[] => {
+      const ordered = [...rawActions]
+        .slice(0, 4)
+        .sort((a, b) => (ACTION_ORDER[a.tool] ?? 9) - (ACTION_ORDER[b.tool] ?? 9));
+
+      const chips: string[] = [];
+      let shouldGoConsole = false;
+      let shouldNavigateAway = false;
+      let wantsSteps = false;
+      let wantsTracker = false;
+
+      for (const act of ordered) {
+        if (act.tool === "reset_scenario") {
+          setSeverityImmediate(0);
+          setPolicyMode("combined");
+          setGtfsMode("full_gtfs");
+          setQueryKind("city_sweep");
+          setDestinationId(null);
+          setPreviewRepairId(null);
+          setTravelMode("walk");
+          setStepsDrawerOpen(false);
+          setTrackerOpen(false);
+          setShowNaiveOverlay(true);
+          setPolicePing(false);
+          chips.push("Reset scenario");
+          shouldGoConsole = true;
+          continue;
+        }
+
+        if (act.tool === "set_conditions") {
+          const condParts: string[] = [];
+          if (typeof act.severity_pct === "number" && Number.isFinite(act.severity_pct)) {
+            const clamped = Math.max(0, Math.min(45, act.severity_pct));
+            setSeverityImmediate(clamped);
+            condParts.push(`${severityPresetName(clamped)} (${Math.round(clamped)}%)`);
+          }
+          if (
+            typeof act.policy_mode === "string" &&
+            VALID_POLICY_MODES.has(act.policy_mode)
+          ) {
+            setPolicyMode(act.policy_mode);
+            condParts.push(POLICY_LABELS[act.policy_mode].label);
+          }
+          if (
+            typeof act.gtfs_mode === "string" &&
+            VALID_GTFS_MODES.has(act.gtfs_mode)
+          ) {
+            setGtfsMode(act.gtfs_mode);
+            condParts.push(GTFS_LABELS[act.gtfs_mode].label);
+          }
+          if (typeof act.show_naive_overlay === "boolean") {
+            setShowNaiveOverlay(act.show_naive_overlay);
+            condParts.push(act.show_naive_overlay ? "Compare GPS ON" : "Compare GPS OFF");
+          }
+          if (condParts.length > 0) {
+            chips.push(condParts.join(" · "));
+            shouldGoConsole = true;
+          }
+          continue;
+        }
+
+        if (act.tool === "set_route") {
+          const validTravel =
+            typeof act.travel_mode === "string" &&
+            VALID_TRAVEL_MODES.has(act.travel_mode)
+              ? act.travel_mode
+              : null;
+          if (validTravel) setTravelMode(validTravel);
+
+          const validKind =
+            typeof act.query_kind === "string" &&
+            VALID_QUERY_KINDS.has(act.query_kind)
+              ? act.query_kind
+              : null;
+
+          const wardArg =
+            typeof act.origin_ward_id === "string" &&
+            (!baseMap || baseMap.wards.some((w) => w.ward_id === act.origin_ward_id))
+              ? act.origin_ward_id
+              : null;
+
+          const destArg =
+            typeof act.destination_id === "string" &&
+            (!baseMap ||
+              baseMap.pois.some((p) => p.poi_id === act.destination_id) ||
+              baseMap.wards.some((w) => w.ward_id === act.destination_id))
+              ? act.destination_id
+              : null;
+
+          if (validKind === "custom_od") {
+            if (wardArg) setOriginWard(wardArg);
+            if (destArg) {
+              setDestinationId(destArg);
+              setQueryKind("custom_od");
+            }
+          } else if (validKind === "nearest_er") {
+            if (wardArg) setOriginWard(wardArg);
+            setDestinationId(null);
+            setQueryKind("nearest_er");
+          } else if (validKind === "city_sweep") {
+            setDestinationId(null);
+            setQueryKind("city_sweep");
+          } else {
+            if (wardArg) setOriginWard(wardArg);
+            if (destArg) {
+              setDestinationId(destArg);
+              setQueryKind("custom_od");
+            }
+          }
+
+          if (validTravel || validKind || wardArg || destArg) {
+            const vehicleSuffix = validTravel ? ` (${validTravel})` : "";
+            if ((validKind === "custom_od" || !validKind) && (wardArg || destArg)) {
+              const effWard = wardArg ?? originWard;
+              const wObj = baseMap?.wards.find((w) => w.ward_id === effWard);
+              const pObj = destArg ? baseMap?.pois.find((p) => p.poi_id === destArg) : undefined;
+              const destWardObj = destArg
+                ? baseMap?.wards.find((w) => w.ward_id === destArg)
+                : undefined;
+              const wName = wObj ? cleanWardZoneName(wObj.ward_name, true) : effWard;
+              const dName = pObj
+                ? cleanPoiName(pObj.poi_name)
+                : destWardObj
+                  ? cleanWardZoneName(destWardObj.ward_name, true)
+                  : destArg;
+              if (dName) {
+                chips.push(`${wName} → ${dName}${vehicleSuffix}`);
+              } else {
+                chips.push(`Start: ${wName}${vehicleSuffix}`);
+              }
+            } else if (validKind === "nearest_er") {
+              chips.push(`Nearest Hospital${vehicleSuffix}`);
+            } else if (validKind === "city_sweep") {
+              chips.push(`Whole City${vehicleSuffix}`);
+            } else if (validTravel) {
+              chips.push(`Mode: ${validTravel}`);
+            }
+            shouldGoConsole = true;
+          }
+          continue;
+        }
+
+        if (act.tool === "open_ui_action") {
+          switch (act.action) {
+            case "open_steps":
+              wantsSteps = true;
+              shouldGoConsole = true;
+              chips.push("Open steps");
+              break;
+            case "open_tracker":
+              wantsTracker = true;
+              shouldGoConsole = true;
+              chips.push("Open tracker");
+              break;
+            case "open_reports":
+              shouldNavigateAway = true;
+              navigate("/reports");
+              chips.push("Reports");
+              break;
+            case "open_safety":
+              shouldNavigateAway = true;
+              navigate("/safety");
+              chips.push("Night Safety");
+              break;
+            case "open_planner":
+              shouldNavigateAway = true;
+              navigate("/planner");
+              chips.push("Repairs");
+              break;
+            case "open_benchmarks":
+              shouldNavigateAway = true;
+              navigate("/benchmarks");
+              chips.push("Proof & Speed");
+              break;
+            case "open_settings":
+              shouldNavigateAway = true;
+              navigate("/settings");
+              chips.push("Settings");
+              break;
+            case "toggle_dev_mode":
+              setEngineerView(!engineerView);
+              chips.push(engineerView ? "Dev Mode OFF" : "Dev Mode ON");
+              break;
+            default:
+              break;
+          }
+        }
+      }
+
+      if (shouldGoConsole && !shouldNavigateAway && location.pathname !== "/console") {
+        // Navigate with NO query string so RecoveryConsolePage never overwrites actions
+        navigate("/console", { replace: true });
+      }
+      if (wantsSteps) setStepsDrawerOpen(true);
+      if (wantsTracker) setTrackerOpen(true);
+
+      return chips;
+    },
+    [
+      baseMap,
+      engineerView,
+      location.pathname,
+      navigate,
+      setDestinationId,
+      setEngineerView,
+      setGtfsMode,
+      setOriginWard,
+      setPolicePing,
+      setPolicyMode,
+      setPreviewRepairId,
+      setQueryKind,
+      setSeverityImmediate,
+      setShowNaiveOverlay,
+      setStepsDrawerOpen,
+      setTrackerOpen,
+      setTravelMode,
+    ]
+  );
+
+  const submitMessage = useCallback(
+    async (rawText: string) => {
+      const trimmed = rawText.trim().slice(0, 240);
+      if (!trimmed || busy) return;
+
+      stopRecognition(true);
+      setErrorMsg(null);
+      setVoiceNote(null);
+
+      // Client-side PII pre-flight guard before ANY network or parser call
+      const pii = detectPiiNote(trimmed);
+      if (pii.hasPii) {
+        setErrorMsg(
+          pii.reason ?? "Please remove personal contact details — zero PII is allowed."
+        );
+        return;
+      }
+
+      setBusy(true);
+      setInput("");
+
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      const totalWards = baseMap?.wards.length ?? null;
+      const isolatedWards = simulation?.kpis.isolated_wards ?? null;
+      const reachableWards =
+        totalWards !== null && isolatedWards !== null
+          ? Math.max(0, totalWards - isolatedWards)
+          : null;
+
+      const uiContext: AssistantUiContext = {
+        query_kind: queryKind,
+        origin_ward: originWard,
+        destination_id: destinationId,
+        policy_mode: policyMode,
+        gtfs_mode: gtfsMode,
+        severity_pct: Math.max(0, Math.min(50, severityPct)),
+        travel_mode: travelMode,
+        reachable_wards: reachableWards,
+        total_wards: totalWards,
+        er_avg_min: simulation?.kpis.effective_er_min ?? null,
+        corridors_cut: simulation?.scenario.corridors_cut ?? null,
+      };
+
+      const localCtx = {
+        baseMap,
+        simulation,
+        health,
+        policyMode,
+        gtfsMode,
+        queryKind,
+        originWard,
+        destinationId,
+        severityPct,
+        travelMode,
+        engineerView,
+      };
+
+      try {
+        const res = await apiClient.askAssistant(
+          { city_id: cityId, message: trimmed, context: uiContext },
+          apiBaseUrl,
+          forceMock,
+          controller.signal
+        );
+
+        let finalSource: AssistantSource = res.source;
+        let finalReply = res.reply;
+        let finalActions = res.actions;
+
+        if (res.source === "local_fallback" || (!res.reply && res.actions.length === 0)) {
+          const local = runLocalAssistantParser(
+            trimmed,
+            localCtx,
+            res.fallback_reason ?? "upstream_error"
+          );
+          finalSource = "local_fallback";
+          finalReply = local.reply;
+          finalActions = local.actions;
+        }
+
+        const executedChips = executeActions(finalActions);
+        const turn: ChatTurn = {
+          id: turnSeqRef.current++,
+          prompt: trimmed,
+          reply: finalReply,
+          source: finalSource,
+          executedChips,
+        };
+        setTurns((prev) => [...prev, turn].slice(-MAX_TURNS));
+        speakReply(finalReply);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+        if (err instanceof ApiHttpError && err.status === 400) {
+          setErrorMsg(
+            err.detail || "Please remove personal contact details — zero PII is stored."
+          );
+          return;
+        }
+        const local = runLocalAssistantParser(trimmed, localCtx, "upstream_error");
+        const executedChips = executeActions(local.actions);
+        const turn: ChatTurn = {
+          id: turnSeqRef.current++,
+          prompt: trimmed,
+          reply: local.reply,
+          source: "local_fallback",
+          executedChips,
+        };
+        setTurns((prev) => [...prev, turn].slice(-MAX_TURNS));
+        speakReply(local.reply);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [
+      apiBaseUrl,
+      baseMap,
+      busy,
+      cityId,
+      destinationId,
+      engineerView,
+      executeActions,
+      forceMock,
+      gtfsMode,
+      health,
+      originWard,
+      policyMode,
+      queryKind,
+      severityPct,
+      simulation,
+      speakReply,
+      stopRecognition,
+      travelMode,
+    ]
+  );
+
+  const submitMessageRef = useRef(submitMessage);
+  useEffect(() => {
+    submitMessageRef.current = submitMessage;
+  }, [submitMessage]);
+
+  const toggleMic = useCallback(() => {
+    setVoiceNote(null);
+    setErrorMsg(null);
+
+    if (listening) {
+      stopRecognition(false);
+      return;
+    }
+
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
+      setVoiceNote("Voice input isn't supported in this browser — type your request below.");
+      return;
+    }
+
+    stopSpeechOutput();
+    try {
+      const rec = new Ctor();
+      rec.lang = "en-IN";
+      rec.interimResults = true;
+      rec.continuous = false;
+      rec.maxAlternatives = 1;
+
+      let finalTranscript = "";
+      rec.onresult = (ev) => {
+        let interim = "";
+        for (let i = ev.resultIndex; i < ev.results.length; i += 1) {
+          const item = ev.results[i];
+          const text = item[0]?.transcript ?? "";
+          if (item.isFinal) finalTranscript += text;
+          else interim += text;
+        }
+        setInterimText(interim);
+        if (finalTranscript.trim()) {
+          setInput(finalTranscript.trim().slice(0, 240));
+          setInterimText("");
+        }
+      };
+      rec.onerror = (ev) => {
+        if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
+          setVoiceNote("Microphone permission denied — you can still type below.");
+        } else if (ev.error === "no-speech") {
+          setVoiceNote("Didn't hear anything — tap the mic and try again.");
+        } else if (ev.error === "network") {
+          setVoiceNote("Voice service unavailable offline — type your command instead.");
+        } else if (ev.error !== "aborted") {
+          setVoiceNote("Voice input stopped — you can type your request below.");
+        }
+        stopRecognition(true);
+      };
+      rec.onend = () => {
+        const captured = finalTranscript.trim().slice(0, 240);
+        recognitionRef.current = null;
+        setListening(false);
+        setInterimText("");
+        if (captured) {
+          void submitMessageRef.current(captured);
+        }
+      };
+
+      recognitionRef.current = rec;
+      setListening(true);
+      rec.start();
+    } catch {
+      stopRecognition(true);
+      setVoiceNote("Couldn't start microphone — type your request below.");
+    }
+  }, [listening, stopRecognition, stopSpeechOutput, submitMessage]);
+
+  const toggleTts = useCallback(() => {
+    setTtsEnabled((prev) => {
+      if (prev) stopSpeechOutput();
+      return !prev;
+    });
+  }, [stopSpeechOutput]);
+
+  const triggerNode = (
+    <button
+      ref={triggerRef}
+      type="button"
+      className={variant === "mobile" ? "assistant-trigger-mobile" : "nav-item assistant-trigger-desktop"}
+      onClick={() => (open ? closePanel(true) : setOpen(true))}
+      aria-expanded={open}
+      aria-controls="route-assistant-panel"
+      aria-label="Ask AI Route Assistant"
+      title="Ask AI Route Assistant"
+    >
+      {variant === "mobile" ? (
+        <Sparkles size={18} aria-hidden="true" />
+      ) : (
+        <>
+          <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <Sparkles size={15} color="var(--accent-sage)" aria-hidden="true" />
+            <span>Ask AI</span>
+          </span>
+          <span className="assistant-trigger-hint">Beta</span>
+        </>
+      )}
+    </button>
+  );
+
+  return (
+    <>
+      {triggerPortalTarget ? createPortal(triggerNode, triggerPortalTarget) : null}
+
+      {open && (
+        <div
+          id="route-assistant-panel"
+          ref={panelRef}
+          role="dialog"
+          aria-modal="false"
+          aria-label="Path Rakshak Route Assistant"
+          className="assistant-panel frosted-panel"
+        >
+          <div className="assistant-header">
+            <div className="assistant-header-title">
+              <Sparkles size={15} color="var(--accent-sage)" aria-hidden="true" />
+              <span>Route Assistant</span>
+            </div>
+            <div className="assistant-header-actions">
+              {ttsSupported && (
+                <button
+                  type="button"
+                  className={`assistant-icon-btn ${ttsEnabled ? "is-active" : ""}`}
+                  onClick={toggleTts}
+                  aria-pressed={ttsEnabled}
+                  aria-label={ttsEnabled ? "Turn voice reply off" : "Turn voice reply on"}
+                  title={ttsEnabled ? "Voice reply ON" : "Voice reply OFF"}
+                >
+                  {ttsEnabled ? (
+                    <Volume2 size={15} aria-hidden="true" />
+                  ) : (
+                    <VolumeX size={15} aria-hidden="true" />
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                className="assistant-icon-btn"
+                onClick={() => closePanel(true)}
+                aria-label="Close Route Assistant"
+                title="Close (Esc)"
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          <div className="assistant-body">
+            {turns.length === 0 && (
+              <div className="assistant-empty">
+                <p className="assistant-empty-copy">
+                  Ask to switch conditions, route to a hospital, or check live zone stats.
+                </p>
+                <div className="assistant-chips" role="group" aria-label="Quick prompts">
+                  {STARTER_CHIPS.map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      className="assistant-chip"
+                      disabled={busy}
+                      onClick={() => void submitMessage(chip)}
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {turns.length > 0 && (
+              <div className="assistant-turns" aria-live="polite">
+                {turns.map((turn) => (
+                  <div key={turn.id} className="assistant-turn">
+                    <div className="assistant-user-msg">{turn.prompt}</div>
+                    <div className="assistant-bot-msg">
+                      <span
+                        className={
+                          turn.source === "gemini"
+                            ? "assistant-source-badge is-gemini"
+                            : "assistant-source-badge is-local"
+                        }
+                      >
+                        {turn.source === "gemini"
+                          ? "GEMINI AI · 0 PII STORED"
+                          : "INSTANT LOCAL · OFFLINE SAFE"}
+                      </span>
+                      <p className="assistant-reply-text">{turn.reply}</p>
+                      {turn.executedChips.length > 0 && (
+                        <div className="assistant-executed-chips">
+                          {turn.executedChips.map((chip, idx) => (
+                            <span key={`${turn.id}-${idx}`} className="assistant-exec-chip">
+                              <Check size={11} aria-hidden="true" />
+                              {chip}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+                <div ref={feedEndRef} />
+              </div>
+            )}
+
+            {voiceNote && (
+              <div className="assistant-voice-note" role="status">
+                {voiceNote}
+              </div>
+            )}
+            {listening && (
+              <div className="assistant-listening" role="status">
+                <span className="assistant-mic-dot" aria-hidden="true" />
+                <span>{interimText ? `“${interimText}”` : "Listening (en-IN)…"}</span>
+              </div>
+            )}
+          </div>
+
+          {errorMsg && (
+            <div className="error-alert assistant-alert" role="alert">
+              {errorMsg}
+            </div>
+          )}
+
+          <form
+            className="assistant-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submitMessage(input);
+            }}
+          >
+            <input
+              ref={inputRef}
+              type="text"
+              className="pr-input assistant-input"
+              value={input}
+              maxLength={240}
+              onChange={(e) => {
+                setInput(e.target.value);
+                if (errorMsg) setErrorMsg(null);
+              }}
+              placeholder="e.g. Major flood + Safe at night"
+              aria-label="Ask the route assistant"
+              disabled={busy}
+            />
+            <button
+              type="button"
+              className={`assistant-icon-btn assistant-mic-btn ${listening ? "is-listening" : ""}`}
+              onClick={toggleMic}
+              aria-pressed={listening}
+              aria-label={listening ? "Stop voice input" : "Start voice input (en-IN)"}
+              title={
+                speechSupported
+                  ? listening
+                    ? "Stop listening"
+                    : "Speak (English / Hinglish / Marathi)"
+                  : "Voice input not supported in this browser"
+              }
+            >
+              {listening ? <MicOff size={16} aria-hidden="true" /> : <Mic size={16} aria-hidden="true" />}
+            </button>
+            <button
+              type="submit"
+              className="btn btn-primary assistant-send-btn"
+              disabled={busy || !input.trim()}
+              aria-label="Send message"
+            >
+              <Send size={15} aria-hidden="true" />
+            </button>
+          </form>
+
+          <p className="assistant-disclosure">
+            Optional AI uses Gemini (no PII stored, never retains chats). Instant local mode works offline.
+          </p>
+        </div>
+      )}
+    </>
+  );
+};

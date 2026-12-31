@@ -459,3 +459,69 @@ export interface WardRuntimeState {
   ward_id: string;
   ward_name: string;
 }
+
+// --- AI Route Assistant contract (Option B v2, synced with app/backend/models.py) ---
+
+export type AssistantSource = "gemini" | "local_fallback";
+export type AssistantFallbackReason =
+  | "no_api_key"
+  | "timeout"
+  | "rate_limited"
+  | "upstream_error"
+  | "invalid_tool_output";
+export type TravelMode = "walk" | "bike" | "scooty" | "car";
+export type AssistantUiActionKind =
+  | "open_steps"
+  | "open_tracker"
+  | "open_reports"
+  | "open_safety"
+  | "open_planner"
+  | "open_benchmarks"
+  | "open_settings"
+  | "toggle_dev_mode";
+export type AssistantToolName =
+  | "set_route"
+  | "set_conditions"
+  | "reset_scenario"
+  | "open_ui_action";
+
+export interface AssistantUiContext {
+  query_kind?: QueryKind | null;
+  origin_ward?: string | null;
+  destination_id?: string | null;
+  policy_mode?: PolicyMode | null;
+  gtfs_mode?: GtfsMode | null;
+  severity_pct?: number | null;
+  travel_mode?: TravelMode | null;
+  reachable_wards?: number | null;
+  total_wards?: number | null;
+  er_avg_min?: number | null;
+  corridors_cut?: number | null;
+}
+
+export interface AssistantAction {
+  tool: AssistantToolName;
+  query_kind?: QueryKind | null;
+  origin_ward_id?: string | null;
+  destination_id?: string | null;
+  travel_mode?: TravelMode | null;
+  severity_pct?: number | null;
+  policy_mode?: PolicyMode | null;
+  gtfs_mode?: GtfsMode | null;
+  show_naive_overlay?: boolean | null;
+  action?: AssistantUiActionKind | null;
+}
+
+export interface AssistantRequest {
+  message: string;
+  city_id?: string;
+  context?: AssistantUiContext;
+}
+
+export interface AssistantResponse {
+  source: AssistantSource;
+  reply: string;
+  actions: Array<AssistantAction>;
+  fallback_reason?: AssistantFallbackReason | null;
+  pii_stored_bytes: 0;
+}

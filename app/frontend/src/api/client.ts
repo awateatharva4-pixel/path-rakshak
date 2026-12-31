@@ -1,4 +1,6 @@
 import type {
+  AssistantRequest,
+  AssistantResponse,
   BaseMapResponse,
   BenchmarkRow,
   CitiesResponse,
@@ -892,6 +894,60 @@ export const apiClient = {
       if (err instanceof ApiTimeoutError) throw err;
       if (hasConnectedLiveBases.has(cleanBase)) throw err;
       return { data: applyMockResetFaults(cityId, restoreAutoGate), isMock: true };
+    }
+  },
+
+  async askAssistant(
+    req: AssistantRequest,
+    baseUrl = DEFAULT_BASE_URL,
+    forceMock = false,
+    signal?: AbortSignal
+  ): Promise<AssistantResponse> {
+    if (forceMock) {
+      return {
+        source: "local_fallback",
+        reply: "",
+        actions: [],
+        fallback_reason: "no_api_key",
+        pii_stored_bytes: 0,
+      };
+    }
+    const cleanBase = normalizeBaseUrl(baseUrl);
+    try {
+      return await fetchWithTimeout<AssistantResponse>(
+        `${cleanBase}/api/assistant`,
+        { method: "POST", body: JSON.stringify(req) },
+        4500,
+        signal
+      );
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") throw err;
+      if (err instanceof ApiHttpError && err.status === 400) throw err;
+      if (err instanceof ApiTimeoutError) {
+        return {
+          source: "local_fallback",
+          reply: "",
+          actions: [],
+          fallback_reason: "timeout",
+          pii_stored_bytes: 0,
+        };
+      }
+      if (err instanceof ApiHttpError && err.status === 429) {
+        return {
+          source: "local_fallback",
+          reply: "",
+          actions: [],
+          fallback_reason: "rate_limited",
+          pii_stored_bytes: 0,
+        };
+      }
+      return {
+        source: "local_fallback",
+        reply: "",
+        actions: [],
+        fallback_reason: "upstream_error",
+        pii_stored_bytes: 0,
+      };
     }
   },
 };

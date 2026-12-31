@@ -1,6 +1,397 @@
 {
   "components": {
     "schemas": {
+      "AssistantAction": {
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "enum": [
+                  "open_steps",
+                  "open_tracker",
+                  "open_reports",
+                  "open_safety",
+                  "open_planner",
+                  "open_benchmarks",
+                  "open_settings",
+                  "toggle_dev_mode"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "destination_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination Id"
+          },
+          "gtfs_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "full_gtfs",
+                  "osm_bus_fallback",
+                  "road_only"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gtfs Mode"
+          },
+          "origin_ward_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin Ward Id"
+          },
+          "policy_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "combined",
+                  "safe_lit",
+                  "step_free",
+                  "fastest_msa"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Mode"
+          },
+          "query_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "city_sweep",
+                  "custom_od",
+                  "nearest_er"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query Kind"
+          },
+          "severity_pct": {
+            "anyOf": [
+              {
+                "maximum": 45.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Severity Pct"
+          },
+          "show_naive_overlay": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show Naive Overlay"
+          },
+          "tool": {
+            "enum": [
+              "set_route",
+              "set_conditions",
+              "reset_scenario",
+              "open_ui_action"
+            ],
+            "title": "Tool",
+            "type": "string"
+          },
+          "travel_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "walk",
+                  "bike",
+                  "scooty",
+                  "car"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Travel Mode"
+          }
+        },
+        "required": [
+          "tool"
+        ],
+        "title": "AssistantAction",
+        "type": "object"
+      },
+      "AssistantRequest": {
+        "properties": {
+          "city_id": {
+            "default": "bengaluru",
+            "maxLength": 128,
+            "title": "City Id",
+            "type": "string"
+          },
+          "context": {
+            "$ref": "#/components/schemas/AssistantUiContext"
+          },
+          "message": {
+            "maxLength": 240,
+            "minLength": 1,
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "title": "AssistantRequest",
+        "type": "object"
+      },
+      "AssistantResponse": {
+        "properties": {
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/AssistantAction"
+            },
+            "maxItems": 4,
+            "title": "Actions",
+            "type": "array"
+          },
+          "fallback_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "no_api_key",
+                  "timeout",
+                  "rate_limited",
+                  "upstream_error",
+                  "invalid_tool_output"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback Reason"
+          },
+          "pii_stored_bytes": {
+            "const": 0,
+            "default": 0,
+            "title": "Pii Stored Bytes",
+            "type": "integer"
+          },
+          "reply": {
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Reply",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "gemini",
+              "local_fallback"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "reply"
+        ],
+        "title": "AssistantResponse",
+        "type": "object"
+      },
+      "AssistantUiContext": {
+        "properties": {
+          "corridors_cut": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Corridors Cut"
+          },
+          "destination_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination Id"
+          },
+          "er_avg_min": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Er Avg Min"
+          },
+          "gtfs_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "full_gtfs",
+                  "osm_bus_fallback",
+                  "road_only"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gtfs Mode"
+          },
+          "origin_ward": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin Ward"
+          },
+          "policy_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "combined",
+                  "safe_lit",
+                  "step_free",
+                  "fastest_msa"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Mode"
+          },
+          "query_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "city_sweep",
+                  "custom_od",
+                  "nearest_er"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query Kind"
+          },
+          "reachable_wards": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reachable Wards"
+          },
+          "severity_pct": {
+            "anyOf": [
+              {
+                "maximum": 50.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Severity Pct"
+          },
+          "total_wards": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Wards"
+          },
+          "travel_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "walk",
+                  "bike",
+                  "scooty",
+                  "car"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Travel Mode"
+          }
+        },
+        "title": "AssistantUiContext",
+        "type": "object"
+      },
       "BaseMapResponse": {
         "properties": {
           "active_faults": {
@@ -2543,6 +2934,47 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/assistant": {
+      "post": {
+        "operationId": "assistant_endpoint_api_assistant_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Assistant Endpoint",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
     "/api/base-map": {
       "get": {
         "operationId": "base_map_api_base_map_get",

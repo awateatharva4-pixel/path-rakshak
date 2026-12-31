@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 from pathlib import Path
 
@@ -87,3 +88,23 @@ def get_allowed_cors_origins() -> list[str]:
 
 
 ALLOWED_CORS_ORIGINS: list[str] = get_allowed_cors_origins()
+
+# AI Route Assistant (Gemini Interactions API, pure-stdlib urllib.request)
+ASSISTANT_INTERACTIONS_URL: str = "https://generativelanguage.googleapis.com/v1/interactions"
+ASSISTANT_API_REVISION: str = "2026-05-20"
+DEFAULT_GEMINI_MODEL: str = "gemini-helium"
+
+
+def get_gemini_model() -> str:
+    return os.getenv("PR_GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL
+
+
+def get_assistant_timeout_sec() -> float:
+    raw = os.getenv("PR_ASSISTANT_TIMEOUT_SEC", "4.0").strip()
+    try:
+        parsed = float(raw)
+    except ValueError:
+        return 4.0
+    if not math.isfinite(parsed):
+        return 4.0
+    return max(0.5, min(10.0, parsed))

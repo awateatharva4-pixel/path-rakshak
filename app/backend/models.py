@@ -19,6 +19,22 @@ IsolateReason = Literal["none", "physical_cut", "accessibility_barrier", "dark_o
 CorridorStatus = Literal["active", "disrupted", "quorum_blocked", "repaired"]
 PoiType = Literal["hospital", "school", "market"]
 SimSource = Literal["preset_cache", "lru_cache", "live_csr_solver", "live_custom_od"]
+AssistantSource = Literal["gemini", "local_fallback"]
+AssistantFallbackReason = Literal[
+    "no_api_key", "timeout", "rate_limited", "upstream_error", "invalid_tool_output"
+]
+TravelMode = Literal["walk", "bike", "scooty", "car"]
+AssistantUiActionKind = Literal[
+    "open_steps",
+    "open_tracker",
+    "open_reports",
+    "open_safety",
+    "open_planner",
+    "open_benchmarks",
+    "open_settings",
+    "toggle_dev_mode",
+]
+AssistantToolName = Literal["set_route", "set_conditions", "reset_scenario", "open_ui_action"]
 
 
 # ---------------------------------------------------------------------------
@@ -481,4 +497,48 @@ class SimulateResponse(BaseModel):
     overlays: OperationalOverlays
     benchmark_rows: list[BenchmarkRow] = Field(default_factory=list)
     emergency_fallback: Optional[EmergencyFallbackBundle] = None
+    pii_stored_bytes: Literal[0] = 0
+
+
+# ---------------------------------------------------------------------------
+# AI Route Assistant (Zero-PII Gemini Interactions API + Local Fallback)
+# ---------------------------------------------------------------------------
+class AssistantUiContext(BaseModel):
+    query_kind: Optional[QueryKind] = None
+    origin_ward: Optional[str] = Field(default=None, max_length=128)
+    destination_id: Optional[str] = Field(default=None, max_length=128)
+    policy_mode: Optional[PolicyMode] = None
+    gtfs_mode: Optional[GtfsMode] = None
+    severity_pct: Optional[float] = Field(default=None, ge=0.0, le=50.0, allow_inf_nan=False)
+    travel_mode: Optional[TravelMode] = None
+    reachable_wards: Optional[int] = Field(default=None, ge=0)
+    total_wards: Optional[int] = Field(default=None, ge=0)
+    er_avg_min: Optional[float] = Field(default=None, ge=0.0, allow_inf_nan=False)
+    corridors_cut: Optional[int] = Field(default=None, ge=0)
+
+
+class AssistantAction(BaseModel):
+    tool: AssistantToolName
+    query_kind: Optional[QueryKind] = None
+    origin_ward_id: Optional[str] = Field(default=None, max_length=128)
+    destination_id: Optional[str] = Field(default=None, max_length=128)
+    travel_mode: Optional[TravelMode] = None
+    severity_pct: Optional[float] = Field(default=None, ge=0.0, le=45.0, allow_inf_nan=False)
+    policy_mode: Optional[PolicyMode] = None
+    gtfs_mode: Optional[GtfsMode] = None
+    show_naive_overlay: Optional[bool] = None
+    action: Optional[AssistantUiActionKind] = None
+
+
+class AssistantRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=240)
+    city_id: str = Field(default="bengaluru", max_length=128)
+    context: AssistantUiContext = Field(default_factory=AssistantUiContext)
+
+
+class AssistantResponse(BaseModel):
+    source: AssistantSource
+    reply: str = Field(..., min_length=1, max_length=400)
+    actions: list[AssistantAction] = Field(default_factory=list, max_length=4)
+    fallback_reason: Optional[AssistantFallbackReason] = None
     pii_stored_bytes: Literal[0] = 0

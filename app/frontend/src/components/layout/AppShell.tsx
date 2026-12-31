@@ -18,6 +18,7 @@ import {
   WifiOff,
 } from "lucide-react";
 import { useApp } from "../../state/AppContext";
+import { RouteAssistant } from "../assistant/RouteAssistant";
 import { InjectFaultModal } from "../modals/InjectFaultModal";
 
 const PAGE_TITLES: Record<string, string> = {
@@ -59,6 +60,13 @@ export const AppShell: React.FC = () => {
       ? window.matchMedia("(max-width: 900px)").matches
       : false
   );
+  const [isCompactMobile, setIsCompactMobile] = useState<boolean>(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(max-width: 480px)").matches
+      : false
+  );
+  const [desktopAssistantHost, setDesktopAssistantHost] = useState<HTMLDivElement | null>(null);
+  const [mobileAssistantHost, setMobileAssistantHost] = useState<HTMLDivElement | null>(null);
 
   const morePopoverRef = useRef<HTMLDivElement | null>(null);
   const moreTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -66,9 +74,15 @@ export const AppShell: React.FC = () => {
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
     const mq = window.matchMedia("(max-width: 900px)");
+    const mqCompact = window.matchMedia("(max-width: 480px)");
     const onChange = (e: MediaQueryListEvent) => setIsMobile(e.matches);
+    const onCompactChange = (e: MediaQueryListEvent) => setIsCompactMobile(e.matches);
     mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
+    mqCompact.addEventListener("change", onCompactChange);
+    return () => {
+      mq.removeEventListener("change", onChange);
+      mqCompact.removeEventListener("change", onCompactChange);
+    };
   }, []);
 
   // Close mobile More popover on Escape or outside click
@@ -186,6 +200,8 @@ export const AppShell: React.FC = () => {
             </span>
           )}
 
+          <div ref={setMobileAssistantHost} className="topbar-assistant-slot" />
+
           <button
             type="button"
             className="btn"
@@ -193,7 +209,7 @@ export const AppShell: React.FC = () => {
             aria-label="Nearest Hospital"
           >
             <Siren size={14} color="var(--accent-danger)" aria-hidden="true" />
-            {isMobile ? "Hospital" : "Nearest Hospital"}
+            {isMobile ? (isCompactMobile ? "SOS" : "Hospital") : "Nearest Hospital"}
           </button>
 
           <button
@@ -290,6 +306,8 @@ export const AppShell: React.FC = () => {
           </NavLink>
 
           <div className="nav-spacer" />
+
+          <div ref={setDesktopAssistantHost} className="sidenav-assistant-slot" />
 
           <button
             type="button"
@@ -453,6 +471,10 @@ export const AppShell: React.FC = () => {
         </div>
       )}
 
+      <RouteAssistant
+        triggerPortalTarget={isMobile ? mobileAssistantHost : desktopAssistantHost}
+        variant={isMobile ? "mobile" : "desktop"}
+      />
       <InjectFaultModal />
     </div>
   );
