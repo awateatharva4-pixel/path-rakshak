@@ -147,7 +147,7 @@ class TestAssistantTts(unittest.TestCase):
         self.assertIn("/v1beta/models/gemini-3.8-flash-lite-tts:generateContent", url)
         self.assertNotIn("key=", url)
         self.assertEqual(captured["key_hdr"], "tts-secret-test")
-        self.assertEqual(captured["timeout"], 3.5)
+        self.assertEqual(captured["timeout"], 6.0)
         gen_cfg = captured["payload"]["generationConfig"]  # type: ignore[index]
         self.assertEqual(gen_cfg["responseModalities"], ["AUDIO"])
         self.assertEqual(gen_cfg["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"], "Kore")

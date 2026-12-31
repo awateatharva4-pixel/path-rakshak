@@ -965,7 +965,7 @@ export const apiClient = {
     const timer = window.setTimeout(() => {
       timedOut = true;
       controller.abort();
-    }, 4000);
+    }, 10000);
     const onExternalAbort = () => controller.abort();
     if (signal) {
       if (signal.aborted) {

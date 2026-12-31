@@ -152,11 +152,11 @@ def get_gemini_tts_voice() -> str:
 
 
 def get_assistant_tts_timeout_sec() -> float:
-    raw = os.getenv("PR_ASSISTANT_TTS_TIMEOUT_SEC", "3.5").strip()
+    raw = os.getenv("PR_ASSISTANT_TTS_TIMEOUT_SEC", "6.0").strip()
     try:
         parsed = float(raw)
     except ValueError:
-        return 3.5
+        return 6.0
     if not math.isfinite(parsed):
-        return 3.5
-    return max(0.5, min(8.0, parsed))
+        return 6.0
+    return max(0.5, min(10.0, parsed))
