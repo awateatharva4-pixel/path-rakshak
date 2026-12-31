@@ -1,6 +1,7 @@
 import React, { Suspense, lazy } from "react";
 import { BrowserRouter, Link, Route, Routes } from "react-router-dom";
 import { AppShell } from "./components/layout/AppShell";
+import { GuidedTutorial } from "./components/tutorial/GuidedTutorial";
 import { LandingPage } from "./pages/LandingPage";
 import { AppProvider } from "./state/AppContext";
 
@@ -126,6 +127,7 @@ export const App: React.FC = () => {
               <Route path="*" element={<NotFoundPage />} />
             </Routes>
           </Suspense>
+          <GuidedTutorial />
         </AppProvider>
       </BrowserRouter>
     </ErrorBoundary>

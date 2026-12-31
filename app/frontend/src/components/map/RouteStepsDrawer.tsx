@@ -297,6 +297,7 @@ export const RouteStepsDrawer: React.FC<Props> = ({ open, onClose }) => {
               <button
                 key={`${step.corridor_id}-${step.step_idx}-${idx}`}
                 type="button"
+                data-tour={idx === 0 ? "first-route-step" : undefined}
                 className="glass-tile"
                 onClick={() => handleStepClick(step, idx)}
                 aria-pressed={isActive}

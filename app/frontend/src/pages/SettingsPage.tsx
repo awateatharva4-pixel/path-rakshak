@@ -3,6 +3,7 @@ import { ChevronDown } from "lucide-react";
 import { ApiHttpError, apiClient, normalizeBaseUrl } from "../api/client";
 import { useApp } from "../state/AppContext";
 import { cityPlainName } from "../utils/plainLabels";
+import { dispatchReplayTutorial } from "../components/tutorial/GuidedTutorial";
 
 interface AdvancedToolsProps {
   defaultOpen: boolean;
@@ -123,7 +124,7 @@ export const SettingsPage: React.FC = () => {
       await refreshAll();
       setActionMsg(
         forceMock
-          ? "Practice Mode is ON — turn it off above to connect to the live server."
+          ? "Offline Mode is ON — turn it off above to connect to the live server."
           : "Connection check finished. See the status dot at the top of the app."
       );
     } catch {
@@ -150,7 +151,7 @@ export const SettingsPage: React.FC = () => {
       setActionMsg(
         engineerView
           ? `Hazards reset & auto-gate restored (v${res.data.fault_version})${res.isMock ? " [Offline Mock]" : ""}.`
-          : `Community road reports cleared and default roads restored${res.isMock ? " (Practice Mode)" : ""}.`
+          : `Community road reports cleared and default roads restored${res.isMock ? " (Offline Mode)" : ""}.`
       );
       await refreshMetadata();
       await runSimulation();
@@ -179,7 +180,7 @@ export const SettingsPage: React.FC = () => {
       <header>
         <h1 className="page-title">App Settings</h1>
         <p style={{ margin: 0, fontSize: 14, color: "var(--text-secondary)" }}>
-          Switch on Practice Mode when you have no internet, or adjust technical options below.
+          Switch on Offline Mode when you have no internet, replay the interactive guide, or adjust technical options below.
         </p>
       </header>
 
@@ -233,13 +234,22 @@ export const SettingsPage: React.FC = () => {
           />
           <div>
             <div style={{ fontSize: 14, fontWeight: 700 }}>
-              Practice Mode (no internet needed)
+              Offline Mode (no internet needed)
             </div>
             <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
               Use the built-in offline map snapshot so everything works without reaching the live server.
             </div>
           </div>
         </label>
+
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap", paddingTop: 4, borderTop: "1px solid var(--border-subtle)" }}>
+          <span style={{ fontSize: 13.5, color: "var(--text-secondary)" }}>
+            New to Path Rakshak? Run the step-by-step spotlight walkthrough.
+          </span>
+          <button type="button" className="btn" onClick={dispatchReplayTutorial}>
+            Replay Interactive Guide
+          </button>
+        </div>
       </div>
 
       <AdvancedToolsFold defaultOpen={engineerView}>

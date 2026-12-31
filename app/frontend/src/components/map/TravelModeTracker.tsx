@@ -868,6 +868,7 @@ export const TravelModeTracker: React.FC<TravelModeTrackerProps> = ({
           <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
             <button
               type="button"
+              data-tour="tracker-play-btn"
               onClick={handlePlayToggle}
               disabled={reducedMotion || !hasRoute}
               title={

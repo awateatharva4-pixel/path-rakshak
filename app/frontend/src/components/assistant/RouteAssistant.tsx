@@ -1085,6 +1085,7 @@ export const RouteAssistant: React.FC<RouteAssistantProps> = ({
       aria-controls="route-assistant-panel"
       aria-label="Ask AI Route Assistant"
       title="Ask AI Route Assistant"
+      data-tour="ai-trigger"
     >
       {variant === "mobile" ? (
         <Sparkles size={18} aria-hidden="true" />
@@ -1111,6 +1112,8 @@ export const RouteAssistant: React.FC<RouteAssistantProps> = ({
           role="dialog"
           aria-modal="false"
           aria-label="Path Rakshak Route Assistant"
+          data-tour="ai-panel"
+          data-turns={turns.length}
           className="assistant-panel frosted-panel"
         >
           <div className="assistant-header">
@@ -1127,6 +1130,7 @@ export const RouteAssistant: React.FC<RouteAssistantProps> = ({
                   aria-pressed={ttsEnabled}
                   aria-label={ttsEnabled ? "Turn voice reply off" : "Turn voice reply on"}
                   title={ttsEnabled ? "Voice reply ON" : "Voice reply OFF"}
+                  data-tour="ai-tts-toggle"
                 >
                   {ttsEnabled ? (
                     <Volume2 size={15} aria-hidden="true" />
@@ -1153,7 +1157,7 @@ export const RouteAssistant: React.FC<RouteAssistantProps> = ({
                 <p className="assistant-empty-copy">
                   Ask to switch conditions, route to a hospital, or check live zone stats.
                 </p>
-                <div className="assistant-chips" role="group" aria-label="Quick prompts">
+                <div className="assistant-chips" data-tour="ai-chips" role="group" aria-label="Quick prompts">
                   {STARTER_CHIPS.map((chip) => (
                     <button
                       key={chip}
@@ -1295,6 +1299,7 @@ export const RouteAssistant: React.FC<RouteAssistantProps> = ({
 
           <form
             className="assistant-form"
+            data-tour="ai-composer"
             onSubmit={(e) => {
               e.preventDefault();
               void submitMessage(input);

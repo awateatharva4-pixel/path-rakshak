@@ -764,7 +764,7 @@ export const LandingPage: React.FC = () => {
             </p>
 
             {/* Primary CTA */}
-            <button type="submit" className="landing-cta" style={{ marginTop: 2 }}>
+            <button type="submit" data-tour="open-map-cta" className="landing-cta" style={{ marginTop: 2 }}>
               <span>{activeModeCfg.cta}</span>
               <ArrowRight size={16} aria-hidden="true" />
             </button>

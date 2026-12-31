@@ -3423,6 +3423,7 @@ export const MapCanvas: React.FC = () => {
               aria-expanded={trackerOpen}
               aria-controls="travel-tracker-panel"
               aria-label="Track trip along route"
+              data-tour="track-trip-btn"
               style={{
                 display: "inline-flex",
                 alignItems: "center",

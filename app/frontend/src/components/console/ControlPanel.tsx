@@ -439,6 +439,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
         <button
           type="button"
           className="mobile-sheet-toggle"
+          data-tour="mobile-sheet-toggle"
           onClick={() => setSheetExpanded((prev) => !prev)}
           aria-expanded={sheetExpanded}
           aria-controls="console-panel-body"
@@ -530,6 +531,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
               <button
                 key={slug}
                 type="button"
+                data-tour={slug === "custom_od" ? "where-my-trip" : undefined}
                 className={active ? "glass-tile-active" : "glass-tile"}
                 style={{
                   minHeight: 32,
@@ -719,6 +721,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
               <button
                 key={preset.label}
                 type="button"
+                data-tour={Math.abs(preset.cut - 44.8) < 1 ? "flood-45" : undefined}
                 onClick={() => {
                   setSeverityPct(preset.cut, true);
                   dismissFirstHint();
@@ -1120,6 +1123,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
       >
         <button
           type="button"
+          data-tour="open-steps"
           className="btn btn-ink"
           onClick={onOpenSteps}
           style={{ width: "100%", borderRadius: 12, minHeight: 38, padding: "7px 14px" }}

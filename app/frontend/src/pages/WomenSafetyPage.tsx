@@ -196,6 +196,7 @@ export const WomenSafetyPage: React.FC = () => {
             </span>
             <button
               type="button"
+              data-tour="safety-alert-toggle"
               className={`btn ${policePing ? "btn-primary" : ""}`}
               style={{ borderRadius: 999, minWidth: 76 }}
               aria-pressed={policePing}

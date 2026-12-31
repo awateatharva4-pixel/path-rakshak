@@ -6,6 +6,7 @@ import {
   Building2,
   CheckCircle2,
   Clock,
+  HelpCircle,
   Home,
   Map as MapIcon,
   MoreHorizontal,
@@ -20,6 +21,7 @@ import {
 import { useApp } from "../../state/AppContext";
 import { RouteAssistant } from "../assistant/RouteAssistant";
 import { InjectFaultModal } from "../modals/InjectFaultModal";
+import { dispatchReplayTutorial } from "../tutorial/GuidedTutorial";
 
 const PAGE_TITLES: Record<string, string> = {
   "/": "Path Rakshak — Safe Routes for Every Neighborhood",
@@ -204,6 +206,17 @@ export const AppShell: React.FC = () => {
 
           <button
             type="button"
+            className="icon-btn"
+            onClick={dispatchReplayTutorial}
+            aria-label="Replay interactive guide"
+            title="Interactive Guide"
+            style={{ minWidth: 34, minHeight: 34, padding: 6 }}
+          >
+            <HelpCircle size={16} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
             className="btn"
             onClick={() => navigate("/console?sos=1")}
             aria-label="Nearest Hospital"
@@ -214,6 +227,7 @@ export const AppShell: React.FC = () => {
 
           <button
             type="button"
+            data-tour="report-road-btn"
             className="btn btn-danger"
             onClick={() => openFaultModal()}
             aria-label="Report Road Hazard"
@@ -269,6 +283,7 @@ export const AppShell: React.FC = () => {
 
           <NavLink
             to="/safety"
+            data-tour="nav-safety"
             className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
           >
             <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -289,6 +304,7 @@ export const AppShell: React.FC = () => {
 
           <NavLink
             to="/planner"
+            data-tour="nav-repairs"
             className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
           >
             <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -298,6 +314,7 @@ export const AppShell: React.FC = () => {
 
           <NavLink
             to="/benchmarks"
+            data-tour="nav-benchmarks"
             className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
           >
             <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -311,6 +328,7 @@ export const AppShell: React.FC = () => {
 
           <button
             type="button"
+            data-tour="dev-mode-toggle"
             onClick={() => setEngineerView(!engineerView)}
             aria-pressed={engineerView}
             aria-label={engineerView ? "Switch to everyday view" : "Switch to Dev Mode"}
@@ -377,6 +395,7 @@ export const AppShell: React.FC = () => {
         </NavLink>
         <NavLink
           to="/safety"
+          data-tour="nav-safety"
           className={({ isActive }) => `mobile-nav-item ${isActive ? "active" : ""}`}
         >
           <Shield size={17} aria-hidden="true" />
@@ -384,6 +403,7 @@ export const AppShell: React.FC = () => {
         </NavLink>
         <NavLink
           to="/planner"
+          data-tour="nav-repairs"
           className={({ isActive }) => `mobile-nav-item ${isActive ? "active" : ""}`}
         >
           <Building2 size={17} aria-hidden="true" />
@@ -392,6 +412,7 @@ export const AppShell: React.FC = () => {
         <button
           ref={moreTriggerRef}
           type="button"
+          data-tour="mobile-more-btn"
           className={`mobile-nav-item ${moreOpen || moreRouteActive ? "active" : ""}`}
           onClick={() => setMoreOpenForRoute(moreOpen ? null : currentRouteKey)}
           aria-expanded={moreOpen}
@@ -412,6 +433,7 @@ export const AppShell: React.FC = () => {
         >
           <NavLink
             to="/benchmarks"
+            data-tour="nav-benchmarks"
             onClick={() => setMoreOpenForRoute(null)}
             className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
           >
@@ -440,6 +462,7 @@ export const AppShell: React.FC = () => {
           </NavLink>
           <button
             type="button"
+            data-tour="dev-mode-toggle"
             aria-pressed={engineerView}
             className="nav-item"
             style={{

@@ -359,6 +359,7 @@ const InjectFaultModalDialog: React.FC = () => {
             <div
               role="group"
               aria-label="Issue type"
+              data-tour="hazard-types"
               style={{
                 display: "grid",
                 gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))",
