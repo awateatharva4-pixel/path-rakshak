@@ -89,6 +89,7 @@ export const RouteStepsDrawer: React.FC<Props> = ({ open, onClose }) => {
     setSelectedStepCoords,
     setSelectedStepFlooded,
     clearSelectedStep,
+    clearFocusedCorridor,
   } = useApp();
   const titleId = useId();
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -133,6 +134,7 @@ export const RouteStepsDrawer: React.FC<Props> = ({ open, onClose }) => {
         if (selectedEdge || selectedStepIdx !== null) {
           setSelectedEdge(null);
           clearSelectedStep();
+          clearFocusedCorridor();
           return;
         }
         onClose();
@@ -143,7 +145,7 @@ export const RouteStepsDrawer: React.FC<Props> = ({ open, onClose }) => {
     return () => {
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [open, onClose, selectedEdge, selectedStepIdx, setSelectedEdge, clearSelectedStep]);
+  }, [open, onClose, selectedEdge, selectedStepIdx, setSelectedEdge, clearSelectedStep, clearFocusedCorridor]);
 
   if (!open) return null;
 

@@ -4,6 +4,11 @@ import { useApp } from "../../state/AppContext";
 import type { GeoJsonFeature, GeoJsonFeatureCollection, PoiType } from "../../types/api";
 import { resolveActiveRouteView } from "../../utils/activeRoute";
 import { cityShortLabel, cleanPoiName, formatBusLinkLabel } from "../../utils/plainLabels";
+import {
+  computeRouteAlerts,
+  extractCorridorId,
+  indexCorridorLines,
+} from "../../utils/routeAlerts";
 
 const VIEW_W = 800;
 const VIEW_H = 520;
@@ -75,9 +80,12 @@ export const SvgFallbackMap: React.FC<{ isDusk: boolean; showBlocked?: boolean }
     baseMap,
     simulation,
     showNaiveOverlay,
+    selectedEdge,
     setSelectedEdge,
+    focusedCorridor,
     activeFallbackOptionId,
     selectedStepCoords,
+    clearSelectedStep,
   } = useApp();
 
   const split = useMemo(() => splitBaseGeoJson(baseGeoJson), [baseGeoJson]);
@@ -249,6 +257,66 @@ export const SvgFallbackMap: React.FC<{ isDusk: boolean; showBlocked?: boolean }
         };
       });
   }, [basePois, split.pois.features]);
+
+  const { corridorIndex, corridorPropsById } = useMemo(() => {
+    const propsMap = new Map<string, GeoJsonFeature["properties"]>();
+    const idx = indexCorridorLines(split.corridors.features, propsMap);
+    return { corridorIndex: idx, corridorPropsById: propsMap };
+  }, [split.corridors.features]);
+
+  const routeAlerts = useMemo(
+    () =>
+      computeRouteAlerts({
+        activeFaults: baseMap?.active_faults ?? [],
+        routesGeoJson: activeView.routesGeoJson,
+        naiveRoutesGeoJson: simulation?.naive_routes_geojson,
+        showNaiveOverlay,
+        steps: activeView.steps,
+        corridorIndex,
+      }),
+    [
+      baseMap?.active_faults,
+      activeView.routesGeoJson,
+      simulation?.naive_routes_geojson,
+      showNaiveOverlay,
+      activeView.steps,
+      corridorIndex,
+    ]
+  );
+
+  const focusedFeature = useMemo(() => {
+    const id = focusedCorridor?.corridorId ?? selectedEdge?.id;
+    if (!id) return null;
+    return (
+      split.corridors.features.find((f) => extractCorridorId(f) === id) ?? null
+    );
+  }, [focusedCorridor?.corridorId, selectedEdge?.id, split.corridors.features]);
+
+  const focusedPath = useMemo(
+    () => (focusedFeature ? geometryToPath(focusedFeature.geometry, project) : ""),
+    [focusedFeature, project]
+  );
+
+  const openAlertEdge = (corridorId: string, fallbackName: string) => {
+    const props = corridorPropsById.get(corridorId);
+    const meta = baseMap?.corridors.find((c) => c.corridor_id === corridorId);
+    clearSelectedStep();
+    setSelectedEdge({
+      id: corridorId,
+      name: formatBusLinkLabel(
+        String(props?.name ?? props?.display_name ?? meta?.display_name ?? fallbackName)
+      ),
+      mode: props?.mode ?? props?.ui_mode ?? meta?.ui_mode ?? "road",
+      lit: Boolean(props?.lit ?? meta?.lit ?? true),
+      lit_source: props?.lit_source ?? meta?.lit_source ?? "highway_proxy",
+      step_free: Boolean(props?.step_free ?? meta?.step_free ?? true),
+      step_source: props?.step_source ?? meta?.step_source ?? "osm_tag",
+      static_caution_tier: Number(props?.static_caution_tier ?? meta?.static_caution_tier ?? 0),
+      dynamic_gate_tag: props?.dynamic_gate_tag ?? meta?.dynamic_gate_tag ?? null,
+      default_fault_type: props?.default_fault_type ?? meta?.default_fault_type,
+      repair_id: props?.repair_id ?? null,
+    });
+  };
 
   const cityName = cityShortLabel(baseMap?.city_id);
   const isLarge = sampledCorridors.length > 200;
@@ -433,6 +501,77 @@ export const SvgFallbackMap: React.FC<{ isDusk: boolean; showBlocked?: boolean }
             pointerEvents="none"
           />
         )}
+
+        {focusedPath && (
+          <g pointerEvents="none">
+            <path
+              d={focusedPath}
+              fill="none"
+              stroke={isDusk ? "#f4c95d" : "#137a55"}
+              strokeWidth={13}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeOpacity={0.34}
+            />
+            <path
+              d={focusedPath}
+              fill="none"
+              stroke={isDusk ? "#34d399" : "#137a55"}
+              strokeWidth={5.5}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeOpacity={0.95}
+            />
+          </g>
+        )}
+
+        {routeAlerts.map((alert) => {
+          const [cx, cy] = project(alert.lngLat[0], alert.lngLat[1]);
+          const isBlocked = alert.status === "EDGE_BLOCK";
+          const isCaution = alert.status === "CAUTION";
+          const relationLabel =
+            alert.relation === "on_route"
+              ? "On your route"
+              : alert.relation === "near_route"
+                ? "Near your route"
+                : "Closed — bypassed";
+          const label = `${alert.displayName}: ${relationLabel}`;
+          return (
+            <g
+              key={`alert-${alert.corridorId}`}
+              transform={`translate(${cx.toFixed(1)}, ${cy.toFixed(1)})`}
+              role="button"
+              tabIndex={0}
+              aria-label={`Inspect reported road ${label}`}
+              style={{ cursor: "pointer" }}
+              onClick={() => openAlertEdge(alert.corridorId, alert.displayName)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  openAlertEdge(alert.corridorId, alert.displayName);
+                }
+              }}
+            >
+              <title>{label}</title>
+              {isBlocked ? (
+                <>
+                  <polygon points="0,-10 10,0 0,10 -10,0" fill="#b51f24" stroke="#fcfbf8" strokeWidth={2} />
+                  <text textAnchor="middle" dominantBaseline="central" fill="#ffffff" fontSize={11} fontWeight={800}>×</text>
+                </>
+              ) : isCaution ? (
+                <>
+                  <polygon points="0,-10 10,8 -10,8" fill="#eab308" stroke="#7a5200" strokeWidth={1.8} strokeLinejoin="round" />
+                  <text y={2} textAnchor="middle" dominantBaseline="central" fill="#181b1e" fontSize={11} fontWeight={800}>!</text>
+                </>
+              ) : (
+                <>
+                  <circle r={8.5} fill={isDusk ? "#2d2616" : "#fef3c7"} stroke={isDusk ? "#f4c95d" : "#7a5200"} strokeWidth={1.8} />
+                  <text textAnchor="middle" dominantBaseline="central" fill={isDusk ? "#f4c95d" : "#181b1e"} fontSize={10.5} fontWeight={800}>i</text>
+                </>
+              )}
+            </g>
+          );
+        })}
 
         {poiList.map((poi) => {
           const [cx, cy] = project(poi.lon, poi.lat);
