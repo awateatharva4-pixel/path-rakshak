@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
+  AlertTriangle,
   Check,
   Mic,
   MicOff,
@@ -17,6 +18,7 @@ import type {
   AssistantAction,
   AssistantSource,
   AssistantUiContext,
+  FaultCategory,
   GtfsMode,
   PolicyMode,
   QueryKind,
@@ -28,6 +30,7 @@ import { cleanSpokenText, pickBestBrowserVoice } from "../../utils/speechText";
 import {
   cleanPoiName,
   cleanWardZoneName,
+  FAULT_LABELS,
   GTFS_LABELS,
   POLICY_LABELS,
   severityPresetName,
@@ -85,12 +88,22 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
+interface PendingReportDraft {
+  corridorId: string;
+  corridorLabel: string;
+  category: FaultCategory;
+  note: string | null;
+  status: "pending" | "submitting" | "submitted_live" | "submitted_practice" | "cancelled" | "error";
+  statusMessage?: string;
+}
+
 interface ChatTurn {
   id: number;
   prompt: string;
   reply: string;
   source: AssistantSource;
   executedChips: string[];
+  pendingReport?: PendingReportDraft;
 }
 
 const STARTER_CHIPS: readonly string[] = [
@@ -122,7 +135,16 @@ const ACTION_ORDER: Record<AssistantAction["tool"], number> = {
   set_conditions: 1,
   set_route: 2,
   open_ui_action: 3,
+  prepare_road_report: 4,
 };
+
+const VALID_FAULT_CATEGORIES = new Set<FaultCategory>([
+  "broken_bridge",
+  "waterlogging",
+  "dark_street",
+  "blocked_stairs",
+  "lane_cut",
+]);
 
 const MAX_TURNS = 4;
 const MAX_TTS_CACHE = 8;
@@ -164,6 +186,10 @@ export const RouteAssistant: React.FC<RouteAssistantProps> = ({
     health,
     apiBaseUrl,
     forceMock,
+    ephemeralNonce,
+    addPracticeFault,
+    refreshMetadata,
+    requestFocusCorridor,
   } = useApp();
 
   const navigate = useNavigate();
@@ -482,12 +508,13 @@ export const RouteAssistant: React.FC<RouteAssistantProps> = ({
   }, [stopRecognition, stopSpeechOutput]);
 
   const executeActions = useCallback(
-    (rawActions: AssistantAction[]): string[] => {
+    (rawActions: AssistantAction[]): { chips: string[]; pendingReport?: PendingReportDraft } => {
       const ordered = [...rawActions]
         .slice(0, 4)
         .sort((a, b) => (ACTION_ORDER[a.tool] ?? 9) - (ACTION_ORDER[b.tool] ?? 9));
 
       const chips: string[] = [];
+      let pendingReport: PendingReportDraft | undefined;
       let shouldGoConsole = false;
       let shouldNavigateAway = false;
       let wantsSteps = false;
@@ -668,6 +695,27 @@ export const RouteAssistant: React.FC<RouteAssistantProps> = ({
             default:
               break;
           }
+          continue;
+        }
+
+        if (
+          act.tool === "prepare_road_report" &&
+          typeof act.corridor_id === "string" &&
+          act.corridor_id.trim() &&
+          typeof act.fault_category === "string" &&
+          VALID_FAULT_CATEGORIES.has(act.fault_category)
+        ) {
+          const matched = baseMap?.corridors.find((c) => c.corridor_id === act.corridor_id);
+          if (baseMap && !matched) continue;
+          const label = matched?.display_name ?? act.corridor_label ?? act.corridor_id;
+          pendingReport = {
+            corridorId: act.corridor_id,
+            corridorLabel: label,
+            category: act.fault_category,
+            note: act.report_note ? act.report_note.slice(0, 80) : null,
+            status: "pending",
+          };
+          chips.push(`Draft: ${label}`);
         }
       }
 
@@ -678,7 +726,7 @@ export const RouteAssistant: React.FC<RouteAssistantProps> = ({
       if (wantsSteps) setStepsDrawerOpen(true);
       if (wantsTracker) setTrackerOpen(true);
 
-      return chips;
+      return { chips, pendingReport };
     },
     [
       baseMap,
@@ -788,13 +836,14 @@ export const RouteAssistant: React.FC<RouteAssistantProps> = ({
           finalActions = local.actions;
         }
 
-        const executedChips = executeActions(finalActions);
+        const { chips: executedChips, pendingReport } = executeActions(finalActions);
         const turn: ChatTurn = {
           id: turnSeqRef.current++,
           prompt: trimmed,
           reply: finalReply,
           source: finalSource,
           executedChips,
+          pendingReport,
         };
         setTurns((prev) => [...prev, turn].slice(-MAX_TURNS));
         speakReply(finalReply);
@@ -815,13 +864,14 @@ export const RouteAssistant: React.FC<RouteAssistantProps> = ({
           return;
         }
         const local = runLocalAssistantParser(trimmed, localCtx, "upstream_error");
-        const executedChips = executeActions(local.actions);
+        const { chips: executedChips, pendingReport } = executeActions(local.actions);
         const turn: ChatTurn = {
           id: turnSeqRef.current++,
           prompt: trimmed,
           reply: local.reply,
           source: "local_fallback",
           executedChips,
+          pendingReport,
         };
         setTurns((prev) => [...prev, turn].slice(-MAX_TURNS));
         speakReply(local.reply);
@@ -852,6 +902,87 @@ export const RouteAssistant: React.FC<RouteAssistantProps> = ({
       stopRecognition,
       travelMode,
     ]
+  );
+
+  const updateTurnReport = useCallback(
+    (turnId: number, patch: Partial<PendingReportDraft>) => {
+      setTurns((prev) =>
+        prev.map((t) =>
+          t.id === turnId && t.pendingReport
+            ? { ...t, pendingReport: { ...t.pendingReport, ...patch } }
+            : t
+        )
+      );
+    },
+    []
+  );
+
+  const handleConfirmReport = useCallback(
+    async (turnId: number, draft: PendingReportDraft) => {
+      updateTurnReport(turnId, { status: "submitting", statusMessage: undefined });
+      try {
+        const res = await apiClient.reportFault(
+          {
+            city_id: cityId,
+            corridor_id: draft.corridorId,
+            category: draft.category,
+            ephemeral_nonce: ephemeralNonce,
+            note: draft.note ?? undefined,
+          },
+          apiBaseUrl,
+          forceMock
+        );
+        await refreshMetadata();
+        requestFocusCorridor(draft.corridorId);
+        updateTurnReport(turnId, {
+          status: "submitted_live",
+          statusMessage: res.isMock
+            ? "Saved in offline practice mode."
+            : `Reported (${res.data.unique_ephemeral_sessions}/${res.data.quorum_threshold} confirmations).`,
+        });
+      } catch (err) {
+        const msg =
+          err instanceof ApiHttpError && err.detail
+            ? err.detail
+            : "Couldn't submit right now. Try Practice Preview instead.";
+        updateTurnReport(turnId, { status: "error", statusMessage: msg });
+      }
+    },
+    [apiBaseUrl, cityId, ephemeralNonce, forceMock, refreshMetadata, requestFocusCorridor, updateTurnReport]
+  );
+
+  const handlePracticeReport = useCallback(
+    (turnId: number, draft: PendingReportDraft) => {
+      const added = addPracticeFault({
+        corridor_id: draft.corridorId,
+        display_name: draft.corridorLabel,
+        category: draft.category,
+        created_at: Date.now(),
+      });
+      if (!added.ok) {
+        updateTurnReport(turnId, {
+          status: "error",
+          statusMessage: added.reason ?? "Practice Preview limit reached (5 roads max).",
+        });
+        return;
+      }
+      requestFocusCorridor(draft.corridorId);
+      if (location.pathname !== "/console") {
+        navigate("/console", { replace: true });
+      }
+      updateTurnReport(turnId, {
+        status: "submitted_practice",
+        statusMessage: "Preview active (5/5 blocked for this tab only).",
+      });
+    },
+    [addPracticeFault, location.pathname, navigate, requestFocusCorridor, updateTurnReport]
+  );
+
+  const handleCancelReport = useCallback(
+    (turnId: number) => {
+      updateTurnReport(turnId, { status: "cancelled", statusMessage: "Cancelled — nothing submitted." });
+    },
+    [updateTurnReport]
   );
 
   const submitMessageRef = useRef(submitMessage);
@@ -1064,6 +1195,76 @@ export const RouteAssistant: React.FC<RouteAssistantProps> = ({
                               {chip}
                             </span>
                           ))}
+                        </div>
+                      )}
+                      {turn.pendingReport && (
+                        <div
+                          className="assistant-report-card"
+                          role="group"
+                          aria-label={`Confirm hazard report for ${turn.pendingReport.corridorLabel}`}
+                        >
+                          <div className="assistant-report-head">
+                            <AlertTriangle size={13} aria-hidden="true" />
+                            <span>{turn.pendingReport.corridorLabel}</span>
+                          </div>
+                          <div className="assistant-report-meta">
+                            <span>{FAULT_LABELS[turn.pendingReport.category].label}</span>
+                            {turn.pendingReport.note ? ` · ${turn.pendingReport.note}` : ""}
+                          </div>
+                          {turn.pendingReport.status === "pending" ||
+                          turn.pendingReport.status === "error" ||
+                          turn.pendingReport.status === "submitting" ? (
+                            <>
+                              {turn.pendingReport.statusMessage && (
+                                <p className="assistant-report-status is-error" role="alert">
+                                  {turn.pendingReport.statusMessage}
+                                </p>
+                              )}
+                              <div className="assistant-report-actions">
+                                <button
+                                  type="button"
+                                  className="btn btn-primary assistant-report-btn"
+                                  disabled={turn.pendingReport.status === "submitting"}
+                                  onClick={() =>
+                                    turn.pendingReport &&
+                                    void handleConfirmReport(turn.id, turn.pendingReport)
+                                  }
+                                >
+                                  {turn.pendingReport.status === "submitting"
+                                    ? "Sending…"
+                                    : "Confirm Report"}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn assistant-report-btn"
+                                  disabled={turn.pendingReport.status === "submitting"}
+                                  onClick={() =>
+                                    turn.pendingReport &&
+                                    handlePracticeReport(turn.id, turn.pendingReport)
+                                  }
+                                >
+                                  Practice Preview
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn assistant-report-btn"
+                                  disabled={turn.pendingReport.status === "submitting"}
+                                  onClick={() => handleCancelReport(turn.id)}
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </>
+                          ) : (
+                            <p
+                              className={`assistant-report-status ${
+                                turn.pendingReport.status === "cancelled" ? "is-muted" : "is-done"
+                              }`}
+                              role="status"
+                            >
+                              {turn.pendingReport.statusMessage}
+                            </p>
+                          )}
                         </div>
                       )}
                     </div>

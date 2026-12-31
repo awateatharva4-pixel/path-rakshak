@@ -24,6 +24,30 @@
             ],
             "title": "Action"
           },
+          "corridor_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Corridor Id"
+          },
+          "corridor_label": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Corridor Label"
+          },
           "destination_id": {
             "anyOf": [
               {
@@ -35,6 +59,24 @@
               }
             ],
             "title": "Destination Id"
+          },
+          "fault_category": {
+            "anyOf": [
+              {
+                "enum": [
+                  "broken_bridge",
+                  "waterlogging",
+                  "dark_street",
+                  "blocked_stairs",
+                  "lane_cut"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fault Category"
           },
           "gtfs_mode": {
             "anyOf": [
@@ -97,6 +139,18 @@
             ],
             "title": "Query Kind"
           },
+          "report_note": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Note"
+          },
           "severity_pct": {
             "anyOf": [
               {
@@ -126,7 +180,8 @@
               "set_route",
               "set_conditions",
               "reset_scenario",
-              "open_ui_action"
+              "open_ui_action",
+              "prepare_road_report"
             ],
             "title": "Tool",
             "type": "string"

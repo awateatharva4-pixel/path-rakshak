@@ -2268,6 +2268,69 @@ button:disabled {
   border: 1px solid rgba(19, 122, 85, 0.35);
 }
 
+.assistant-report-card {
+  margin-top: 8px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid rgba(217, 119, 6, 0.42);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.assistant-report-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.assistant-report-meta {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+
+.assistant-report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.assistant-report-btn {
+  padding: 4px 9px;
+  font-size: 12px;
+  min-height: 30px;
+}
+
+.assistant-report-status {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.assistant-report-status.is-done {
+  color: var(--accent-sage-text);
+}
+
+.assistant-report-status.is-error {
+  color: #991b1b;
+}
+
+.assistant-report-status.is-muted {
+  color: var(--text-secondary);
+}
+
+@media (max-width: 900px) {
+  .assistant-report-btn {
+    min-height: 44px;
+    padding: 6px 12px;
+  }
+}
+
 .assistant-alert {
   font-size: 12.5px;
   padding: 8px 10px;

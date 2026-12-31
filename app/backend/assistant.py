@@ -45,6 +45,17 @@ _ALLOWED_QUERY_KINDS = frozenset({"city_sweep", "custom_od", "nearest_er"})
 _ALLOWED_POLICY_MODES = frozenset({"combined", "safe_lit", "step_free", "fastest_msa"})
 _ALLOWED_GTFS_MODES = frozenset({"full_gtfs", "osm_bus_fallback", "road_only"})
 _ALLOWED_TRAVEL_MODES = frozenset({"walk", "bike", "scooty", "car"})
+_ALLOWED_FAULT_CATEGORIES = frozenset(
+    {"broken_bridge", "waterlogging", "dark_street", "blocked_stairs", "lane_cut"}
+)
+_FAULT_LABELS = {
+    "waterlogging": "Waterlogging / Flooded",
+    "broken_bridge": "Broken Bridge",
+    "dark_street": "Dark Street",
+    "blocked_stairs": "Blocked Stairs",
+    "lane_cut": "Blocked / Lane Cut",
+}
+_CORRIDOR_NORM_RE = re.compile(r"[^a-z0-9]+")
 _ALLOWED_UI_ACTIONS = frozenset(
     {
         "open_steps",
@@ -57,7 +68,9 @@ _ALLOWED_UI_ACTIONS = frozenset(
         "toggle_dev_mode",
     }
 )
-_ALLOWED_TOOLS = frozenset({"set_route", "set_conditions", "reset_scenario", "open_ui_action"})
+_ALLOWED_TOOLS = frozenset(
+    {"set_route", "set_conditions", "reset_scenario", "open_ui_action", "prepare_road_report"}
+)
 
 _POLICY_LABELS = {
     "combined": "Combined Safe + Step-Free",
@@ -166,6 +179,32 @@ _TOOL_DECLARATIONS: list[dict[str, Any]] = [
             "required": ["action"],
         },
     },
+    {
+        "type": "function",
+        "name": "prepare_road_report",
+        "description": (
+            "Draft a road hazard report confirmation card for the user to review. "
+            "Never submits directly; the user must tap Confirm or Practice Preview."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "road_query": {
+                    "type": "string",
+                    "description": "Road or corridor name stated by the user (e.g. '80 Feet Road', 'Millers Road').",
+                },
+                "fault_category": {
+                    "type": "string",
+                    "enum": ["waterlogging", "broken_bridge", "dark_street", "blocked_stairs", "lane_cut"],
+                },
+                "note": {
+                    "type": "string",
+                    "description": "Optional short non-PII hazard description (max 80 chars).",
+                },
+            },
+            "required": ["road_query", "fault_category"],
+        },
+    },
 ]
 
 
@@ -221,7 +260,8 @@ def _build_system_instruction(ctx: CityContext, ui: AssistantUiContext) -> str:
         "System facts: 0B PII stored, PRCSR001 read-only graph, zero prompt retention.\n"
         f"Live UI context: {kpi_text}.\n"
         "Rules:\n"
-        "- Only use the 4 provided tools. Never invent ward or POI IDs; use exact IDs below.\n"
+        "- Only use the 5 provided tools. Never invent ward, POI, or corridor IDs; use exact IDs below.\n"
+        "- For reporting a flooded, blocked, dark, or broken road, call prepare_road_report (it only drafts a confirmation card; the user must tap Confirm).\n"
         "- Snap flood severities to exact presets: 0.0 (dry/clear), 10.3 (minor), 27.6 (moderate), 44.8 (major/severe).\n"
         "- Never ask for or repeat personal contact details (phone/email).\n"
         "- For factual questions without UI changes, reply in 1-2 short factual sentences using only the live context and system facts.\n"
@@ -245,6 +285,62 @@ def _snap_severity(raw: Any) -> float | None:
     return round(clamped, 1)
 
 
+def _norm_lookup(raw: str) -> str:
+    return _CORRIDOR_NORM_RE.sub(" ", raw.lower()).strip()
+
+
+def _resolve_corridor_by_query(query: str, ctx: CityContext) -> tuple[str, str] | None:
+    """Resolve a user/model road name against loaded real corridors without inventing IDs."""
+    q_norm = _norm_lookup(query)
+    if len(q_norm) < 2:
+        return None
+    q_tokens = [tok for tok in q_norm.split() if len(tok) >= 2]
+    best_score = -1
+    best_match: tuple[str, str] | None = None
+    for corr in ctx.corridors_by_idx:
+        cid = str(corr.get("corridor_id", ""))
+        dname = str(corr.get("display_name", "")).strip()
+        if not cid or not dname:
+            continue
+        id_norm = _norm_lookup(cid)
+        name_norm = _norm_lookup(dname)
+        ui_mode = str(corr.get("ui_mode", "road"))
+        score = 0
+        if q_norm == id_norm or q_norm == name_norm:
+            score = 120
+        elif name_norm.startswith(q_norm + " ") or name_norm.endswith(" " + q_norm):
+            score = 100
+        elif q_norm in name_norm and len(q_norm) >= 3:
+            score = 86
+        elif name_norm in q_norm and len(name_norm) >= 4:
+            score = 72
+        elif q_tokens:
+            c_tokens = [t for t in name_norm.split() if len(t) >= 2]
+            if c_tokens:
+                hits = sum(
+                    1
+                    for qt in q_tokens
+                    if any(ct == qt or (len(qt) >= 4 and ct.startswith(qt)) for ct in c_tokens)
+                )
+                if hits > 0:
+                    ratio = hits / len(q_tokens)
+                    if ratio >= 0.6:
+                        score = int(round(ratio * 78))
+                        if hits == len(c_tokens):
+                            score += 6
+        if score <= 0:
+            continue
+        # Mild preference for road segments over bus links / footways when names tie
+        if ui_mode == "road":
+            score += 4
+        elif ui_mode == "bridge":
+            score += 2
+        if score > best_score:
+            best_score = score
+            best_match = (cid, dname)
+    return best_match if best_score >= 52 else None
+
+
 def _validate_action(name: Any, args: Any, ctx: CityContext) -> AssistantAction | None:
     if not isinstance(name, str) or name not in _ALLOWED_TOOLS:
         return None
@@ -255,6 +351,42 @@ def _validate_action(name: Any, args: Any, ctx: CityContext) -> AssistantAction 
 
     if name == "reset_scenario":
         return AssistantAction(tool="reset_scenario")
+
+    if name == "prepare_road_report":
+        raw_query = args.get("road_query")
+        raw_cat = args.get("fault_category")
+        if not isinstance(raw_query, str) or not isinstance(raw_cat, str):
+            return None
+        if raw_cat not in _ALLOWED_FAULT_CATEGORIES:
+            return None
+        clean_query = _clean_text(raw_query, 80)
+        if not clean_query:
+            return None
+        try:
+            scrub_or_reject_pii(clean_query)
+        except ValueError:
+            return None
+        resolved = _resolve_corridor_by_query(clean_query, ctx)
+        if resolved is None:
+            return None
+        cid, dname = resolved
+        clean_note: str | None = None
+        raw_note = args.get("note")
+        if isinstance(raw_note, str):
+            candidate = _clean_text(raw_note, 80)
+            if candidate:
+                try:
+                    scrub_or_reject_pii(candidate)
+                    clean_note = candidate
+                except ValueError:
+                    clean_note = None
+        return AssistantAction(
+            tool="prepare_road_report",
+            corridor_id=cid,
+            corridor_label=dname,
+            fault_category=raw_cat,  # type: ignore[arg-type]
+            report_note=clean_note,
+        )
 
     if name == "open_ui_action":
         action = args.get("action")
@@ -336,6 +468,10 @@ def _synthesize_action_reply(actions: list[AssistantAction], ctx: CityContext) -
         elif act.tool == "open_ui_action" and act.action is not None:
             label = _UI_ACTION_LABELS.get(act.action, act.action.replace("_", " "))
             parts.append(f"Opened {label}")
+        elif act.tool == "prepare_road_report" and act.corridor_id:
+            road_label = act.corridor_label or act.corridor_id
+            cat_label = _FAULT_LABELS.get(act.fault_category or "", "hazard")
+            parts.append(f"Ready to report {road_label} as {cat_label} — please confirm below")
         elif act.tool == "set_route":
             if act.query_kind == "nearest_er":
                 er_bits = ["Routing to the nearest reachable hospital"]

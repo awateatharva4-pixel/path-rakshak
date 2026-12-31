@@ -4,6 +4,7 @@ import type {
   AssistantResponse,
   AssistantUiActionKind,
   BaseMapResponse,
+  FaultCategory,
   GtfsMode,
   HealthResponse,
   PolicyMode,
@@ -11,7 +12,7 @@ import type {
   SimulateResponse,
   TravelMode,
 } from "../types/api";
-import { cleanPoiName, cleanWardZoneName, severityPresetName } from "./plainLabels";
+import { cleanPoiName, cleanWardZoneName, FAULT_LABELS, severityPresetName } from "./plainLabels";
 
 export interface LocalParserContext {
   baseMap: BaseMapResponse | null;
@@ -453,6 +454,47 @@ function buildFaqReply(norm: string, ctx: LocalParserContext): string | null {
   return null;
 }
 
+function parseFaultCategory(norm: string): FaultCategory | null {
+  if (hasAnyKeyword(norm, [/\bwaterlog/, /\bflood/, /\bpaani\b/, /\bpani\b/, /\bbadh\b/, /\bsubmerged\b/, /\bdrowned\b/])) {
+    return "waterlogging";
+  }
+  if (hasAnyKeyword(norm, [/\bbroken\s+bridge\b/, /\bbridge\s+(?:out|broken|collapsed|down)\b/, /\bpul\s+tuta\b/, /\bculvert\b/])) {
+    return "broken_bridge";
+  }
+  if (hasAnyKeyword(norm, [/\bdark\b/, /\bno\s+(?:street)?lights?\b/, /\bandhera\b/, /\blight\s+(?:off|gone|broken)\b/])) {
+    return "dark_street";
+  }
+  if (hasAnyKeyword(norm, [/\bstairs?\b/, /\blift\b/, /\belevator\b/, /\bsidhi\b/, /\bramp\s+blocked\b/])) {
+    return "blocked_stairs";
+  }
+  if (hasAnyKeyword(norm, [/\bblocked\b/, /\btree\b/, /\blandslide\b/, /\baccident\b/, /\bclosed\b/, /\blane\s+cut\b/, /\bbarricade\b/, /\bpothole\b/, /\bband\b/])) {
+    return "lane_cut";
+  }
+  return null;
+}
+
+function resolveCorridor(raw: string, baseMap: BaseMapResponse | null): CandidateMatch | null {
+  if (!baseMap || !baseMap.corridors.length) return null;
+  const cleaned = normalizeLookup(raw)
+    .replace(/\b(?:please|report|mark|flag|log|add|a|an|the|as|is|has|pe|par|on|at|in|road|near|waterlogged|waterlogging|flooded|flooding|flood|blocked|closed|dark|unlit|broken|bridge|stairs|lane|cut|paani|pani|bhar|gaya|hai|karo|kar|do|tree|fallen|accident)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const candidates = baseMap.corridors.map((c) => ({
+    id: c.corridor_id,
+    raw: c.display_name,
+    cleaned: c.display_name,
+  }));
+  // Try full cleaned query first, then raw stripped of "report"
+  const rawStripped = normalizeLookup(raw)
+    .replace(/^(?:please\s+)?(?:report|mark|flag|log)\s+/i, "")
+    .replace(/\s+(?:as\s+)?(?:flooded|waterlogged|blocked|closed|dark|broken|paani.*|report.*|karo.*)$/i, "")
+    .trim();
+  return (
+    (rawStripped.length >= 3 ? scoreNameMatch(rawStripped, candidates) : null) ??
+    (cleaned.length >= 3 ? scoreNameMatch(cleaned, candidates) : null)
+  );
+}
+
 export function runLocalAssistantParser(
   message: string,
   ctx: LocalParserContext,
@@ -490,6 +532,38 @@ export function runLocalAssistantParser(
       fallback_reason: fallbackReason,
       pii_stored_bytes: 0,
     };
+  }
+
+  // 1b. Draft road hazard report (never auto-submits — shows in-chat confirmation card)
+  const wantsReport = hasAnyKeyword(norm, [
+    /\breport\b/,
+    /\bmark\b.*\b(?:flooded|waterlogged|blocked|closed|dark|broken)\b/,
+    /\bflag\b/,
+    /\bpaani\s+bhar\b/,
+    /\bpani\s+bhar\b/,
+    /\bshika?yat\b/,
+    /\bcomplaint\b/,
+  ]);
+  if (wantsReport && !hasAnyKeyword(norm, [/\bopen\s+reports\b/, /\bshow\s+reports\b/, /\bcommunity\s+reports\b/, /\bhazards?\s+page\b/])) {
+    const faultCat = parseFaultCategory(norm) ?? "waterlogging";
+    const corrMatch = resolveCorridor(raw, ctx.baseMap);
+    if (corrMatch) {
+      return {
+        source: "local_fallback",
+        reply: `Ready to report ${corrMatch.display} as ${FAULT_LABELS[faultCat].label} — please confirm below.`,
+        actions: [
+          {
+            tool: "prepare_road_report",
+            corridor_id: corrMatch.id,
+            corridor_label: corrMatch.display,
+            fault_category: faultCat,
+            report_note: raw.slice(0, 80),
+          },
+        ],
+        fallback_reason: fallbackReason,
+        pii_stored_bytes: 0,
+      };
+    }
   }
 
   // 2. Conditions (severity, policy_mode, gtfs_mode, compare_naive_gps)

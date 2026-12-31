@@ -34,7 +34,13 @@ AssistantUiActionKind = Literal[
     "open_settings",
     "toggle_dev_mode",
 ]
-AssistantToolName = Literal["set_route", "set_conditions", "reset_scenario", "open_ui_action"]
+AssistantToolName = Literal[
+    "set_route",
+    "set_conditions",
+    "reset_scenario",
+    "open_ui_action",
+    "prepare_road_report",
+]
 
 
 # ---------------------------------------------------------------------------
@@ -533,6 +539,10 @@ class AssistantAction(BaseModel):
     gtfs_mode: Optional[GtfsMode] = None
     show_naive_overlay: Optional[bool] = None
     action: Optional[AssistantUiActionKind] = None
+    corridor_id: Optional[str] = Field(default=None, max_length=128)
+    corridor_label: Optional[str] = Field(default=None, max_length=160)
+    fault_category: Optional[FaultCategory] = None
+    report_note: Optional[str] = Field(default=None, max_length=80)
 
 
 class AssistantRequest(BaseModel):

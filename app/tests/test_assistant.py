@@ -240,7 +240,10 @@ class TestAssistantAPI(unittest.TestCase):
         self.assertNotIn("top_k", sent["generation_config"])
 
         tool_names = [t["name"] for t in sent["tools"]]
-        self.assertEqual(tool_names, ["set_route", "set_conditions", "reset_scenario", "open_ui_action"])
+        self.assertEqual(
+            tool_names,
+            ["set_route", "set_conditions", "reset_scenario", "open_ui_action", "prepare_road_report"],
+        )
         self.assertNotIn("report_fault", tool_names)
         self.assertNotIn("reset_faults", tool_names)
         self.assertNotIn("answer_question", tool_names)
@@ -527,6 +530,46 @@ class TestAssistantAPI(unittest.TestCase):
         self.assertEqual(seen_models, ["gemini-3.5-flash-lite"] * 3)
         self.assertEqual(len(body["actions"]), 1)
         self.assertEqual(body["actions"][0]["severity_pct"], 44.8)
+
+    def test_prepare_road_report_draft_resolves_real_corridor_and_never_mutates(self) -> None:
+        ctx = self._get_bengaluru_ctx()
+        before_version = app.state.quorum.get_fault_version("bengaluru")
+        sample = next(c for c in ctx.corridors_by_idx if c.get("display_name") and c.get("ui_mode") == "road")
+        road_name = str(sample["display_name"])
+
+        action = _validate_action(
+            "prepare_road_report",
+            {
+                "road_query": road_name,
+                "fault_category": "waterlogging",
+                "note": "Knee-deep water near bus stop",
+            },
+            ctx,
+        )
+        self.assertIsNotNone(action)
+        assert action is not None
+        self.assertEqual(action.tool, "prepare_road_report")
+        self.assertEqual(action.fault_category, "waterlogging")
+        self.assertTrue(action.corridor_id in ctx.corridor_id_to_idx)
+        self.assertEqual(action.report_note, "Knee-deep water near bus stop")
+
+        # PII in note is dropped silently; PII in road_query rejects the action
+        clean_action = _validate_action(
+            "prepare_road_report",
+            {"road_query": road_name, "fault_category": "lane_cut", "note": "call 9876543210"},
+            ctx,
+        )
+        assert clean_action is not None
+        self.assertIsNone(clean_action.report_note)
+        self.assertIsNone(
+            _validate_action(
+                "prepare_road_report",
+                {"road_query": "alice@example.com", "fault_category": "waterlogging"},
+                ctx,
+            )
+        )
+        # Never mutates QuorumGuard
+        self.assertEqual(app.state.quorum.get_fault_version("bengaluru"), before_version)
 
     def test_nearest_er_reply_clean_and_strips_ward_suffix_and_stale_dest(self) -> None:
         fake_resp = {

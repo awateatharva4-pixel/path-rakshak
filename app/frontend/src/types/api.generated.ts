@@ -484,7 +484,8 @@ export type AssistantToolName =
   | "set_route"
   | "set_conditions"
   | "reset_scenario"
-  | "open_ui_action";
+  | "open_ui_action"
+  | "prepare_road_report";
 
 export interface AssistantUiContext {
   query_kind?: QueryKind | null;
@@ -511,6 +512,10 @@ export interface AssistantAction {
   gtfs_mode?: GtfsMode | null;
   show_naive_overlay?: boolean | null;
   action?: AssistantUiActionKind | null;
+  corridor_id?: string | null;
+  corridor_label?: string | null;
+  fault_category?: FaultCategory | null;
+  report_note?: string | null;
 }
 
 export interface AssistantRequest {
