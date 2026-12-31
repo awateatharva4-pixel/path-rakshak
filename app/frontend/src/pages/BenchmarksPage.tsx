@@ -338,7 +338,7 @@ export const BenchmarksPage: React.FC = () => {
               Path Rakshak vs Normal GPS
             </h2>
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <div style={{ display: "inline-flex", gap: 4 }} role="group" aria-label="Compare flood scenario">
+              <div style={{ display: "inline-flex", gap: 4 }} role="group" aria-label="Compare flood scenario" data-tour="bench-compare-toggle">
                 {([
                   { val: 0, label: "0% Normal" },
                   { val: 44.8, label: "45% Flood" },

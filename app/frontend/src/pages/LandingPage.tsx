@@ -715,7 +715,7 @@ export const LandingPage: React.FC = () => {
             }}
           >
             {/* 4-Mode Travel Selector */}
-            <div role="group" aria-label="Travel mode" className="lp-mode-grid">
+            <div role="group" aria-label="Travel mode" data-tour="travel-modes" className="lp-mode-grid">
               {TRAVEL_MODES.map((m) => {
                 const active = travelMode === m.id;
                 const ink = active ? m.activeInk : "#181b1e";

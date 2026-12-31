@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useLocation, useNavigate } from "react-router-dom";
 import { useApp } from "../../state/AppContext";
 
-const STORAGE_KEY = "pr_tutorial_done_v1";
+const STORAGE_KEY = "pr_tutorial_done_v2";
 export const REPLAY_TUTORIAL_EVENT = "pr-replay-tutorial";
 
 export function dispatchReplayTutorial(): void {
@@ -18,6 +18,7 @@ interface SpotRect {
 }
 
 type StepId =
+  | "travel_mode"
   | "open_map"
   | "mobile_sheet"
   | "my_trip"
@@ -36,6 +37,7 @@ type StepId =
   | "safety_toggle"
   | "dev_mode"
   | "nav_proof"
+  | "proof_toggle"
   | "finish";
 
 interface TourStep {
@@ -47,9 +49,15 @@ interface TourStep {
 
 const TOUR_STEPS: TourStep[] = [
   {
+    id: "travel_mode",
+    label: "Travel Mode",
+    hint: "Tap Walk, Motorbike, Scooty, or Car.",
+    skipLabel: "Next",
+  },
+  {
     id: "open_map",
-    label: "Start",
-    hint: "Tap to open your safe Bengaluru map.",
+    label: "Open Map",
+    hint: "Tap to open your safe Bengaluru map (starts at 0% Normal).",
   },
   {
     id: "mobile_sheet",
@@ -144,6 +152,12 @@ const TOUR_STEPS: TourStep[] = [
     id: "nav_proof",
     label: "Proof & Speed",
     hint: "Tap Proof for live memory, solve speed & Verified v5 Sweep.",
+  },
+  {
+    id: "proof_toggle",
+    label: "Compare Flood",
+    hint: "Flip 0% Normal | 45% Flood to compare Path Rakshak vs Normal GPS.",
+    skipLabel: "Finish",
   },
   {
     id: "finish",
@@ -442,8 +456,7 @@ export const GuidedTutorial: React.FC = () => {
     }
 
     if (step.id === "nav_proof" && location.pathname === "/benchmarks") {
-      markDone();
-      advanceTo("finish");
+      advanceTo("proof_toggle");
     }
   }, [
     active,
@@ -469,7 +482,9 @@ export const GuidedTutorial: React.FC = () => {
       const target = e.target instanceof Element ? e.target : null;
       if (!target) return;
 
-      if (step.id === "my_trip" && target.closest('[data-tour="where-my-trip"]')) {
+      if (step.id === "travel_mode" && target.closest('[data-tour="travel-modes"] button')) {
+        window.setTimeout(() => advanceTo("open_map"), 200);
+      } else if (step.id === "my_trip" && target.closest('[data-tour="where-my-trip"]')) {
         window.setTimeout(() => advanceTo("ai_open"), 180);
       } else if (step.id === "ai_tts" && target.closest('[data-tour="ai-tts-toggle"]')) {
         window.setTimeout(() => advanceTo("ai_composer"), 180);
@@ -480,6 +495,11 @@ export const GuidedTutorial: React.FC = () => {
           closeFaultModal();
           advanceTo("nav_repairs");
         }, 420);
+      } else if (step.id === "proof_toggle" && target.closest('[data-tour="bench-compare-toggle"] button')) {
+        window.setTimeout(() => {
+          markDone();
+          advanceTo("finish");
+        }, 900);
       }
     };
 
@@ -500,6 +520,9 @@ export const GuidedTutorial: React.FC = () => {
       let rectOverride: SpotRect | null = null;
 
       switch (step.id) {
+        case "travel_mode":
+          target = queryVisible('[data-tour="travel-modes"]');
+          break;
         case "open_map":
           target = queryVisible('[data-tour="open-map-cta"]');
           break;
@@ -574,6 +597,9 @@ export const GuidedTutorial: React.FC = () => {
           target =
             queryVisible('[data-tour="nav-benchmarks"]') ??
             queryVisible('[data-tour="mobile-more-btn"]');
+          break;
+        case "proof_toggle":
+          target = queryVisible('[data-tour="bench-compare-toggle"]');
           break;
         default:
           target = null;
