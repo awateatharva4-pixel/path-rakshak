@@ -537,18 +537,20 @@ export const FaultGuardPage: React.FC = () => {
                       <div>
                         <div style={{ fontWeight: 700, fontSize: 14 }}>
                           {lbl.title}
-                          <span
-                            className="mono"
-                            style={{
-                              marginLeft: 8,
-                              fontSize: 11.5,
-                              fontWeight: 500,
-                              color: "var(--text-secondary)",
-                            }}
-                            title={pf.corridor_id}
-                          >
-                            {shortCorridorId(pf.corridor_id)}
-                          </span>
+                          {engineerView && (
+                            <span
+                              className="mono"
+                              style={{
+                                marginLeft: 8,
+                                fontSize: 11.5,
+                                fontWeight: 500,
+                                color: "var(--text-secondary)",
+                              }}
+                              title={pf.corridor_id}
+                            >
+                              {shortCorridorId(pf.corridor_id)}
+                            </span>
+                          )}
                           <span className="badge-simulated" style={{ marginLeft: 8, fontSize: 10 }}>
                             SIMULATED Preview · Tab Only
                           </span>
@@ -622,18 +624,20 @@ export const FaultGuardPage: React.FC = () => {
                     >
                       <div>
                         <span>{lbl.title}</span>
-                        <span
-                          className="mono"
-                          style={{
-                            marginLeft: 8,
-                            fontSize: 11.5,
-                            fontWeight: 500,
-                            color: "var(--text-secondary)",
-                          }}
-                          title={f.corridor_id}
-                        >
-                          {shortCorridorId(f.corridor_id)}
-                        </span>
+                        {engineerView && (
+                          <span
+                            className="mono"
+                            style={{
+                              marginLeft: 8,
+                              fontSize: 11.5,
+                              fontWeight: 500,
+                              color: "var(--text-secondary)",
+                            }}
+                            title={f.corridor_id}
+                          >
+                            {shortCorridorId(f.corridor_id)}
+                          </span>
+                        )}
                         {lbl.subtitle && (
                           <div style={{ fontSize: 12, fontWeight: 500, color: "var(--text-secondary)", marginTop: 1 }}>
                             {lbl.subtitle}
