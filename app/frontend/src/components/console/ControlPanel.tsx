@@ -112,6 +112,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
     loadingSim,
     simError,
     runSimulation,
+    clearFocusedCorridor,
   } = useApp();
 
   const navigate = useNavigate();
@@ -173,6 +174,7 @@ export const ControlPanel: React.FC<{ onOpenSteps: () => void }> = ({ onOpenStep
     setPreviewRepairId(null);
     setPolicePing(false);
     dismissFirstHint();
+    clearFocusedCorridor();
   };
 
   // Barrier callouts for No Stairs / Safe at Night

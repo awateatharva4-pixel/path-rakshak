@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { MapPin } from "lucide-react";
 import { ApiHttpError, apiClient } from "../api/client";
 import { RoadSearchPicker } from "../components/faults/RoadSearchPicker";
 import { useApp } from "../state/AppContext";
 import { FAULT_LABELS, quorumPlainLabel } from "../utils/plainLabels";
 
 function shortCorridorId(id: string): string {
-  return id.length > 24 ? `${id.slice(0, 22)}…` : id;
+  return id.length > 20 ? `…${id.slice(-16)}` : id;
 }
 
 export const FaultGuardPage: React.FC = () => {
@@ -22,7 +24,10 @@ export const FaultGuardPage: React.FC = () => {
     refreshMetadata,
     runSimulation,
     engineerView,
+    clearFocusedCorridor,
   } = useApp();
+
+  const navigate = useNavigate();
 
   const [selectedCorridorId, setSelectedCorridorId] = useState<string>("");
   const [spamLog, setSpamLog] = useState<string>("");
@@ -80,6 +85,18 @@ export const FaultGuardPage: React.FC = () => {
     () => allCorridors.find((c) => c.corridor_id === targetCorridorId) ?? null,
     [allCorridors, targetCorridorId]
   );
+
+  const dupNameSet = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const f of baseMap?.active_faults ?? []) {
+      counts.set(f.display_name, (counts.get(f.display_name) ?? 0) + 1);
+    }
+    const dups = new Set<string>();
+    for (const [name, count] of counts) {
+      if (count > 1) dups.add(name);
+    }
+    return dups;
+  }, [baseMap?.active_faults]);
 
   const handleSpamTest = async () => {
     if (!targetCorridorId) return;
@@ -211,6 +228,7 @@ export const FaultGuardPage: React.FC = () => {
       }
       refocusResetRef.current = true;
       setConfirmReset(false);
+      clearFocusedCorridor();
       const mockSuffixEng = res.isMock ? " (Offline Mock)" : "";
       const mockSuffixHuman = res.isMock ? " (Practice Mode)" : "";
       setSpamLog(
@@ -383,13 +401,43 @@ export const FaultGuardPage: React.FC = () => {
                         flexWrap: "wrap",
                       }}
                     >
-                      <span>{f.display_name}</span>
-                      <span className="pill">
-                        {quorumPlainLabel(f.status)} ·{" "}
-                        {f.unique_ephemeral_sessions >= threshold
-                          ? `${f.unique_ephemeral_sessions} confirmed (min ${threshold})`
-                          : `${f.unique_ephemeral_sessions} of ${threshold}`}
-                      </span>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <span>{f.display_name}</span>
+                        <span
+                          className="mono"
+                          style={{
+                            fontSize: 11.5,
+                            fontWeight: 500,
+                            color: "var(--text-secondary)",
+                          }}
+                          title={f.corridor_id}
+                        >
+                          {shortCorridorId(f.corridor_id)}
+                        </span>
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <span className="pill">
+                          {quorumPlainLabel(f.status)} ·{" "}
+                          {f.unique_ephemeral_sessions >= threshold
+                            ? `${f.unique_ephemeral_sessions} confirmed (min ${threshold})`
+                            : `${f.unique_ephemeral_sessions} of ${threshold}`}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-location-compact"
+                          onClick={() =>
+                            navigate(`/console?focus=${encodeURIComponent(f.corridor_id)}`)
+                          }
+                          aria-label={
+                            dupNameSet.has(f.display_name)
+                              ? `Show location of ${f.display_name} (${f.corridor_id}) on map`
+                              : `Show location of ${f.display_name} on map`
+                          }
+                        >
+                          <MapPin size={14} aria-hidden="true" />
+                          <span>Location</span>
+                        </button>
+                      </div>
                     </div>
 
                     <div

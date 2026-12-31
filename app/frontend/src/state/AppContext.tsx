@@ -138,6 +138,9 @@ interface AppContextValue {
   simError: string | null;
   selectedEdge: GeoJsonCorridorProps | null;
   setSelectedEdge: (edge: GeoJsonCorridorProps | null) => void;
+  focusedCorridor: { corridorId: string; requestId: number } | null;
+  requestFocusCorridor: (corridorId: string) => void;
+  clearFocusedCorridor: () => void;
   activeFallbackOptionId: string | null;
   setActiveFallbackOptionId: (id: string | null) => void;
   selectedStepIdx: number | null;
@@ -201,6 +204,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [simError, setSimError] = useState<string | null>(null);
 
   const [selectedEdge, setSelectedEdge] = useState<GeoJsonCorridorProps | null>(null);
+  const [focusedCorridor, setFocusedCorridor] = useState<{
+    corridorId: string;
+    requestId: number;
+  } | null>(null);
   const [activeFallbackOptionId, setActiveFallbackOptionId] = useState<string | null>(null);
   const [selectedStepIdx, setSelectedStepIdx] = useState<number | null>(null);
   const [selectedStepCoords, setSelectedStepCoords] = useState<number[][] | null>(null);
@@ -254,6 +261,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const policePingRef = useRef<boolean>(policePing);
   const severityDebounceRef = useRef<number | null>(null);
   const mapIsMockRef = useRef<boolean>(false);
+  const focusSeqRef = useRef<number>(0);
+  const selectedEdgeRef = useRef<GeoJsonCorridorProps | null>(selectedEdge);
+  const lastSyncedFaultVerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    selectedEdgeRef.current = selectedEdge;
+  }, [selectedEdge]);
 
   useEffect(() => {
     cityIdRef.current = cityId;
@@ -301,6 +315,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     cityIdRef.current = id;
     setCityIdState(id);
     setSelectedEdge(null);
+    setFocusedCorridor(null);
+    lastSyncedFaultVerRef.current = null;
     setActiveFallbackOptionId(null);
     setSelectedStepIdx(null);
     setSelectedStepCoords(null);
@@ -346,8 +362,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     []
   );
 
+  const requestFocusCorridor = useCallback((corridorId: string) => {
+    const trimmed = corridorId.trim();
+    if (!trimmed) return;
+    focusSeqRef.current += 1;
+    setFocusedCorridor({ corridorId: trimmed, requestId: focusSeqRef.current });
+  }, []);
+
+  const clearFocusedCorridor = useCallback(() => {
+    setFocusedCorridor(null);
+  }, []);
+
   const closeFaultModal = useCallback(() => {
     setFaultModalOpen(false);
+    if (selectedEdgeRef.current === null) {
+      setFocusedCorridor(null);
+    }
   }, []);
 
   const refreshAll = useCallback(async () => {
@@ -537,6 +567,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     void runSimulation();
   }, [isLandingRoute, healthResolved, forceMock, baseMap?.city_id, cityId, runSimulation]);
 
+  useEffect(() => {
+    if (isLandingRoute) return;
+    if (!simulation || !baseMap) return;
+    if (simulation.city_id !== baseMap.city_id) return;
+    const simVer = simulation.fault_version;
+    const baseVer = baseMap.fault_summary.fault_version;
+    if (simVer <= baseVer) {
+      if (simVer === baseVer) lastSyncedFaultVerRef.current = null;
+      return;
+    }
+    if (lastSyncedFaultVerRef.current !== simVer) {
+      lastSyncedFaultVerRef.current = simVer;
+      void refreshMetadata();
+    }
+  }, [isLandingRoute, simulation, baseMap, refreshMetadata]);
+
   const contextValue = useMemo<AppContextValue>(
     () => ({
       cityId,
@@ -582,6 +628,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       simError,
       selectedEdge,
       setSelectedEdge,
+      focusedCorridor,
+      requestFocusCorridor,
+      clearFocusedCorridor,
       activeFallbackOptionId,
       setActiveFallbackOptionId,
       selectedStepIdx,
@@ -640,6 +689,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       loadingSim,
       simError,
       selectedEdge,
+      focusedCorridor,
+      requestFocusCorridor,
+      clearFocusedCorridor,
       activeFallbackOptionId,
       selectedStepIdx,
       selectedStepCoords,

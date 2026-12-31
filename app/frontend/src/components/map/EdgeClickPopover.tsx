@@ -4,20 +4,31 @@ import { useApp } from "../../state/AppContext";
 import { getCorridorState } from "../../api/client";
 import {
   cleanPoiName,
+  FAULT_LABELS,
   formatBusLinkLabel,
   formatCrowdingLabel,
   quorumPlainLabel,
   sourcePlainInfo,
   uiModePlain,
 } from "../../utils/plainLabels";
+import type { RouteAlertRelation } from "../../utils/routeAlerts";
 
-export const EdgeClickPopover: React.FC = () => {
+const RELATION_LABELS: Record<RouteAlertRelation, string> = {
+  on_route: "On your route",
+  near_route: "Near your route",
+  blocked_bypassed: "Closed — bypassed",
+};
+
+export const EdgeClickPopover: React.FC<{ alertRelation?: RouteAlertRelation | null }> = ({
+  alertRelation = null,
+}) => {
   const {
     selectedEdge,
     setSelectedEdge,
     selectedStepFlooded,
     stepsDrawerOpen,
     clearSelectedStep,
+    clearFocusedCorridor,
     simulation,
     simError,
     baseMap,
@@ -33,11 +44,12 @@ export const EdgeClickPopover: React.FC = () => {
         e.preventDefault();
         setSelectedEdge(null);
         clearSelectedStep();
+        clearFocusedCorridor();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [selectedEdge, setSelectedEdge, clearSelectedStep]);
+  }, [selectedEdge, setSelectedEdge, clearSelectedStep, clearFocusedCorridor]);
 
   if (!selectedEdge) return null;
 
@@ -60,7 +72,11 @@ export const EdgeClickPopover: React.FC = () => {
         ? `Closed (${quorumThreshold}+ reports)`
         : state.status === "disrupted"
           ? "Closed (Flood / Hazard)"
-          : "Open"
+          : faultCard?.status === "CAUTION"
+            ? "Warning (reported)"
+            : faultCard?.status === "UNVERIFIED_LOGGED"
+              ? "Noted (1 person)"
+              : "Open"
     : faultCard?.status === "EDGE_BLOCK"
       ? `Closed (${quorumThreshold}+ reports)`
       : faultCard?.status === "CAUTION"
@@ -70,13 +86,30 @@ export const EdgeClickPopover: React.FC = () => {
           : simError
             ? "Unavailable"
             : "Loading…";
+  const isCautionBadge =
+    (!hasSim || state.status === "active") && faultCard?.status === "CAUTION";
   const statusBadgeCls = hasSim
     ? state.status === "disrupted" || state.status === "quorum_blocked"
       ? "badge-danger"
-      : "badge-verified"
+      : state.status === "repaired"
+        ? "badge-verified"
+        : faultCard?.status === "CAUTION"
+          ? "badge-simulated"
+          : faultCard?.status === "UNVERIFIED_LOGGED"
+            ? "badge-proxy"
+            : "badge-verified"
     : faultCard?.status === "EDGE_BLOCK"
       ? "badge-danger"
-      : "badge-proxy";
+      : faultCard?.status === "CAUTION"
+        ? "badge-simulated"
+        : "badge-proxy";
+  const statusBadgeStyle = isCautionBadge
+    ? {
+        background: "var(--accent-amber-soft)",
+        color: "var(--accent-amber)",
+        border: "1px solid rgba(122, 82, 0, 0.25)",
+      }
+    : undefined;
 
   const displayName = formatBusLinkLabel(cleanPoiName(selectedEdge.name));
 
@@ -111,6 +144,7 @@ export const EdgeClickPopover: React.FC = () => {
           onClick={() => {
             setSelectedEdge(null);
             clearSelectedStep();
+            clearFocusedCorridor();
           }}
           aria-label="Close road details"
         >
@@ -139,7 +173,7 @@ export const EdgeClickPopover: React.FC = () => {
       <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 12, fontSize: 13 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
           <span>Status</span>
-          <span className={statusBadgeCls}>
+          <span className={statusBadgeCls} style={statusBadgeStyle}>
             {statusBadgeText}
             {engineerView && hasSim ? ` (${state.status})` : ""}
           </span>
@@ -184,7 +218,11 @@ export const EdgeClickPopover: React.FC = () => {
                 <>Open (0 of {quorumThreshold} warnings)</>
               ) : (
                 <>
-                  {quorumLabel} ({quorumCount} of {quorumThreshold})
+                  {quorumLabel} (
+                  {quorumCount >= quorumThreshold
+                    ? `${quorumCount} confirmed`
+                    : `${quorumCount} of ${quorumThreshold}`}
+                  )
                   {engineerView ? ` (${quorumStatus})` : ""}
                 </>
               )
@@ -195,6 +233,54 @@ export const EdgeClickPopover: React.FC = () => {
             )}
           </strong>
         </div>
+
+        {alertRelation && (
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+            <span>Trip impact</span>
+            <span className="pill" style={{ fontWeight: 600 }}>
+              {RELATION_LABELS[alertRelation]}
+            </span>
+          </div>
+        )}
+
+        {faultCard && (
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+            <span>Issue</span>
+            <strong style={{ textAlign: "right" }}>
+              {FAULT_LABELS[faultCard.category]?.label ?? faultCard.category}
+              {engineerView ? ` (${faultCard.category})` : ""}
+            </strong>
+          </div>
+        )}
+
+        {faultCard && faultCard.notes && faultCard.notes.length > 0 && (
+          <div
+            style={{
+              padding: "8px 10px",
+              borderRadius: 10,
+              background: "var(--bg-muted)",
+              border: "1px solid var(--border-subtle)",
+            }}
+          >
+            <div style={{ fontSize: 11.5, fontWeight: 700, color: "var(--text-secondary)", marginBottom: 4 }}>
+              Community notes
+            </div>
+            <ul
+              style={{
+                margin: 0,
+                paddingLeft: 16,
+                fontSize: 12,
+                color: "var(--text-secondary)",
+                lineHeight: 1.4,
+                overflowWrap: "anywhere",
+              }}
+            >
+              {faultCard.notes.map((n, idx) => (
+                <li key={`${faultCard.corridor_id}-note-${idx}`}>{n}</li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
 
       <button

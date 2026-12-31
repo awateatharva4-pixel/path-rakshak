@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import React, { useEffect, useRef, useState } from "react";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { X } from "lucide-react";
 import { ControlPanel } from "../components/console/ControlPanel";
 import { MapCanvas } from "../components/map/MapCanvas";
@@ -35,7 +35,9 @@ function normalizeLookup(value: string): string {
 
 export const RecoveryConsolePage: React.FC = () => {
   const [unmatchedNotice, setUnmatchedNotice] = useState<string | null>(null);
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
+  const lastConsumedFocusKeyRef = useRef<string | null>(null);
   const {
     cityId,
     setCityId,
@@ -47,6 +49,7 @@ export const RecoveryConsolePage: React.FC = () => {
     setOriginWard,
     setDestinationId,
     setPreviewRepairId,
+    requestFocusCorridor,
     stepsDrawerOpen,
     setStepsDrawerOpen,
   } = useApp();
@@ -60,6 +63,7 @@ export const RecoveryConsolePage: React.FC = () => {
     const repairParam = searchParams.get("repair");
     const fromParam = searchParams.get("from");
     const toParam = searchParams.get("to");
+    const focusParam = searchParams.get("focus");
 
     if (
       !cityParam &&
@@ -69,7 +73,8 @@ export const RecoveryConsolePage: React.FC = () => {
       !sosParam &&
       !repairParam &&
       !fromParam &&
-      !toParam
+      !toParam &&
+      focusParam === null
     ) {
       return;
     }
@@ -248,6 +253,24 @@ export const RecoveryConsolePage: React.FC = () => {
       void fromMatched;
     }
 
+    if (focusParam !== null && mapReadyForCity && baseMap) {
+      const trimmedFocus = focusParam.trim();
+      const focusKey = `${cityId}:${trimmedFocus}:${location.key}`;
+      if (trimmedFocus && lastConsumedFocusKeyRef.current !== focusKey) {
+        lastConsumedFocusKeyRef.current = focusKey;
+        const known =
+          baseMap.corridors.some((c) => c.corridor_id === trimmedFocus) ||
+          baseMap.active_faults.some((f) => f.corridor_id === trimmedFocus);
+        if (known) {
+          requestFocusCorridor(trimmedFocus);
+        } else {
+          notices.push(`Road '${trimmedFocus}' not found`);
+        }
+      }
+      next.delete("focus");
+      changedParams = true;
+    }
+
     if (notices.length > 0) {
       setUnmatchedNotice(notices.join(" · "));
     }
@@ -259,6 +282,8 @@ export const RecoveryConsolePage: React.FC = () => {
     baseMap,
     cities,
     cityId,
+    location.key,
+    requestFocusCorridor,
     searchParams,
     setCityId,
     setDestinationId,
