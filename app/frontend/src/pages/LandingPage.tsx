@@ -1,8 +1,7 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowRight, ArrowUpDown, Phone, Shield, X } from "lucide-react";
+import { ArrowRight, Phone, Shield } from "lucide-react";
 import { useApp } from "../state/AppContext";
-import { cleanPoiName, cleanWardZoneName } from "../utils/plainLabels";
 
 type TravelModeId = "walk" | "bike" | "scooty" | "car";
 
@@ -50,45 +49,6 @@ const TRAVEL_MODES: Array<{
   },
 ];
 
-interface SuggestionItem {
-  id: string;
-  label: string;
-}
-
-const FALLBACK_WARDS: SuggestionItem[] = [
-  { id: "W1", label: "Sagayapuram" },
-  { id: "W2", label: "Subbayanapalya" },
-  { id: "W3", label: "Kempegowda Layout" },
-  { id: "W4", label: "Gayathri Nagara" },
-  { id: "W5", label: "Ramaswamy Palya" },
-  { id: "W6", label: "Swatantra Palya" },
-  { id: "W7", label: "Shivajinagar" },
-  { id: "W8", label: "Dr Rajkumar" },
-  { id: "W9", label: "Jogpalya" },
-  { id: "W10", label: "Anubhava Nagara" },
-  { id: "W11", label: "Cheluvadi Palya" },
-  { id: "W12", label: "Bapuji Nagara" },
-  { id: "W13", label: "Ambedkarnagar" },
-  { id: "W14", label: "Venkat Reddy Nagara" },
-  { id: "W15", label: "Thyagarajnagar" },
-  { id: "W16", label: "Jakkasandra" },
-  { id: "W17", label: "Ittamadu" },
-  { id: "W18", label: "Jayanagar" },
-  { id: "W19", label: "BTM Layout" },
-  { id: "W20", label: "Sarakki" },
-];
-
-const FALLBACK_HOSPITALS: SuggestionItem[] = [
-  { id: "H1_Victoria_Hospital", label: "Victoria Hospital" },
-  { id: "H2_St_John_s_Medical_Coll", label: "St. John's Medical College Hospital" },
-  { id: "H3_Sanjay_Gandhi_Accident", label: "Sanjay Gandhi Accident and Trauma Hospital" },
-  { id: "H4_Sri_Jayadeva_Institute", label: "Sri Jayadeva Institute of Cardiology" },
-  { id: "H5_Hosmat_Hospital", label: "Hosmat Hospital" },
-  { id: "H6_Manipal_Hospital_Yeshw", label: "Manipal Hospital Yeshwantpur" },
-  { id: "H10_Sagar_Hospitals", label: "Sagar Hospitals" },
-  { id: "H14_St_Marthas_Hospital", label: "St. Martha's Hospital" },
-];
-
 function readInitialTravelMode(): TravelModeId {
   try {
     const saved = window.sessionStorage.getItem("pr_travel_mode") as TravelModeId | null;
@@ -105,16 +65,6 @@ function saveTravelMode(mode: TravelModeId): void {
   } catch {
     // Ignore storage errors
   }
-}
-
-function normalizeMatch(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/\u2019/g, "'")
-    .replace(/&/g, "and")
-    .replace(/[.,/()'-]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
 }
 
 const ModeGlyph: React.FC<{ mode: TravelModeId; color: string }> = ({ mode, color }) => {
@@ -435,101 +385,32 @@ const EntryPreviewMap: React.FC<{
 
 export const LandingPage: React.FC = () => {
   const navigate = useNavigate();
-  const { baseMap, setCityId } = useApp();
+  const { setCityId, setTravelMode: setAppTravelMode } = useApp();
 
-  const [origin, setOrigin] = useState<string>("Cheluvadi Palya");
-  const [originId, setOriginId] = useState<string | null>("W11");
-  const [destination, setDestination] = useState<string>("Victoria Hospital");
-  const [destinationId, setDestinationId] = useState<string | null>("H1_Victoria_Hospital");
   const [travelMode, setTravelMode] = useState<TravelModeId>(readInitialTravelMode);
 
   useEffect(() => {
     document.title = "Path Rakshak — Safe Bengaluru Routes";
   }, []);
 
-  const wardSuggestions = useMemo<SuggestionItem[]>(() => {
-    if (baseMap && baseMap.city_id === "bengaluru" && baseMap.wards.length > 0) {
-      return baseMap.wards.map((w) => ({
-        id: w.ward_id,
-        label: cleanWardZoneName(w.ward_name),
-      }));
-    }
-    return FALLBACK_WARDS;
-  }, [baseMap]);
-
-  const destinationSuggestions = useMemo<SuggestionItem[]>(() => {
-    if (baseMap && baseMap.city_id === "bengaluru" && baseMap.pois.length > 0) {
-      const seen = new Set<string>();
-      const out: SuggestionItem[] = [];
-      for (const p of baseMap.pois) {
-        const label = cleanPoiName(p.poi_name);
-        if (label && !seen.has(label.toLowerCase())) {
-          seen.add(label.toLowerCase());
-          out.push({ id: p.poi_id, label });
-        }
-      }
-      for (const w of baseMap.wards) {
-        const label = cleanWardZoneName(w.ward_name);
-        if (label && !seen.has(label.toLowerCase())) {
-          seen.add(label.toLowerCase());
-          out.push({ id: w.ward_id, label });
-        }
-      }
-      return out;
-    }
-    return [...FALLBACK_HOSPITALS, ...FALLBACK_WARDS];
-  }, [baseMap]);
-
   const activeModeCfg =
     TRAVEL_MODES.find((m) => m.id === travelMode) ?? TRAVEL_MODES[0];
 
   const handleSelectMode = (mode: TravelModeId) => {
     setTravelMode(mode);
+    setAppTravelMode(mode);
     saveTravelMode(mode);
-  };
-
-  const handleSwap = () => {
-    setOrigin(destination);
-    setDestination(origin);
-    setOriginId(destinationId);
-    setDestinationId(originId);
-  };
-
-  const resolveOriginParam = (raw: string): string => {
-    if (originId) return originId;
-    const norm = normalizeMatch(raw);
-    const match = wardSuggestions.find(
-      (w) => w.id.toLowerCase() === raw.toLowerCase() || normalizeMatch(w.label) === norm
-    );
-    return match ? match.id : raw;
-  };
-
-  const resolveDestinationParam = (raw: string): string => {
-    if (destinationId) return destinationId;
-    const norm = normalizeMatch(raw);
-    const match = destinationSuggestions.find(
-      (d) => d.id.toLowerCase() === raw.toLowerCase() || normalizeMatch(d.label) === norm
-    );
-    return match ? match.id : raw;
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setCityId("bengaluru");
+    setAppTravelMode(travelMode);
     saveTravelMode(travelMode);
 
     const params = new URLSearchParams();
     params.set("city", "bengaluru");
     params.set("travel", travelMode);
-
-    const trimmedOrigin = origin.trim();
-    const trimmedDest = destination.trim();
-    if (trimmedOrigin) {
-      params.set("from", resolveOriginParam(trimmedOrigin));
-    }
-    if (trimmedDest) {
-      params.set("to", resolveDestinationParam(trimmedDest));
-    }
 
     navigate(`/console?${params.toString()}`);
   };
@@ -820,7 +701,7 @@ export const LandingPage: React.FC = () => {
           </div>
 
           <div className="lp-card-pad" style={{ padding: "0 24px 12px" }}>
-            <EntryPreviewMap origin={origin} destination={destination} />
+            <EntryPreviewMap origin="Cheluvadi Palya" destination="Victoria Hospital" />
           </div>
 
           <form
@@ -833,169 +714,6 @@ export const LandingPage: React.FC = () => {
               gap: 10,
             }}
           >
-            {/* Clean Input Well with Datalist Suggestions, Clear, and Non-Overlapping Swap */}
-            <div
-              style={{
-                background: "#f1ede4",
-                border: "1px solid #dfd8cb",
-                borderRadius: 16,
-                padding: 10,
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-              }}
-            >
-              <div
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 6,
-                }}
-              >
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 8,
-                    background: "#ffffff",
-                    border: "1px solid #dfd8cb",
-                    borderRadius: 12,
-                    padding: "4px 8px 4px 12px",
-                    minHeight: 44,
-                  }}
-                >
-                  <span
-                    aria-hidden="true"
-                    style={{
-                      width: 10,
-                      height: 10,
-                      borderRadius: 999,
-                      border: "2.5px solid #0f5f42",
-                      background: "#fffcec",
-                      flexShrink: 0,
-                    }}
-                  />
-                  <input
-                    type="text"
-                    list="blr-origin-suggestions"
-                    value={origin}
-                    onChange={(e) => {
-                      setOrigin(e.target.value);
-                      setOriginId(null);
-                    }}
-                    maxLength={80}
-                    placeholder="Starting Bengaluru ward"
-                    aria-label="Starting Bengaluru ward"
-                    style={{
-                      width: "100%",
-                      border: "none",
-                      outline: "none",
-                      background: "transparent",
-                      fontSize: 13.5,
-                      fontWeight: 500,
-                      color: "#181b1e",
-                      minWidth: 0,
-                    }}
-                  />
-                  {origin && (
-                    <button
-                      type="button"
-                      className="lp-icon-btn"
-                      onClick={() => {
-                        setOrigin("");
-                        setOriginId(null);
-                      }}
-                      aria-label="Clear starting ward"
-                    >
-                      <X size={14} aria-hidden="true" />
-                    </button>
-                  )}
-                </div>
-
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 8,
-                    background: "#ffffff",
-                    border: "1px solid #dfd8cb",
-                    borderRadius: 12,
-                    padding: "4px 8px 4px 12px",
-                    minHeight: 44,
-                  }}
-                >
-                  <span
-                    aria-hidden="true"
-                    style={{
-                      width: 10,
-                      height: 10,
-                      borderRadius: 999,
-                      background: "#181b1e",
-                      flexShrink: 0,
-                    }}
-                  />
-                  <input
-                    type="text"
-                    list="blr-dest-suggestions"
-                    value={destination}
-                    onChange={(e) => {
-                      setDestination(e.target.value);
-                      setDestinationId(null);
-                    }}
-                    maxLength={80}
-                    placeholder="Hospital, school, market, or ward"
-                    aria-label="Destination"
-                    style={{
-                      width: "100%",
-                      border: "none",
-                      outline: "none",
-                      background: "transparent",
-                      fontSize: 13.5,
-                      fontWeight: 500,
-                      color: "#181b1e",
-                      minWidth: 0,
-                    }}
-                  />
-                  {destination && (
-                    <button
-                      type="button"
-                      className="lp-icon-btn"
-                      onClick={() => {
-                        setDestination("");
-                        setDestinationId(null);
-                      }}
-                      aria-label="Clear destination"
-                    >
-                      <X size={14} aria-hidden="true" />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <button
-                type="button"
-                className="lp-swap-inline"
-                onClick={handleSwap}
-                title="Swap start and destination"
-                aria-label="Swap start and destination"
-              >
-                <ArrowUpDown size={15} aria-hidden="true" />
-              </button>
-            </div>
-
-            <datalist id="blr-origin-suggestions">
-              {wardSuggestions.map((w) => (
-                <option key={w.id} value={w.label} />
-              ))}
-            </datalist>
-            <datalist id="blr-dest-suggestions">
-              {destinationSuggestions.map((d) => (
-                <option key={d.id} value={d.label} />
-              ))}
-            </datalist>
-
             {/* 4-Mode Travel Selector */}
             <div role="group" aria-label="Travel mode" className="lp-mode-grid">
               {TRAVEL_MODES.map((m) => {
@@ -1031,6 +749,19 @@ export const LandingPage: React.FC = () => {
                 );
               })}
             </div>
+
+            {/* Subtle destination hint */}
+            <p
+              style={{
+                margin: "0 0 2px",
+                textAlign: "center",
+                fontSize: 12.5,
+                color: "#5f5950",
+                lineHeight: 1.35,
+              }}
+            >
+              Choose your destination inside <strong>My Trip</strong> or tell the <strong>AI Assistant</strong>.
+            </p>
 
             {/* Primary CTA */}
             <button type="submit" className="landing-cta" style={{ marginTop: 2 }}>

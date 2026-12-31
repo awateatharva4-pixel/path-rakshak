@@ -201,7 +201,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [cityId, setCityIdState] = useState<CityId>(readInitialCityId);
   const [policyMode, setPolicyMode] = useState<PolicyMode>("combined");
   const [gtfsMode, setGtfsMode] = useState<GtfsMode>("full_gtfs");
-  const [queryKind, setQueryKind] = useState<QueryKind>("city_sweep");
+  const [queryKind, setQueryKind] = useState<QueryKind>("custom_od");
   const [originWard, setOriginWard] = useState<string>("W1");
   const [destinationId, setDestinationId] = useState<string | null>(null);
   const [severityPct, setSeverityPctState] = useState<number>(0);
@@ -486,6 +486,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           mapRes.data.wards.some((w) => w.ward_id === prev)
             ? prev
             : mapRes.data.wards[0].ward_id
+        );
+      }
+      const defaultDest = mapRes.data.pois[0]?.poi_id ?? mapRes.data.wards[0]?.ward_id ?? null;
+      if (defaultDest) {
+        setDestinationId((prev) =>
+          prev &&
+          (mapRes.data.pois.some((p) => p.poi_id === prev) ||
+            mapRes.data.wards.some((w) => w.ward_id === prev))
+            ? prev
+            : defaultDest
         );
       }
       setIsOfflineMock(offline);

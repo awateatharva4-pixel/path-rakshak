@@ -542,7 +542,7 @@ export const TravelModeTracker: React.FC<TravelModeTrackerProps> = ({
   }, [isOpen, hideToggle, setIsOpen]);
 
   // Create & cleanly destroy markers when map/route/visibility changes
-  const showMarkers = Boolean(map && maplibreglRef && hasRoute && (isOpen || progress > 0 || gpsActive));
+  const showMarkers = Boolean(map && maplibreglRef && hasRoute);
   useEffect(() => {
     if (!showMarkers || !map || !maplibreglRef) {
       removeMarkers();
