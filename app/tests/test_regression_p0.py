@@ -3,14 +3,15 @@ from __future__ import annotations
 
 import asyncio
 import os
-from pathlib import Path
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from fastapi.testclient import TestClient
 
-from app.backend import config, main as main_mod
+from app.backend import config
+from app.backend import main as main_mod
 from app.backend.quorum_guard import QuorumGuard
 from app.backend.rate_limit import get_limiter
 
@@ -171,7 +172,7 @@ class TestRegressionP0(unittest.TestCase):
         body = r.json()
         steps = body["itinerary_steps"]
         self.assertGreater(len(steps), 0)
-        for a, b in zip(steps, steps[1:]):
+        for a, b in zip(steps, steps[1:], strict=False):
             same_key = (
                 a["display_name"] == b["display_name"]
                 and a["mode"] == b["mode"]

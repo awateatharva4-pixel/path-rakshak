@@ -9,11 +9,10 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 from unittest.mock import patch
 
 from fastapi import HTTPException
-from unittest import mock
-
 from fastapi.testclient import TestClient
 
 import app.backend.main as main_mod

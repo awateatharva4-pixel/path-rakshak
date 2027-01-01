@@ -193,7 +193,7 @@ def synthesize_assistant_speech(text: str) -> tuple[bytes | None, str | None]:
             return None, "rate_limited"
         logger.warning("Gemini TTS upstream HTTP error (status=%s)", exc.code)
         return None, "upstream_error"
-    except (TimeoutError, socket.timeout):
+    except TimeoutError:
         logger.warning("Gemini TTS request timed out (timeout=%.1fs)", timeout_sec)
         return None, "timeout"
     except urllib.error.URLError as exc:

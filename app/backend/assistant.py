@@ -649,7 +649,7 @@ def handle_assistant_request(req: AssistantRequest, ctx: CityContext) -> Assista
             if has_next and exc.code in _RETRYABLE_HTTP_CODES and (deadline - time.monotonic()) >= 0.4:
                 continue
             return _local_fallback(last_reason, last_reply)
-        except (TimeoutError, socket.timeout):
+        except TimeoutError:
             logger.info("Gemini assistant timed out (key #%d)", idx + 1)
             last_reason = "timeout"
             last_reply = "AI assistant timed out; switched to local mode."

@@ -5,7 +5,6 @@ import ast
 import io
 import json
 import os
-import socket
 import sys
 import time
 import unittest
@@ -16,7 +15,11 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from app.backend.assistant import _validate_action, handle_assistant_request, sanitize_assistant_message
+from app.backend.assistant import (
+    _validate_action,
+    handle_assistant_request,
+    sanitize_assistant_message,
+)
 from app.backend.config import ASSISTANT_API_REVISION, ASSISTANT_INTERACTIONS_URL
 from app.backend.main import app
 from app.backend.models import AssistantRequest
@@ -37,7 +40,7 @@ class _FakeHttpResponse:
             return self._payload
         return self._payload[:n]
 
-    def __enter__(self) -> "_FakeHttpResponse":
+    def __enter__(self) -> _FakeHttpResponse:
         return self
 
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> bool:
@@ -346,8 +349,8 @@ class TestAssistantAPI(unittest.TestCase):
     def test_fallback_error_matrix(self) -> None:
         cases: list[tuple[str, Any, str]] = [
             ("timeout_exc", TimeoutError("timed out"), "timeout"),
-            ("socket_timeout", socket.timeout("timed out"), "timeout"),
-            ("url_timeout", urllib.error.URLError(socket.timeout("timed out")), "timeout"),
+            ("socket_timeout", TimeoutError("timed out"), "timeout"),
+            ("url_timeout", urllib.error.URLError(TimeoutError("timed out")), "timeout"),
             (
                 "http_429",
                 urllib.error.HTTPError(
@@ -615,7 +618,7 @@ class TestAssistantAPI(unittest.TestCase):
             seen_keys.append(headers["x-goog-api-key"])
             seen_timeouts.append(timeout)
             if len(seen_keys) == 1:
-                raise socket.timeout("timed out")
+                raise TimeoutError("timed out")
             return _FakeHttpResponse(
                 json.dumps(
                     {

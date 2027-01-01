@@ -6,7 +6,6 @@ import base64
 import io
 import json
 import os
-import socket
 import struct
 import sys
 import time
@@ -172,7 +171,7 @@ class TestAssistantTts(unittest.TestCase):
                 "rate_limited",
                 urllib.error.HTTPError("https://example.test", 429, "Too Many", None, None),
             ),
-            ("timeout", socket.timeout("timed out")),
+            ("timeout", TimeoutError("timed out")),
             (
                 "upstream_error",
                 urllib.error.HTTPError("https://example.test", 500, "Server Err", None, None),

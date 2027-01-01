@@ -26,7 +26,7 @@ export function cleanSpokenText(raw: string): string {
     .replace(/\(\s*\d+\s*w\s*\)/gi, "")
     // Drop bare internal IDs like W20, W1, H1_Victoria -> Victoria
     .replace(/\bH\d+_/g, "")
-    .replace(/\b[WSMP]\d+\b[:\-]?\s*/g, "")
+    .replace(/\b[WSMP]\d+\b[:-]?\s*/g, "")
     // Replace visual bullets/separators with short pauses
     .replace(/\s*[·|•]\s*/g, ". ")
     // Strip markdown decoration
