@@ -57,7 +57,7 @@ const BLR_DEMO_PRESETS: DemoPreset[] = [
     ward_id: "W20",
     severity_pct: 0.0,
     query_kind: "custom_od",
-    destination_id: "M15",
+    destination_id: "M15_Banashankari_Market",
   },
   {
     corridor_id: "C_13265_Indian_Oil_Flyover",

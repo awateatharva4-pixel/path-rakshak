@@ -1034,7 +1034,12 @@ export const RouteAssistant: React.FC<RouteAssistantProps> = ({
         } else if (ev.error === "no-speech") {
           setVoiceNote("Didn't hear anything — tap the mic and try again.");
         } else if (ev.error === "network") {
-          setVoiceNote("Voice service unavailable offline — type your command instead.");
+          const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+          setVoiceNote(
+            isOffline
+              ? "Voice input needs internet — type your command below (local mode works offline)."
+              : "Browser speech service couldn't connect (works best in Google Chrome). Type your command below."
+          );
         } else if (ev.error !== "aborted") {
           setVoiceNote("Voice input stopped — you can type your request below.");
         }
