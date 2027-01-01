@@ -1014,6 +1014,7 @@ export const RouteAssistant: React.FC<RouteAssistantProps> = ({
       rec.maxAlternatives = 1;
 
       let finalTranscript = "";
+      let latestInterim = "";
       rec.onresult = (ev) => {
         let interim = "";
         for (let i = ev.resultIndex; i < ev.results.length; i += 1) {
@@ -1022,8 +1023,10 @@ export const RouteAssistant: React.FC<RouteAssistantProps> = ({
           if (item.isFinal) finalTranscript += text;
           else interim += text;
         }
+        latestInterim = interim.trim() || latestInterim;
         setInterimText(interim);
         if (finalTranscript.trim()) {
+          latestInterim = "";
           setInput(finalTranscript.trim().slice(0, 240));
           setInterimText("");
         }
@@ -1046,7 +1049,7 @@ export const RouteAssistant: React.FC<RouteAssistantProps> = ({
         stopRecognition(true);
       };
       rec.onend = () => {
-        const captured = finalTranscript.trim().slice(0, 240);
+        const captured = (finalTranscript.trim() || latestInterim.trim()).slice(0, 240);
         recognitionRef.current = null;
         setListening(false);
         setInterimText("");

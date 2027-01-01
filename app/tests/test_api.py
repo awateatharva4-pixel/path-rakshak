@@ -315,8 +315,8 @@ class TestPathRakshakAPI(unittest.TestCase):
             monitoring is not None
             and monitoring.get_tool(monitoring.COVERAGE_ID) is not None
         )
-        max_solve_ms = 5000.0 if cov_active else 500.0
-        max_wall_ms = 8000.0 if cov_active else 1500.0
+        max_solve_ms = 10000.0 if cov_active else 500.0
+        max_wall_ms = 12000.0 if cov_active else 1500.0
         self.assertLess(r_blr_od.json()["solve_latency_ms"], max_solve_ms)
         self.assertLess(blr_od_ms, max_wall_ms)
 

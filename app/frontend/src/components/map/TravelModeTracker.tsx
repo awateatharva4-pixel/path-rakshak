@@ -716,6 +716,13 @@ export const TravelModeTracker: React.FC<TravelModeTrackerProps> = ({
         const cur: [number, number] = [pos.coords.longitude, pos.coords.latitude];
         const projected = projectPointOntoPolyline(routeCoordsRef.current, cur);
         if (!projected) return;
+        if (projected.offsetMeters > 5000) {
+          stopGps();
+          setGpsMsg(
+            `Outside Bengaluru route (${(projected.offsetMeters / 1000).toFixed(0)} km away) — use the slider to preview (SIMULATED).`
+          );
+          return;
+        }
         progressRef.current = projected.progress;
         setProgress(projected.progress);
         onProgressChange?.(projected.progress);
