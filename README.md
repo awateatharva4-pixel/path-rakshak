@@ -9,7 +9,7 @@ Built by **Team Shadow** (KIT's College of Engineering, Kolhapur) for **INCURSIO
 | --- | --- |
 | **Live Web App** | [path-rakshak-seven.vercel.app](https://path-rakshak-seven.vercel.app) |
 | **Backend API** | [path-rakshak.onrender.com](https://path-rakshak.onrender.com) ([`/health`](https://path-rakshak.onrender.com/health) · [`/docs`](https://path-rakshak.onrender.com/docs)) |
-| **Demo Video** | [Watch on YouTube](https://www.youtube.com/watch?v=YXoGZlsERYc) |
+| **Demo Video** | [Watch on YouTube](https://youtu.be/Qsh-Pwc9ITE) |
 | **Source Code** | [github.com/awateatharva4-pixel/path-rakshak](https://github.com/awateatharva4-pixel/path-rakshak) |
 
 ### Headline Results (45% Major Flood Scenario)
